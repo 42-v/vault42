@@ -186,7 +186,7 @@ tests/
   unit/                      Stdlib-only unit tests (47 test functions)
   attack/                    208 attack vector simulations (real server + testcontainers)
   compliance/                157 NIST SP 800-63B and OWASP ASVS verification checks
-  fuzz/                      10 Go built-in fuzzing targets
+  fuzz/                      17 of the 29 Go fuzz targets; the rest sit beside their packages
   integration/               Integration tests with testcontainers (Postgres + Redis)
   browser/                   11 chromedp browser tests (separate go.mod)
   honeypot/                  Bridge + honeypot E2E tests (honeypot_e2e build tag)

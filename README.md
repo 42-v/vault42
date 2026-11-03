@@ -8,7 +8,7 @@ Vault42 issues its own tokens and is an OAuth2 *client* of other providers. It i
 | Go | Vue | C# | |
 |---|---|---|---|
 | ![Go](https://img.shields.io/badge/Go-1.27.3-00ADD8?style=flat&logo=go&logoColor=white) | ![Vue](https://img.shields.io/badge/Vue-3.5.44-4FC08D?style=flat&logo=vuedotjs&logoColor=white) | ![.NET](https://img.shields.io/badge/.NET-10.0-512BD4?style=flat&logo=dotnet&logoColor=white) | ![License](https://img.shields.io/badge/License-MIT-155724?style=flat&labelColor=000) |
-| ![Go Tests](https://img.shields.io/badge/Tests-5066-155724?style=flat&labelColor=000) | ![Vue Tests](https://img.shields.io/badge/Tests-1304-155724?style=flat&labelColor=000) | ![C# Tests](https://img.shields.io/badge/Tests-269-155724?style=flat&labelColor=000) | ![Total](https://img.shields.io/badge/Total-6639_tests-155724?style=flat&labelColor=000) |
+| ![Go Tests](https://img.shields.io/badge/Tests-5071-155724?style=flat&labelColor=000) | ![Vue Tests](https://img.shields.io/badge/Tests-1304-155724?style=flat&labelColor=000) | ![C# Tests](https://img.shields.io/badge/Tests-269-155724?style=flat&labelColor=000) | ![Total](https://img.shields.io/badge/Total-6644_tests-155724?style=flat&labelColor=000) |
 | ![Go Coverage](https://img.shields.io/badge/Coverage-100.00%25_reachable-155724?style=flat&labelColor=000) | ![Vue Coverage](https://img.shields.io/badge/Coverage-99.76%25-155724?style=flat&labelColor=000) | ![C# Coverage](https://img.shields.io/badge/Coverage-100.00%25-155724?style=flat&labelColor=000) | ![Locales](https://img.shields.io/badge/Locales-38-555?style=flat&labelColor=000) |
 | ![Go Lines](https://img.shields.io/badge/Lines-49991-555?style=flat&labelColor=000) | ![Vue Lines](https://img.shields.io/badge/Lines-7018-555?style=flat&labelColor=000) | ![C# Lines](https://img.shields.io/badge/Lines-2454-555?style=flat&labelColor=000) | ![Standards](https://img.shields.io/badge/Standards-11-555?style=flat&labelColor=000) |
 | ![Go Deps](https://img.shields.io/badge/Deps-3-555?style=flat&labelColor=000) | ![Vue Deps](https://img.shields.io/badge/Deps-3-555?style=flat&labelColor=000) | ![C# Deps](https://img.shields.io/badge/Deps-6-555?style=flat&labelColor=000) | ![Requirements](https://img.shields.io/badge/Requirements-456-555?style=flat&labelColor=000) |
@@ -221,6 +221,8 @@ Coverage tooling lives in `scripts/`:
 | `scripts/security-scan.sh` | Standalone Go + frontend security pass (go vet, gosec, govulncheck, staticcheck, pnpm audit, hadolint) |
 | `scripts/release-check.sh` | Full pre-release gate, twelve of them: the security pass (govulncheck, gosec, trivy fs, attack suite, coverage) plus version consistency, module hygiene, golangci-lint at zero, helm, doc chart paths, a changelog section for the version, and a clean tree |
 | `scripts/precommit.sh` | Pre-commit verification: build, vet, gosec, tests, badges, docs |
+| `scripts/fuzz-all.sh` | Fuzz every target in the tree, found from the source (`--fuzztime`, `--parallel`, `--list`). The nightly sweep runs it |
+| `scripts/check-release-drift.sh` | Fail once the version `main` names has gone 72 hours without its tag. Nightly |
 
 ## Docs
 

@@ -292,7 +292,7 @@ func loadSecret(name string) (string, error) {
 		return "", fmt.Errorf("%s_FILE not set", name)
 	}
 	cleaned := filepath.Clean(filePath)
-	data, err := os.ReadFile(cleaned) // #nosec G304 — path from operator-controlled env var
+	data, err := os.ReadFile(cleaned) // #nosec G304,G703 — path from operator-controlled env var
 	if err != nil {
 		return "", fmt.Errorf("read %s_FILE: %w", name, err)
 	}

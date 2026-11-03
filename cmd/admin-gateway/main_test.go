@@ -676,7 +676,7 @@ func TestListenerEnforcesMutualTLS13(t *testing.T) {
 	t.Run("client pinned to TLS 1.2 is refused", func(t *testing.T) {
 		cfg := f.pki.tlsClientConfig()
 		cfg.MinVersion = tls.VersionTLS12
-		cfg.MaxVersion = tls.VersionTLS12
+		cfg.MaxVersion = tls.VersionTLS12 // #nosec G402 -- refusing this exact version is what the subtest asserts
 
 		client := &http.Client{
 			Timeout:   10 * time.Second,

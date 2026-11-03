@@ -383,7 +383,7 @@ func (r *Repo) helper(ctx C, query string) {
 		}
 		if reason := taint.explain(call.Args[1]); reason != "" {
 			flagged++
-			t.Logf("A05:2025: detector correctly flagged %s: %s", fset.Position(call.Pos()), reason)
+			t.Logf("A05:2025: detector correctly flagged line %d of the synthetic file: %s", fset.Position(call.Pos()).Line, reason)
 		} else {
 			t.Errorf("A05:2025: the detector passed a query at %s that splices a parameter into SQL", fset.Position(call.Pos()))
 		}

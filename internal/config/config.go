@@ -1068,7 +1068,7 @@ func (c *Config) checkAdminTokenFile() error {
 	if path == "" {
 		return nil
 	}
-	data, err := os.ReadFile(filepath.Clean(path)) // #nosec G304 -- path from operator env var (_FILE convention), cleaned with filepath.Clean
+	data, err := os.ReadFile(filepath.Clean(path)) // #nosec G304,G703 -- path from operator env var (_FILE convention), cleaned with filepath.Clean
 	if err != nil {
 		// A file this deployment destroys on read is not a file whose absence
 		// means a broken mount. internal/cli performs the consuming read, so

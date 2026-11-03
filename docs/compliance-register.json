@@ -7400,7 +7400,7 @@
         "TestSSDF_800_218_ReleaseIntegrityMechanismsArePresent",
         "TestOWASP_A03_2025_WorkflowActionsArePinnedToCommitSHAs"
       ],
-      "notes": "Met: the Go toolchain is pinned to go.mod by every workflow rather than resolved at run time, and each security scanner is installed at an exact version (govulncheck v1.1.4, gosec v2.28.0), so a scan result is attributable to a known tool. Every third-party GitHub Action is pinned to a full commit SHA."
+      "notes": "Met: the Go toolchain is pinned to go.mod by every workflow rather than resolved at run time, and each security scanner is installed at an exact version (govulncheck v1.9.0, gosec v2.30.0), so a scan result is attributable to a known tool. Every third-party GitHub Action is pinned to a full commit SHA."
     },
     {
       "standard": "NIST SP 800-218",

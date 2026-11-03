@@ -21,7 +21,7 @@ func LoadSecret(envKey string) (string, error) {
 		return "", fmt.Errorf("%s_FILE not set", envKey)
 	}
 	path = filepath.Clean(path)
-	data, err := os.ReadFile(path) // #nosec G304 -- path from operator env var (_FILE convention), cleaned with filepath.Clean
+	data, err := os.ReadFile(path) // #nosec G304,G703 -- path from operator env var (_FILE convention), cleaned with filepath.Clean
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", path, err)
 	}
@@ -52,7 +52,7 @@ func LoadSecretBinary(envKey string, wantLen int) ([]byte, error) {
 		return nil, fmt.Errorf("%s_FILE not set", envKey)
 	}
 	path = filepath.Clean(path)
-	data, err := os.ReadFile(path) // #nosec G304 -- path from operator env var (_FILE convention), cleaned with filepath.Clean
+	data, err := os.ReadFile(path) // #nosec G304,G703 -- path from operator env var (_FILE convention), cleaned with filepath.Clean
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -98,10 +98,10 @@ func consumeSecretFile(path string, size int) {
 	// path comes from an operator-controlled env var. Quote it, and the error
 	// text repeating it, so CR/LF cannot forge extra log records (CWE-117).
 	safePath := strconv.Quote(path)
-	if werr := os.WriteFile(path, make([]byte, size), 0o400); werr != nil { // #nosec G104,G306 -- best-effort zeroing; path from operator env var
+	if werr := os.WriteFile(path, make([]byte, size), 0o400); werr != nil { // #nosec G104,G306,G703 -- best-effort zeroing; path from operator env var
 		log.Printf("WARNING: failed to zero secret file %s (defense-in-depth wipe skipped): %s", safePath, strconv.Quote(werr.Error()))
 	}
-	if rerr := os.Remove(path); rerr != nil {
+	if rerr := os.Remove(path); rerr != nil { // #nosec G703 -- the same operator env var path zeroed above
 		log.Printf("WARNING: failed to remove secret file %s (defense-in-depth wipe skipped): %s", safePath, strconv.Quote(rerr.Error()))
 	}
 }
