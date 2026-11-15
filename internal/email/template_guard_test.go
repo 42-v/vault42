@@ -115,9 +115,18 @@ func TestGuardRefusesTheWholeDataStandingInForASecret(t *testing.T) {
 			t.Errorf("%q was refused for the wrong reason: %v", body, err)
 		}
 	}
-	err := guardBad(t, `{{define "x"}}<p>a</p>{{end}}{{template "x" (printf "%v" .)}}`)
-	if !strings.Contains(err.Error(), "nested template") {
-		t.Errorf("err = %v, want the {{template}} rule", err)
+	// The data as one argument of a call, or as the head of a chain, is not the data
+	// handed over whole: the callee's dot is then whatever the call made of it.
+	for _, call := range []string{
+		`{{template "x" (printf "%v" .)}}`,
+		`{{template "x" printf "%v" .}}`,
+		`{{template "x" . | printf "%v"}}`,
+		`{{template "x" $ | printf "%v"}}`,
+	} {
+		err := guardBad(t, `{{define "x"}}<p>a</p>{{end}}`+call)
+		if !strings.Contains(err.Error(), "nested template") {
+			t.Errorf("%q: err = %v, want the {{template}} rule", call, err)
+		}
 	}
 
 	// Dot only stands for the data until something rebinds it, and handing the whole data
@@ -153,6 +162,29 @@ func TestSubjectsCannotCarryASecret(t *testing.T) {
 		t.Errorf("err = %v, want the subject rule", err)
 	}
 	guardOK(t, `{{define "subject"}}Sign in to {{.AppName}}{{end}}{{define "content"}}<p>{{.Code}}</p>{{end}}`)
+}
+
+// guardSubject is the subject check on its own. CompileOverride runs the whole-template
+// guard over the subject first, so a subject reaching it has already rendered; on its own
+// it must still refuse a subject it cannot render under either canary, rather than read
+// a failed render as two equal empty strings and pass it.
+func TestGuardSubjectRefusesASubjectItCannotRender(t *testing.T) {
+	for name, subject := range map[string]string{
+		"fails under the first canary":  `{{index .AppName 999}}`,
+		"fails under the second canary": `{{if eq .Code "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"}}ok{{else}}{{index .AppName 999}}{{end}}`,
+	} {
+		_, err := guardSubject(subject)
+		if err == nil {
+			t.Errorf("%s: guardSubject accepted %q", name, subject)
+			continue
+		}
+		if !strings.Contains(err.Error(), "cannot be rendered") {
+			t.Errorf("%s: refused for the wrong reason: %v", name, err)
+		}
+	}
+	if _, err := guardSubject(`Sign in to {{.AppName}}`); err != nil {
+		t.Errorf("an ordinary subject was refused: %v", err)
+	}
 }
 
 // The secret used whole is the whole point of the mail, so it must survive --

@@ -105,6 +105,18 @@ func TestOAuthChallengeWithNoFactorFallsBackToAnEmailedCode(t *testing.T) {
 	}
 }
 
+// A handler wired without the auth service has nothing to mail a code with. Naming
+// email_otp would then send the user to wait for a code that never comes, so the
+// challenge names nothing and the form says so.
+func TestOAuthChallengeWithNoFactorAndNoMailerNamesNone(t *testing.T) {
+	mfaSvc := service.NewMFAService(&mocks.MockTOTPRepo{}, &mocks.MockWebAuthnRepo{}, &mocks.MockBackupCodeRepo{}, true)
+	h := newTestOAuthHandler(t, map[string]oauth2.Provider{"google": &mockProvider{name: "google"}}, withMFA(mfaSvc))
+	h.authSvc = nil
+	if got := h.federatedChallengeMethods(context.Background(), "mfa-user-789", "mfa@example.test"); got != nil {
+		t.Errorf("methods = %v, want none when no code can be sent", got)
+	}
+}
+
 // A status that could not be read is why the challenge is required at all, so it stays
 // required, with no methods named. The form then says so instead of drawing nothing.
 func TestOAuthChallengeWithUnreadableFactorsNamesNone(t *testing.T) {

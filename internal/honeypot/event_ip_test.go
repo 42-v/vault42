@@ -46,6 +46,14 @@ func TestAnAlertNamesTheClientRatherThanTheBridgePod(t *testing.T) {
 	}
 }
 
+// A RemoteAddr with no port (a unix socket listener, or a test server) cannot be
+// split. The alert must still name what the connection reported, not an empty peer.
+func TestAnAlertFromAnUnsplittablePeerKeepsTheAddressAsGiven(t *testing.T) {
+	if got := alertedIP(t, "198.51.100.23", ""); got != "198.51.100.23" {
+		t.Errorf("audit ip = %q, want the RemoteAddr as given", got)
+	}
+}
+
 func TestAnAlertWithNoResolvedClientFitsTheColumn(t *testing.T) {
 	got := alertedIP(t, "[2a01:4f8c:c171:1234:abcd:ef01:2345:6789]:51234", "")
 	if got != "2a01:4f8c:c171:1234:abcd:ef01:2345:6789" {

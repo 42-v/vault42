@@ -43,6 +43,39 @@ func TestAdminAuth(t *testing.T) {
 	}
 }
 
+// A full flag table refuses the flag. A 201 would tell the operator the source is now
+// routed to the honeypot when it is still reaching the real vault.
+func TestAdminFlagOnAFullTableIsRefusedNotCreated(t *testing.T) {
+	fs := NewFlagStore(time.Hour, "")
+	defer fs.Close()
+	live := time.Now().Add(time.Hour)
+	for i := range maxTrackedIPs {
+		ip := fmt.Sprintf("10.%d.%d.%d", i>>16&255, i>>8&255, i&255)
+		fs.flags[ip] = &FlagEntry{IP: ip, ExpiresAt: live}
+	}
+	ah := NewAdminHandler(fs, "token")
+
+	body, _ := json.Marshal(map[string]string{"ip": "2001:db8::7", "reason": "manual"})
+	req := httptest.NewRequest(http.MethodPost, "/bridge/flag", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer token")
+	w := httptest.NewRecorder()
+	ah.ServeFlag(w, req)
+
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusServiceUnavailable)
+	}
+	var resp map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("body is not JSON: %v (%q)", err, w.Body.String())
+	}
+	if resp["error"] != "flag_table_full" {
+		t.Errorf("error = %q, want flag_table_full", resp["error"])
+	}
+	if fs.IsFlagged("2001:db8::7") {
+		t.Error("a refused flag took effect")
+	}
+}
+
 func TestAdminFlagUnflag(t *testing.T) {
 	fs := NewFlagStore(time.Hour, "")
 	ah := NewAdminHandler(fs, "token123")

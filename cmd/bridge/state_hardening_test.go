@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -186,6 +187,68 @@ func TestABlankRedisReplyIsAnErrorRatherThanAPanic(t *testing.T) {
 	}()
 	if _, err := rc.do("GET", "k"); err == nil {
 		t.Error("a blank reply reported success")
+	}
+}
+
+// A dropped connection is redialled by the next command. While Redis stays down that
+// redial fails, and the caller has to get its error rather than a command written to
+// a nil connection inside a request.
+func TestARedisThatStaysDownFailsTheRedial(t *testing.T) {
+	rc := &redisClient{addr: deadAddr(t), timeout: time.Second}
+	defer rc.Close()
+	if _, err := rc.do("GET", "k"); err == nil {
+		t.Fatal("a command against an unreachable Redis reported success")
+	}
+	if rc.conn != nil {
+		t.Error("a failed redial left a connection behind")
+	}
+}
+
+// A socket closed under the client fails its deadline. The command must fail and the
+// dead socket be replaced on the next call, not kept and failed on for ever.
+func TestARedisSocketClosedUnderTheClientIsReplaced(t *testing.T) {
+	f := newScriptedRedis(t)
+	rc, err := newRedisClient(f.ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	if _, err := rc.do("GET", "k"); err != nil {
+		t.Fatalf("first command: %v", err)
+	}
+	rc.conn.Close() // #nosec G104 -- the socket dies without the client being told
+	if _, err := rc.do("GET", "k"); err == nil {
+		t.Fatal("a command on a closed socket reported success")
+	}
+	if rc.conn != nil {
+		t.Fatal("a socket that refused its deadline was kept")
+	}
+	before := f.accepted.Load()
+	if _, err := rc.do("GET", "k"); err != nil {
+		t.Fatalf("the next command did not redial: %v", err)
+	}
+	if f.accepted.Load() != before+1 {
+		t.Errorf("connections went from %d to %d, want one redial", before, f.accepted.Load())
+	}
+}
+
+type failingWriteConn struct{ net.Conn }
+
+func (failingWriteConn) Write([]byte) (int, error) { return 0, errors.New("write: broken pipe") }
+
+// A failed write leaves part of the command on the wire, or none of it. Either way the
+// stream is out of step, so the connection goes rather than letting a late reply answer
+// the next command.
+func TestARedisWriteFailureDropsTheConnection(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	rc := &redisClient{conn: failingWriteConn{client}, r: bufio.NewReader(client), timeout: time.Second}
+	defer rc.Close()
+	if _, err := rc.do("SET", "k", "v"); err == nil {
+		t.Fatal("a command whose write failed reported success")
+	}
+	if rc.conn != nil {
+		t.Error("a connection whose write failed was kept for the next command")
 	}
 }
 
