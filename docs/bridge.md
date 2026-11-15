@@ -55,7 +55,7 @@ Score-based detection -- cumulative score >= `BRIDGE_FLAG_THRESHOLD` (default: 1
 
 | Signal | Score | How |
 |--------|-------|-----|
-| Automation User-Agent | +30 | curl, sqlmap, nikto, gobuster, nuclei, etc. |
+| Automation User-Agent | +30 | curl, sqlmap, nikto, gobuster, nuclei, etc. Not scored on the routes a backend calls (`/.well-known/jwks.json`, `/.well-known/openid-configuration`, `/client/token`, `/mint`, `/kms/unwrap`, `/service/documents/*`), where those clients belong. Rate is still scored there |
 | Rate exceeded | +50 | Sliding window counter per IP exceeds threshold |
 | Failed login | +20 each | `ModifyResponse` inspects 401 on `POST /auth/login` |
 | Decoy path hit | +100 | `/wp-admin`, `/phpmyadmin`, etc. -- instant flag |
@@ -167,7 +167,7 @@ value in force, so "the setting did not take" is something an operator can find.
 - **Primary:** `sync.Map` for zero-latency reads on the hot path
 - **Optional:** Inline RESP2 Redis client (GET/SET/DEL/SCAN only)
   - On startup: SCAN `bridge:flag:*` → populate memory
-  - On flag: write to memory + Redis SET with EX
+  - On flag: write to memory + Redis SET with EX, outside the lock requests read through, with a 2s deadline per command and a redial after a failure. The table holds at most 50,000 sources; past that a new flag is refused and the admin API answers `503 flag_table_full`
   - On unflag: delete from both
   - On request: read memory only (never blocks on Redis)
 
