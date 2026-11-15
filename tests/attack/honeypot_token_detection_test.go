@@ -809,7 +809,9 @@ func TestATrapRefreshCookieIsClampedToTheAbsoluteSessionLifetime(t *testing.T) {
 		t.Fatalf("trap login: %v", err)
 	}
 
-	if got := time.Duration(res.CookieMaxAge) * time.Second; got != bound {
+	// One second under, as a real login's is: Max-Age is the truncated time until
+	// the expiry, so a cookie stating the bound exactly is itself the tell.
+	if got := time.Duration(res.CookieMaxAge) * time.Second; got < bound-2*time.Second || got > bound {
 		t.Errorf("the trap answered with a %s cookie where the deployment bounds every session at %s", got, bound)
 	}
 }

@@ -1273,16 +1273,19 @@ func (s *AuthService) trapLogin(ctx context.Context, input LoginInput, email, ip
 // asked for. The two lifetimes are days apart and arrive in a Set-Cookie header,
 // so a remember_me login that comes back with the short cookie is read off one
 // response.
+//
+// Built the way a real one is, as an instant and then the time until it, through
+// the same two clamps. Stating the TTL directly left the inactivity clamp out, and
+// even with it in was exact where a real login has lost a truncated second.
 func (s *AuthService) trapCookieMaxAge(rememberMe bool) int {
 	ttl := s.tokenSvc.refreshTokenTTL
 	if rememberMe {
 		ttl = s.tokenSvc.rememberMeTTL
 	}
-	// The same clamp IssueTokenPair applies to a new family.
-	if bound := s.tokenSvc.MaxSessionLifetime(); bound > 0 && bound < ttl {
-		ttl = bound
-	}
-	return int(ttl.Seconds())
+	now := time.Now()
+	exp := clampExpiry(now.Add(ttl), sessionDeadline(now, s.tokenSvc.MaxSessionLifetime()))
+	exp = clampExpiry(exp, sessionDeadline(now, s.tokenSvc.InactivityTimeout()))
+	return int(time.Until(exp).Seconds())
 }
 
 // recordLoginFailure applies the bookkeeping every rejected login shares: the DB

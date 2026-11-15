@@ -8,6 +8,9 @@ import (
 	"time"
 
 	"github.com/42-v/vault42/internal/cache"
+	vaultcrypto "github.com/42-v/vault42/internal/crypto"
+	"github.com/42-v/vault42/internal/honeypot"
+	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/tests/mocks"
 )
 
@@ -93,5 +96,62 @@ func TestIPLockoutFallsBackToTheDatabaseWhenTheCacheFails(t *testing.T) {
 	svc.recordFailedIP(ctx, "6.6.6.6")
 	if recorded.Load() != 1 {
 		t.Errorf("a failed cache increment wrote %d rows to the fallback, want 1: the count is lost", recorded.Load())
+	}
+}
+
+// The trap's refresh cookie has to be unreadable from a real login's. It claimed
+// the full TTL where a real login is clamped to the inactivity window, and even
+// unclamped it was exact where a real one has lost a truncated second. Either
+// tells a trap account from a real one in one response.
+func TestATrapCookieMatchesARealLoginAcrossEveryLifetimeBound(t *testing.T) {
+	svc, o := newMockAuthService(t)
+	const password = "correct horse battery staple"
+	hash, err := vaultcrypto.HashPassword(password, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.userRepo.GetByEmailFn = func(_ context.Context, e string) (*model.User, error) {
+		if e == "real@example.com" {
+			return &model.User{
+				ID: "11111111-1111-1111-1111-111111111111", Email: e,
+				PasswordHash: hash, EmailVerified: true, Roles: []string{"user"},
+			}, nil
+		}
+		return nil, nil
+	}
+	svc.SetHoneypotAlerter(honeypot.NewAlerter("", []string{"trap@example.com"}, nil))
+	svc.tokenSvc.refreshTokenTTL = 7 * 24 * time.Hour
+	svc.tokenSvc.rememberMeTTL = 30 * 24 * time.Hour
+
+	for _, tc := range []struct {
+		name     string
+		inactive time.Duration
+		lifetime time.Duration
+		remember bool
+	}{
+		{"inactivity clamp", time.Hour, 720 * time.Hour, false},
+		{"inactivity clamp, remember me", time.Hour, 720 * time.Hour, true},
+		{"no inactivity clamp", 0, 720 * time.Hour, false},
+		{"no inactivity clamp, remember me", 0, 720 * time.Hour, true},
+		{"absolute lifetime clamp", 0, 2 * time.Hour, true},
+		{"both, the smaller wins", 3 * time.Hour, 2 * time.Hour, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc.tokenSvc.SetInactivityTimeout(tc.inactive)
+			svc.tokenSvc.SetMaxSessionLifetime(tc.lifetime)
+			ctx := context.Background()
+			genuine, err := svc.Login(ctx, LoginInput{Email: "real@example.com", Password: password, RememberMe: tc.remember}, "198.51.100.1", "UA")
+			if err != nil {
+				t.Fatal(err)
+			}
+			trap, err := svc.Login(ctx, LoginInput{Email: "trap@example.com", Password: "x", RememberMe: tc.remember}, "198.51.100.2", "UA")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if delta := genuine.CookieMaxAge - trap.CookieMaxAge; delta < -1 || delta > 1 {
+				t.Errorf("real Max-Age=%d trap Max-Age=%d: the difference is read off one response",
+					genuine.CookieMaxAge, trap.CookieMaxAge)
+			}
+		})
 	}
 }
