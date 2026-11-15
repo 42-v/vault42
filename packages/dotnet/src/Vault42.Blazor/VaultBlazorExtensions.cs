@@ -20,6 +20,7 @@ public static class VaultBlazorExtensions
     /// builder.Services.AddVaultAuth(options =>
     /// {
     ///     options.Authority = "https://vault.example.com";
+    ///     options.Provider = "github";
     ///     options.ClientId = "my-blazor-app";
     ///     options.RedirectUri = "https://myapp.com/auth/callback";
     /// });
