@@ -457,10 +457,6 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	authed := func(h http.HandlerFunc) http.Handler {
 		return authMw(fingerprintMw(dpopWrap(h)))
 	}
-	// 2FA verify endpoints accept challenge tokens (+ DPoP when enabled)
-	authedChallenge := func(h http.HandlerFunc) http.Handler {
-		return challengeMw(fingerprintMw(dpopWrap(h)))
-	}
 	// Sensitive endpoints require auth + recent password confirmation
 	confirmed := func(h http.HandlerFunc) http.Handler {
 		return authMw(fingerprintMw(dpopWrap(confirmMw(h))))
@@ -487,6 +483,13 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	}
 	confirmedWrite := func(h http.HandlerFunc) http.Handler {
 		return authMw(fingerprintMw(dpopWrap(confirmMw(liveMw(h)))))
+	}
+	// 2FA verify endpoints accept challenge tokens (+ DPoP when enabled). They also
+	// accept an access token, so one minted before an erasure reaches them, and
+	// email-otp/resend would mint a code and send mail for the tombstone. Hence
+	// liveMw here as well, at one extra read per verify.
+	authedChallenge := func(h http.HandlerFunc) http.Handler {
+		return challengeMw(fingerprintMw(dpopWrap(liveMw(h))))
 	}
 
 	// Rate limiting middleware factories
@@ -550,7 +553,7 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	// The challenge chain with the subject-keyed limiter inside it. Declared
 	// here rather than beside authedChallenge because it closes over both.
 	challengeLimited := func(h http.HandlerFunc) http.Handler {
-		return totpRL(challengeMw(fingerprintMw(dpopWrap(totpSubjectRL(h)))))
+		return totpRL(challengeMw(fingerprintMw(dpopWrap(totpSubjectRL(liveMw(h))))))
 	}
 	verifyEmailRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
 		Name: "verifyemail", Limit: 10, Window: time.Hour, KeyFunc: middleware.IPRateLimitKey,

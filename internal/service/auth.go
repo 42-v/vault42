@@ -1764,13 +1764,6 @@ func (s *AuthService) CompleteMFALogin(ctx context.Context, userID, fingerprint,
 	// The account-wide counter is left to expire: it exists to see the other
 	// sources still guessing, and one success must not erase them.
 	s.clearLockout(ctx, userID, ip)
-	// Enforce session count limit (new family only)
-	if err := s.checkSessionLimit(ctx, userID); err != nil {
-		return nil, err
-	}
-
-	// Find or create device (non-critical — log but don't fail)
-	deviceID := s.findOrCreateDevice(ctx, userID, fingerprint, ip, ua)
 
 	// Issue tokens — same per-user roles flow as the password login
 	// path; 2FA verify shares the post-auth shape.
@@ -1807,6 +1800,18 @@ func (s *AuthService) CompleteMFALogin(ctx context.Context, userID, fingerprint,
 	case mfaUser.LockedUntil != nil && time.Now().Before(*mfaUser.LockedUntil):
 		return nil, ErrAccountLocked
 	}
+
+	// Below the gate, not above it. A device row holds an IP and a User-Agent, so
+	// writing it first put personal data back onto an account erasure had just
+	// scrubbed, for a completion that was then refused.
+	//
+	// Enforce session count limit (new family only)
+	if err := s.checkSessionLimit(ctx, userID); err != nil {
+		return nil, err
+	}
+
+	// Find or create device (non-critical — log but don't fail)
+	deviceID := s.findOrCreateDevice(ctx, userID, fingerprint, ip, ua)
 
 	mfaRoles := s.effectiveRoles(ctx, mfaUser.Roles)
 	pair, err := s.tokenSvc.IssueTokenPairWithAuth(

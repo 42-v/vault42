@@ -155,3 +155,42 @@ func TestATrapCookieMatchesARealLoginAcrossEveryLifetimeBound(t *testing.T) {
 		})
 	}
 }
+
+// A device row carries an IP and a User-Agent, so writing one before the account
+// state is read put personal data back onto a row erasure had just scrubbed, for
+// a completion that was then refused anyway.
+func TestARefusedSecondFactorWritesNoDeviceRow(t *testing.T) {
+	future := time.Now().Add(time.Hour)
+	for _, tc := range []struct {
+		name string
+		user model.User
+	}{
+		{"erased", model.User{Deleted: true}},
+		{"banned", model.User{Banned: true}},
+		{"disabled", model.User{Disabled: true}},
+		{"locked", model.User{LockedUntil: &future}},
+		{"forced reset", model.User{MustResetPassword: true}},
+		{"unclaimed import", model.User{ImportPending: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var created atomic.Int32
+			svc, o := newMockAuthService(t)
+			o.deviceRepo.CreateFn = func(context.Context, *model.Device) error {
+				created.Add(1)
+				return nil
+			}
+			u := tc.user
+			o.userRepo.GetByIDFn = func(_ context.Context, id string) (*model.User, error) {
+				c := u
+				c.ID = id
+				return &c, nil
+			}
+			if _, err := svc.CompleteMFALogin(context.Background(), "u-1", "fp", "9.9.9.9", "UA", "", MFACompletion{}); err == nil {
+				t.Fatal("the completion was not refused, so this proves nothing")
+			}
+			if n := created.Load(); n != 0 {
+				t.Errorf("a refused completion wrote %d device rows holding an IP and a User-Agent", n)
+			}
+		})
+	}
+}
