@@ -47,11 +47,11 @@ Three roles with strict hierarchy (hardcoded in `internal/rbac/`):
 
 | Role | Inherits | Additional Permissions |
 |------|----------|----------------------|
-| `viewer` | -- | List/read keys, audit, users, sessions, clients, config, metrics |
-| `operator` | `viewer` | Rotate/revoke keys, lock/unlock users, ban/unban users, force/withdraw a password reset, revoke sessions, create/revoke/rotate clients, write config |
-| `super_admin` | `operator` | Manage/create/revoke admin accounts |
+| `viewer` | -- | `keys:list`, `audit:read`, `users:list`, `users:read`, `sessions:list`, `config:read`, `metrics:read`, `roles:list`, `email:read` |
+| `operator` | `viewer` | `keys:rotate`, `users:lock`, `users:unlock`, `users:reset`, `users:ban`, `sessions:revoke`, `clients:list`, `clients:read` |
+| `super_admin` | `operator` | `keys:revoke`, `users:delete`, `users:import`, `users:roles`, `clients:create`, `clients:revoke`, `clients:rotate`, `config:write`, `admins:manage`, `admins:create`, `admins:revoke`, `roles:create`, `roles:delete`, `email:write`, `email:delete` |
 
-31 permissions total. Permission checks are Go code -- not database queries -- so SQL injection cannot escalate privileges.
+32 permissions total. Each tier holds everything the tier below holds: viewer is list and read verbs only, operator adds the reversible containment levers, and super_admin adds everything irreversible or privilege-granting (it can create another super_admin). `sessions:list` is held by viewer but gates no route: `GET /admin/sessions` lists admin sessions and takes `admins:manage`. Permission checks are Go code -- not database queries -- so SQL injection cannot escalate privileges. `tests/spec/admin_gateway_docs_test.go` holds this table and the endpoint tables below to `internal/rbac/rbac.go` and `internal/adminapi/router.go`.
 
 ---
 
@@ -65,7 +65,7 @@ All configuration via environment variables:
 | `ADMIN_GW_TLS_CERT_FILE` | string | -- | Yes | Server TLS certificate path |
 | `ADMIN_GW_TLS_KEY_FILE` | string | -- | Yes | Server TLS private key path |
 | `ADMIN_GW_CLIENT_CA_FILE` | string | -- | Yes | Client CA certificate for mTLS verification |
-| `ADMIN_GW_CLIENT_CN_ALLOWLIST` | string | *(empty)* | No | Comma-separated identities allowed to complete the handshake, matched exactly against the leaf CN and its DNS, email and URI SANs. Empty pins nothing: any certificate this CA has signed is accepted, and startup logs a warning naming AR-9. |
+| `ADMIN_GW_CLIENT_CN_ALLOWLIST` | string | *(empty)* | No | Comma-separated identities allowed to complete the handshake, each pinned to one certificate field by a prefix: `cn:`, `dns:`, `email:` or `uri:` (prefix case-insensitive, value exact and case-sensitive). `cn:` matches only a certificate that carries no subject alternative name at all, because X.509 name constraints do not cover the CN. An entry with no prefix matches a DNS SAN, or the CN of a SAN-less certificate -- never an email or URI SAN -- and startup logs each such entry. An entry with an empty value matches nothing. Empty pins nothing: any certificate this CA has signed is accepted, and startup logs a warning naming AR-9. |
 | `ADMIN_GW_CLIENT_CRL_FILE` | string | *(empty)* | No | Path to a PEM or DER CRL signed by the client CA. Re-read on every handshake. An unreadable path is fatal at boot. Empty checks nothing. |
 | `ADMIN_GW_SESSION_TTL` | duration | `1h` | No | Admin session lifetime |
 | `ADMIN_GW_MAX_FAILED_LOGINS` | int | `5` | No | Failed login attempts before lockout |
@@ -122,6 +122,8 @@ A mutation names a row that has to exist. Locking, unlocking or revoking an id t
 |--------|------|------|------------|-------------|
 | `GET` | `/admin/users` | Session + RBAC | `users:list` | List users (paginated) |
 | `GET` | `/admin/users/{id}` | Session + RBAC | `users:read` | Get user details |
+| `POST` | `/admin/users/import` | Session + RBAC | `users:import` | Import users from another system (accounts are claimed through a magic link) |
+| `DELETE` | `/admin/users/{id}` | Session + RBAC | `users:delete` | Erase an account (GDPR Art. 17 cascade) |
 | `POST` | `/admin/users/{id}/lock` | Session + RBAC | `users:lock` | Lock user account |
 | `POST` | `/admin/users/{id}/unlock` | Session + RBAC | `users:unlock` | Unlock user account |
 | `PUT` | `/admin/users/{id}/roles` | Session + RBAC | `users:roles` | Replace a user's role set; refuses admin-tier and off-catalog names |
@@ -151,20 +153,43 @@ A mutation names a row that has to exist. Locking, unlocking or revoking an id t
 | `GET` | `/admin/clients/{id}` | Session + RBAC | `clients:read` | Get client details |
 | `POST` | `/admin/clients` | Session + RBAC | `clients:create` | Create service client |
 | `POST` | `/admin/clients/{id}/revoke` | Session + RBAC | `clients:revoke` | Revoke client |
-| `POST` | `/admin/clients/{id}/rotate-secret` | Session + RBAC | `clients:rotate` | Rotate client secret |
+| `POST` | `/admin/clients/{id}/rotate` | Session + RBAC | `clients:rotate` | Rotate client secret |
+
+### Roles Catalog
+
+| Method | Path | Auth | Permission | Description |
+|--------|------|------|------------|-------------|
+| `GET` | `/admin/roles` | Session + RBAC | `roles:list` | List the end-user roles a user can be given |
+| `POST` | `/admin/roles` | Session + RBAC | `roles:create` | Add a role to the catalog |
+| `DELETE` | `/admin/roles/{name}` | Session + RBAC | `roles:delete` | Remove a role from the catalog |
+
+### Email Branding and Templates
+
+| Method | Path | Auth | Permission | Description |
+|--------|------|------|------------|-------------|
+| `GET` | `/admin/email-branding` | Session + RBAC | `email:read` | List per-app email branding |
+| `GET` | `/admin/email-branding/{app}` | Session + RBAC | `email:read` | Get one app's branding |
+| `PUT` | `/admin/email-branding/{app}` | Session + RBAC | `email:write` | Set one app's branding |
+| `DELETE` | `/admin/email-branding/{app}` | Session + RBAC | `email:delete` | Remove one app's branding |
+| `GET` | `/admin/email-templates` | Session + RBAC | `email:read` | List template overrides |
+| `POST` | `/admin/email-templates/preview` | Session + RBAC | `email:write` | Render a template without storing it |
+| `GET` | `/admin/email-templates/{app}/{name}` | Session + RBAC | `email:read` | Get one template override |
+| `PUT` | `/admin/email-templates/{app}/{name}` | Session + RBAC | `email:write` | Store a template override |
+| `DELETE` | `/admin/email-templates/{app}/{name}` | Session + RBAC | `email:delete` | Remove a template override |
 
 ### Config
 
 | Method | Path | Auth | Permission | Description |
 |--------|------|------|------------|-------------|
 | `GET` | `/admin/config` | Session + RBAC | `config:read` | Read configuration |
-| `PUT` | `/admin/config` | Session + RBAC | `config:write` | Update configuration. `admin_token_hash`, `hmac_secret_fingerprint` and `first_admin_bootstrapped_at` are the server's own bookkeeping and answer `403 reserved_key` here and on delete |
+| `PUT` | `/admin/config/{key}` | Session + RBAC | `config:write` | Set one configuration key, body `{"value": "..."}`. `admin_token_hash`, `hmac_secret_fingerprint` and `first_admin_bootstrapped_at` are the server's own bookkeeping and answer `403 reserved_key` |
+| `DELETE` | `/admin/config/{key}` | Session + RBAC | `config:write` | Remove one configuration key. The three reserved keys answer `403 reserved_key` |
 
 ### Metrics
 
 | Method | Path | Auth | Permission | Description |
 |--------|------|------|------------|-------------|
-| `GET` | `/admin/metrics` | Session + RBAC | `metrics:read` | Get operational metrics |
+| `GET` | `/admin/metrics` | Session + RBAC | `metrics:read` | Not implemented: answers `501 not_implemented`. Operational metrics are on the vault's own `/metrics` listener |
 
 ### Admin User Management
 
