@@ -1079,7 +1079,7 @@ failure modes stay indistinguishable from the ordinary login paths.
 **Rate limit:** 3 per hour per IP, **fail closed** -- a cache outage rejects with 503 rather than
 degrading to a per-pod counter that would multiply the effective limit across replicas.
 
-**Order of operations** (`internal/service/erasure.go`). The cascade spans nine stores against a
+**Order of operations** (`internal/service/erasure.go`). The cascade spans eleven stores against a
 pool-backed repository set, so there is no transaction to roll back with; what matters is which side
 of a mid-cascade failure the account is left on.
 

@@ -30,7 +30,7 @@ import (
 //
 // Only POST, PUT and PATCH are in scope. A DELETE cannot put personal data back
 // onto a tombstoned account, and DELETE /user/account in particular MUST stay
-// reachable on one: the erasure cascade spans nine stores with no transaction,
+// reachable on one: the erasure cascade spans eleven stores with no transaction,
 // every step is idempotent, and re-running an interrupted erasure is the
 // documented way to finish it.
 

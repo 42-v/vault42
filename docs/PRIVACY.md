@@ -391,7 +391,7 @@ re-confirmation of credentials (step-up). Rights exercises are recorded in the a
   used — invalidating a code leaves its hash and the user ID in the table, which is enough to end
   a session but not to erase a person. Account erasure is requested through the Operator (§8)
   where no self-service account-deletion endpoint is exposed in the deployment.
-- **Order of operations.** The cascade spans ten stores with no transaction across them, so the
+- **Order of operations.** The cascade spans eleven stores with no transaction across them, so the
   account is tombstoned **before** any personal data is destroyed, never after. A failure part-way
   therefore leaves an account that has already stopped authenticating and still holds some data
   pending deletion — not a live, loginable account whose second factors have already been

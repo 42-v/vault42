@@ -6,10 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/tests/mocks"
 )
 
-// The cascade spans ten stores and the repositories are pool-backed, so there is
+// The cascade spans eleven stores and the repositories are pool-backed, so there is
 // no transaction to roll back with — every step must surface its own failure. A
 // swallowed error anywhere here is the worst outcome this service has: DeleteAccount
 // returns nil, the caller reports the account erased, the audit log records an
@@ -110,5 +112,59 @@ func TestDeleteAccount_EveryCascadeStepFailsClosed(t *testing.T) {
 				t.Error("the cascade ran to completion despite a failed step — a partial erasure reported as a whole one")
 			}
 		})
+	}
+}
+
+// Escrow, then tombstone, then purge is the invariant, and the table above cannot see it:
+// it fails one step at a time, so a scrub moved below any step it does not fail still
+// passes. If the scrub ran after the purges, a failure in between would leave a live
+// account that can still log in, with its identity, its files and its second factors gone.
+func TestDeleteAccount_TombstonesBeforeAnyPurge(t *testing.T) {
+	var order []string
+	note := func(step string) { order = append(order, step) }
+	byUser := func(step string) func(context.Context, string) error {
+		return func(context.Context, string) error {
+			note(step)
+			return nil
+		}
+	}
+
+	m := newErasureMocks()
+	m.recovery.AppendFn = func(context.Context, *model.AccountRecovery) error {
+		note("escrow")
+		return nil
+	}
+	m.users.SoftDeleteScrubFn = func(context.Context, string, string) error {
+		note("scrub")
+		return nil
+	}
+	m.identity.DeleteFn = byUser("identity")
+	m.blobs.DeleteAllForPseudonymFn = byUser("blobs")
+	m.devices.DeleteAllForUserFn = byUser("devices")
+	m.social.DeleteAllForUserFn = byUser("social")
+	m.pwHistory.DeleteAllForUserFn = byUser("password history")
+	m.totp.DeleteByUserIDFn = byUser("totp")
+	m.webauthn.DeleteAllForUserFn = byUser("webauthn")
+	m.backupCodes.PurgeAllForUserFn = byUser("backup codes")
+	m.tokens.DeleteAllForUserFn = byUser("refresh tokens")
+
+	priv, err := vaultcrypto.GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := newErasureService(t, &priv.PublicKey, m)
+	svc.SetLoginCountries(&mocks.MockLoginCountryRepo{DeleteAllForUserFn: byUser("login countries")})
+
+	if err := svc.DeleteAccount(context.Background(), "user-1", "self", "user request"); err != nil {
+		t.Fatalf("DeleteAccount: %v", err)
+	}
+
+	if len(order) < 2 || order[0] != "escrow" || order[1] != "scrub" {
+		t.Fatalf("order = %v, want escrow then scrub ahead of every purge", order)
+	}
+	// Ten of the eleven stores: the service documents need a repository of their own and
+	// have their own test. A step dropped from the cascade would otherwise slip past this.
+	if purges := len(order) - 2; purges != 10 {
+		t.Errorf("%d purges ran, want the 10 wired here: %v", purges, order)
 	}
 }
