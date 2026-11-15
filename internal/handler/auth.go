@@ -358,7 +358,16 @@ func (h *AuthHandler) ConfirmPassword(w http.ResponseWriter, r *http.Request) {
 
 	// Check lockout counter to prevent brute-force via confirm endpoint
 	confirmLockoutKey := "confirm_lockout:" + claims.Subject
-	if val, _ := h.cache.Get(r.Context(), confirmLockoutKey); val != "" {
+	val, lockErr := h.cache.Get(r.Context(), confirmLockoutKey)
+	if lockErr != nil && !errors.Is(lockErr, cache.ErrNotFound) {
+		// The read error used to be discarded, which made an unreadable counter
+		// "no failures" and skipped the lockout. A missing key is ErrNotFound on
+		// every backend; any other error leaves the lockout unknown, so refuse,
+		// as the window Set below does when the cache fails.
+		WriteError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	if val != "" {
 		var n int
 		fmt.Sscanf(val, "%d", &n) // #nosec G104 -- parse failure returns 0, which means not locked
 		if n >= 5 {
