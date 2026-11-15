@@ -54,16 +54,27 @@ func TestCheckDerivedRefusesAHostThatMerelyEndsWithTheIssuer(t *testing.T) {
 // could not reach anyway. fetchableEndpoint already makes this exception for
 // the scheme check, and the two exceptions have to agree or a developer's own
 // issuer stops working on one of them.
-func TestCheckDerivedAdmitsALoopbackDestinationUnderAnyIssuer(t *testing.T) {
+// A developer's own issuer on this machine naming its own endpoints is fine. A remote
+// provider's document naming this machine is the provider steering a request at whatever
+// listens here, which is the one thing a derived URL must not be able to do.
+func TestCheckDerivedAdmitsLoopbackOnlyUnderALoopbackIssuer(t *testing.T) {
 	for _, endpoint := range []string{
 		"http://127.0.0.1:8443/jwks",
 		"http://localhost:8443/jwks",
 		"http://[::1]:8443/jwks",
 		"https://127.0.0.1/jwks",
 	} {
-		if err := New(nil, false).CheckDerived("https://okta.test", "jwks_uri", endpoint); err != nil {
-			t.Errorf("refused loopback destination %q: %v", endpoint, err)
+		if err := New(nil, false).CheckDerived("http://127.0.0.1:9000", "jwks_uri", endpoint); err != nil {
+			t.Errorf("refused %q under a loopback issuer: %v", endpoint, err)
 		}
+		if err := New(nil, false).CheckDerived("https://okta.test", "jwks_uri", endpoint); err == nil {
+			t.Errorf("a remote issuer was allowed to point at %q", endpoint)
+		}
+	}
+
+	// The operator can still say so.
+	if err := New([]string{"127.0.0.1"}, false).CheckDerived("https://okta.test", "jwks_uri", "http://127.0.0.1:8443/jwks"); err != nil {
+		t.Errorf("refused a host the operator listed: %v", err)
 	}
 }
 
