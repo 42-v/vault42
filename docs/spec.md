@@ -1322,7 +1322,7 @@ fallback, not the login bucket. The callback is not a credential-guessing surfac
 state, `__Host-oauth_state`, single-use PKCE), so it no longer shares `loginRL`. An operator
 sizing 429s or treating Redis down as "callbacks reject" is looking at the old limiter.
 
-`loginRL`, `registerRL` and `passwordResetRL` also carry a VPN/hosting/Tor weight of 3
+`loginRL`, `registerRL`, `passwordResetRL` and `passwordResetConfirmRL` also carry a VPN/hosting/Tor weight of 3
 (`middleware.IPIntelWeight`, `internal/server/server.go:476`). A flagged address increments
 the shared bucket once but is compared at triple weight, so it meets the ordinary 429 sooner.
 It is never answered 403: this is scrutiny, not a VPN block. The OAuth callback is not weighted.

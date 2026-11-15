@@ -320,7 +320,8 @@ and key functions, then wraps the appropriate routes:
 | `loginRL` | 5 | 15 min | IP | POST /auth/login | Closed |
 | `registerRL` | 3 | 1 hour | IP | POST /auth/register | Closed |
 | `refreshRL` | 30 | 1 min | IP | POST /auth/refresh | In-memory fallback |
-| `passwordResetRL` | 3 | 1 hour | IP | POST /auth/password/reset, /reset/confirm | Closed |
+| `passwordResetRL` | 3 | 1 hour | IP | POST /auth/password/reset | Closed |
+| `passwordResetConfirmRL` | 10 | 1 hour | IP | POST /auth/password/reset/confirm (its own bucket, so link requests cannot spend the confirm) | Closed |
 | `totpRL` | 5 | 5 min | IP | POST /auth/2fa/{totp,backup-code,email-otp}/verify and email-otp/resend | Closed |
 | `confirmRL` | 5 | 15 min | user ID | POST /auth/confirm, POST /user/password (and the other confirmRL routes) | Closed |
 | `clientTokenRL` | 10 | 1 min | IP | POST /client/token | Closed |
