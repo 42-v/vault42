@@ -306,8 +306,8 @@ one go (033 is deliberately absent -- the runner sorts filenames and skips what 
 gaps are harmless). Take the backup first.
 
 Still current if you are coming from 0.9.x: 1.0.1 through 1.0.4 added no migrations, so the
-count is the same 39 whichever of them you land on. This release is the first since 1.0.0 to
-add one: 041 takes it to 40.
+count is the same 39 whichever of them you land on. 1.1.0 was the first release since 1.0.0
+to add any: 041 took the count to 40, and 1.1.0 ended at 43 (see [1.0.4 to 1.1.0](#104-to-110)).
 
 **Every idle session is logged out once.** This release adds an inactivity timeout,
 `VAULT_INACTIVITY_TIMEOUT`, defaulting to `1h` — the figure NIST SP 800-63B-4 §2.2.3 gives
