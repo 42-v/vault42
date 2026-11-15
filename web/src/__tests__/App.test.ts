@@ -67,6 +67,7 @@ function createTestRouter(): Router {
       { path: '/identity', component: stub },
       { path: '/storage', component: stub },
       { path: '/profile', component: stub },
+      { path: '/account', component: stub },
       { path: '/sessions', component: stub },
       { path: '/2fa', component: stub },
       { path: '/password', component: stub },
@@ -222,27 +223,27 @@ describe('App shell', () => {
   it('closes the mobile menu after following one of its links', async () => {
     const { wrapper, router } = await mountApp()
     await hamburger(wrapper).trigger('click')
-    expect(wrapper.text()).toContain('Account')
+    expect(wrapper.text()).toContain('Personal Info')
 
     const storageLink = wrapper.findAll('a').find(a => a.text() === 'Encrypted Storage')
     await storageLink!.trigger('click')
     await flushPromises()
 
     expect(router.currentRoute.value.path).toBe('/storage')
-    expect(wrapper.text()).not.toContain('Account')
+    expect(wrapper.text()).not.toContain('Personal Info')
     expect(hamburger(wrapper).attributes('aria-expanded')).toBe('false')
   })
 
   it('closes the mobile menu when the brand link is used', async () => {
     const { wrapper } = await mountApp('/profile')
     await hamburger(wrapper).trigger('click')
-    expect(wrapper.text()).toContain('Account')
+    expect(wrapper.text()).toContain('Personal Info')
 
     const brand = wrapper.findAll('a').find(a => a.text().includes('Vault42'))
     await brand!.trigger('click')
     await flushPromises()
 
-    expect(wrapper.text()).not.toContain('Account')
+    expect(wrapper.text()).not.toContain('Personal Info')
   })
 
   it('closes the mobile menu after a successful sign-out', async () => {

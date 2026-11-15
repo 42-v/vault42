@@ -331,7 +331,8 @@ must not retain personal data longer than necessary for the purpose for which it
 ## 5. Data-Subject Rights (Arts. 15–21)
 
 End users (data subjects) may exercise the following rights. Authenticated self-service
-endpoints are listed where they exist; remaining requests are handled by the Operator through
+endpoints are listed where they exist, and the bundled web interface puts the export, the linked
+sign-ins and erasure on its account page (`/account`); remaining requests are handled by the Operator through
 the contact in §8. The Operator responds **without undue delay and within one month** (Art. 12),
 extendable by two months for complex requests with notice.
 

@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- 지정 안 함 --",
   "identity.sexMale": "남성",
   "identity.sexFemale": "여성",
-  "identity.sexPreferNotToSay": "밝히지 않음",
   "identity.billingAddress": "청구 주소",
   "identity.hideBilling": "숨기기",
   "identity.addBilling": "청구 정보 추가",
@@ -357,5 +356,25 @@
   "error.code_already_used": "이 코드는 이미 사용되었습니다. 새 코드를 사용하세요.",
   "error.password_recently_used": "최근에 사용한 비밀번호입니다. 다른 비밀번호를 선택하세요.",
   "error.no_webauthn_credentials": "이 계정에 등록된 보안 키가 없습니다.",
-  "error.password_reset_required": "이 계정은 비밀번호를 재설정해야 합니다. 재설정 링크를 이메일로 보냈습니다."
+  "error.password_reset_required": "이 계정은 비밀번호를 재설정해야 합니다. 재설정 링크를 이메일로 보냈습니다.",
+
+  "login.twoFactorUnavailable": "이 계정에는 두 번째 요소가 필요하지만 여기서는 사용할 수 있는 요소가 없습니다. 관리자에게 문의하세요.",
+  "login.resendFailed": "코드를 다시 보내지 못했습니다. 잠시 후 다시 시도하세요.",
+
+  "account.title": "계정",
+  "account.profileHeading": "프로필",
+  "account.displayName": "표시 이름",
+  "account.profileSaved": "프로필이 업데이트되었습니다.",
+  "account.exportHeading": "내 데이터",
+  "account.exportDesc": "회원님에 대해 보관 중인 개인 데이터의 사본을 JSON 파일로 다운로드합니다.",
+  "account.exportButton": "내 데이터 다운로드",
+  "account.linkedHeading": "연결된 로그인 계정",
+  "account.linkedEmpty": "연결된 계정이 없습니다.",
+  "account.unlink": "연결 해제",
+  "account.unlinkConfirm": "이 계정의 연결을 해제하시겠습니까? 이 계정이 로그인 방법이고 비밀번호가 없다면 다시 로그인할 수 없습니다.",
+  "account.deleteHeading": "계정 삭제",
+  "account.deleteDesc": "계정과 함께 저장된 데이터가 영구적으로 삭제됩니다. 되돌릴 수 없습니다.",
+  "account.deletePassword": "확인을 위해 비밀번호를 입력하세요",
+  "account.deleteButton": "내 계정 삭제",
+  "account.deleted": "계정이 삭제되었습니다."
 }

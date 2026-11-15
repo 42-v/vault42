@@ -13,6 +13,7 @@ const mobileOpen = ref(false)
 const navLinks = computed(() => [
   { to: '/', short: t('nav.dashboard'), long: t('nav.dashboard') },
   { to: '/profile', short: t('nav.profile'), long: t('nav.profile') },
+  { to: '/account', short: t('nav.account'), long: t('nav.account') },
   { to: '/sessions', short: t('nav.sessions'), long: t('nav.sessionsDevices') },
   { to: '/2fa', short: t('nav.2fa'), long: t('nav.twoFactorAuth') },
   { to: '/password', short: t('nav.password'), long: t('nav.changePassword') },

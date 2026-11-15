@@ -8,6 +8,7 @@ const mockFetchBlobs = vi.fn()
 const mockUploadBlob = vi.fn()
 const mockDownloadBlob = vi.fn()
 const mockDeleteBlob = vi.fn()
+const mockConfirm = vi.fn()
 
 const mockBlobs = ref<Array<{ id: string; label?: string; size_bytes: number; stored_bytes: number; checksum: string; created_at: string }>>([])
 const mockQuota = ref<{ used_bytes: number; max_bytes: number; used_count: number; max_count: number } | null>(null)
@@ -18,6 +19,12 @@ const mockError = ref<{ code: string } | null>(null)
 const mockGuardLoading = ref(false)
 
 vi.mock('@vault42/vue', () => ({
+  useConfirm: () => ({
+    isConfirmed: () => false,
+    isLoading: ref(false),
+    error: ref(null),
+    confirm: mockConfirm,
+  }),
   useBlobs: () => ({
     blobs: mockBlobs,
     quota: mockQuota,
@@ -631,5 +638,53 @@ describe('BlobsView', () => {
     expect(wrapper.find('.vault42-modal-overlay').exists()).toBe(false)
     expect(mockDeleteBlob).not.toHaveBeenCalled()
     wrapper.unmount()
+  })
+})
+
+describe('BlobsView deleting behind a password check', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockError.value = null
+    mockBlobs.value = [{ id: 'b1', label: 'notes', size_bytes: 1, stored_bytes: 1, checksum: 'c', created_at: '2026-01-01T00:00:00Z' }]
+    mockFetchBlobs.mockResolvedValue(undefined)
+    mockConfirm.mockResolvedValue(true)
+    mockDeleteBlob.mockImplementationOnce(async () => {
+      mockError.value = { code: 'requires_confirmation' }
+      return false
+    }).mockResolvedValue(true)
+  })
+
+  async function pressDelete() {
+    const wrapper = mount(BlobsView, { global: { stubs: { Teleport: true } } })
+    await flushPromises()
+    await wrapper.find('button.vault42-btn-danger').trigger('click')
+    const danger = wrapper.findAll('button.vault42-btn-danger')
+    await danger[danger.length - 1].trigger('click')
+    await flushPromises()
+    return wrapper
+  }
+
+  it('asks for the password and deletes the file it was asked to', async () => {
+    const wrapper = await pressDelete()
+
+    expect(wrapper.find('#confirm-password').exists()).toBe(true)
+    expect(wrapper.find('.vault42-alert-error').exists()).toBe(false)
+
+    await wrapper.find('#confirm-password').setValue('correct horse')
+    await wrapper.find('#confirm-password').trigger('keyup.enter')
+    await flushPromises()
+
+    expect(mockConfirm).toHaveBeenCalledWith('correct horse')
+    expect(mockDeleteBlob.mock.calls).toEqual([['b1'], ['b1']])
+  })
+
+  it('stops when the prompt is cancelled', async () => {
+    const wrapper = await pressDelete()
+
+    await wrapper.findAll('button').find(b => b.text() === 'Cancel')!.trigger('click')
+    await flushPromises()
+
+    expect(mockDeleteBlob).toHaveBeenCalledOnce()
+    expect(wrapper.find('#confirm-password').exists()).toBe(false)
   })
 })

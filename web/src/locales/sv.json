@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Ej angivet --",
   "identity.sexMale": "Man",
   "identity.sexFemale": "Kvinna",
-  "identity.sexPreferNotToSay": "Vill inte uppge",
   "identity.billingAddress": "Faktureringsadress",
   "identity.hideBilling": "Dölj",
   "identity.addBilling": "Lägg till faktureringsinformation",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Den här koden har redan använts. Använd en ny.",
   "error.password_recently_used": "Du har använt det här lösenordet nyligen. Välj ett annat.",
   "error.no_webauthn_credentials": "Inga säkerhetsnycklar är registrerade på det här kontot.",
-  "error.password_reset_required": "Det här kontot måste återställa sitt lösenord. Vi har mejlat dig en återställningslänk."
+  "error.password_reset_required": "Det här kontot måste återställa sitt lösenord. Vi har mejlat dig en återställningslänk.",
+
+  "login.twoFactorUnavailable": "Det här kontot kräver en andra faktor, men ingen kan användas här. Kontakta din administratör.",
+  "login.resendFailed": "Koden kunde inte skickas igen. Försök igen om en stund.",
+
+  "account.title": "Konto",
+  "account.profileHeading": "Profil",
+  "account.displayName": "Visningsnamn",
+  "account.profileSaved": "Din profil har uppdaterats.",
+  "account.exportHeading": "Dina data",
+  "account.exportDesc": "Ladda ned en kopia av de personuppgifter som lagras om dig som en JSON-fil.",
+  "account.exportButton": "Ladda ned mina data",
+  "account.linkedHeading": "Länkade inloggningskonton",
+  "account.linkedEmpty": "Inga konton är länkade.",
+  "account.unlink": "Avlänka",
+  "account.unlinkConfirm": "Avlänka det här kontot? Om det är så du loggar in och du inte har något lösenord kan du inte logga in igen.",
+  "account.deleteHeading": "Radera konto",
+  "account.deleteDesc": "Detta raderar ditt konto och de data som lagras med det permanent. Det går inte att ångra.",
+  "account.deletePassword": "Ange ditt lösenord för att bekräfta",
+  "account.deleteButton": "Radera mitt konto",
+  "account.deleted": "Ditt konto har raderats."
 }

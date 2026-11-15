@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Nie określono --",
   "identity.sexMale": "Mężczyzna",
   "identity.sexFemale": "Kobieta",
-  "identity.sexPreferNotToSay": "Wolę nie podawać",
   "identity.billingAddress": "Adres rozliczeniowy",
   "identity.hideBilling": "Ukryj",
   "identity.addBilling": "Dodaj dane rozliczeniowe",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Ten kod został już użyty. Użyj nowego.",
   "error.password_recently_used": "Niedawno używałeś tego hasła. Wybierz inne.",
   "error.no_webauthn_credentials": "Do tego konta nie przypisano żadnych kluczy bezpieczeństwa.",
-  "error.password_reset_required": "To konto musi zresetować hasło. Wysłaliśmy Ci e-mailem link do resetowania."
+  "error.password_reset_required": "To konto musi zresetować hasło. Wysłaliśmy Ci e-mailem link do resetowania.",
+
+  "login.twoFactorUnavailable": "To konto wymaga drugiego składnika, ale żadnego nie można tu użyć. Skontaktuj się z administratorem.",
+  "login.resendFailed": "Nie udało się ponownie wysłać kodu. Spróbuj ponownie za chwilę.",
+
+  "account.title": "Konto",
+  "account.profileHeading": "Profil",
+  "account.displayName": "Nazwa wyświetlana",
+  "account.profileSaved": "Twój profil został zaktualizowany.",
+  "account.exportHeading": "Twoje dane",
+  "account.exportDesc": "Pobierz kopię przechowywanych o Tobie danych osobowych jako plik JSON.",
+  "account.exportButton": "Pobierz moje dane",
+  "account.linkedHeading": "Powiązane konta logowania",
+  "account.linkedEmpty": "Brak powiązanych kont.",
+  "account.unlink": "Odłącz",
+  "account.unlinkConfirm": "Odłączyć to konto? Jeśli logujesz się za jego pomocą i nie masz hasła, nie będziesz mógł się już zalogować.",
+  "account.deleteHeading": "Usuń konto",
+  "account.deleteDesc": "To trwale usuwa Twoje konto i przechowywane razem z nim dane. Nie można tego cofnąć.",
+  "account.deletePassword": "Wpisz swoje hasło, aby potwierdzić",
+  "account.deleteButton": "Usuń moje konto",
+  "account.deleted": "Twoje konto zostało usunięte."
 }

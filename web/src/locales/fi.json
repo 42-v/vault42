@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Ei määritetty --",
   "identity.sexMale": "Mies",
   "identity.sexFemale": "Nainen",
-  "identity.sexPreferNotToSay": "En halua kertoa",
   "identity.billingAddress": "Laskutusosoite",
   "identity.hideBilling": "Piilota",
   "identity.addBilling": "Lisää laskutustiedot",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Tämä koodi on jo käytetty. Käytä uutta.",
   "error.password_recently_used": "Olet käyttänyt tätä salasanaa hiljattain. Valitse jokin muu.",
   "error.no_webauthn_credentials": "Tälle tilille ei ole rekisteröity suojausavaimia.",
-  "error.password_reset_required": "Tämän tilin salasana on vaihdettava. Lähetimme sinulle palautuslinkin sähköpostitse."
+  "error.password_reset_required": "Tämän tilin salasana on vaihdettava. Lähetimme sinulle palautuslinkin sähköpostitse.",
+
+  "login.twoFactorUnavailable": "Tämä tili vaatii toisen vaiheen, mutta mitään ei voi käyttää täällä. Ota yhteyttä ylläpitäjään.",
+  "login.resendFailed": "Koodia ei voitu lähettää uudelleen. Yritä hetken kuluttua uudelleen.",
+
+  "account.title": "Tili",
+  "account.profileHeading": "Profiili",
+  "account.displayName": "Näyttönimi",
+  "account.profileSaved": "Profiilisi on päivitetty.",
+  "account.exportHeading": "Tietosi",
+  "account.exportDesc": "Lataa JSON-tiedostona kopio sinusta tallennetuista henkilötiedoista.",
+  "account.exportButton": "Lataa tietoni",
+  "account.linkedHeading": "Yhdistetyt kirjautumistilit",
+  "account.linkedEmpty": "Yhtään tiliä ei ole yhdistetty.",
+  "account.unlink": "Poista yhteys",
+  "account.unlinkConfirm": "Poistetaanko tämän tilin yhteys? Jos kirjaudut sisään sen kautta etkä ole asettanut salasanaa, et voi enää kirjautua sisään.",
+  "account.deleteHeading": "Poista tili",
+  "account.deleteDesc": "Tämä poistaa tilisi ja sen mukana tallennetut tiedot pysyvästi. Toimintoa ei voi kumota.",
+  "account.deletePassword": "Vahvista syöttämällä salasanasi",
+  "account.deleteButton": "Poista tilini",
+  "account.deleted": "Tilisi on poistettu."
 }
