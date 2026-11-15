@@ -574,6 +574,22 @@ describe('BlobsView', () => {
     dl.restore()
   })
 
+  // An empty download attribute leaves the browser to invent a name from the blob URL.
+  it('names the download "download" when neither a label nor an id names it', async () => {
+    mockBlobs.value = [
+      { id: '', size_bytes: 1024, stored_bytes: 800, checksum: 'sha256:abc', created_at: '2026-02-24T10:00:00Z' },
+    ]
+    mockDownloadBlob.mockResolvedValue({ data: new ArrayBuffer(8) })
+
+    const dl = captureDownload()
+    const wrapper = mountView()
+    await wrapper.findAll('button').find(b => b.text() === 'Download')!.trigger('click')
+    await flushPromises()
+
+    expect(dl.anchor.download).toBe('download')
+    dl.restore()
+  })
+
   it('strips path separators and control characters from the download filename', async () => {
     mockBlobs.value = [
       { id: 'blob-evil', label: 'x', size_bytes: 1024, stored_bytes: 800, checksum: 'sha256:abc', created_at: '2026-02-24T10:00:00Z' },
@@ -686,5 +702,31 @@ describe('BlobsView deleting behind a password check', () => {
 
     expect(mockDeleteBlob).toHaveBeenCalledOnce()
     expect(wrapper.find('#confirm-password').exists()).toBe(false)
+  })
+
+  it('stops when the prompt is closed with Escape', async () => {
+    const wrapper = await pressDelete()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await flushPromises()
+
+    expect(mockDeleteBlob).toHaveBeenCalledOnce()
+    expect(wrapper.find('#confirm-password').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  // Only a missing password check is worth a prompt. Asking for a password over a file
+  // that is already gone would retry a delete that cannot succeed.
+  it('shows any other refusal and asks for no password', async () => {
+    mockDeleteBlob.mockReset().mockImplementation(async () => {
+      mockError.value = { code: 'not_found' }
+      return false
+    })
+
+    const wrapper = await pressDelete()
+
+    expect(wrapper.find('#confirm-password').exists()).toBe(false)
+    expect(wrapper.find('.vault42-alert-error').exists()).toBe(true)
+    expect(mockDeleteBlob).toHaveBeenCalledOnce()
   })
 })

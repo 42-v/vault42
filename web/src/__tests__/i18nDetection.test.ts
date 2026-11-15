@@ -125,6 +125,12 @@ describe('detectLocale', () => {
     expect(['zh-Hans', 'zh-Hant']).toContain(resolved)
   })
 
+  // A tag Intl.Locale refuses yields no script to choose between the Chinese bundles.
+  it('still serves a Chinese bundle when a malformed tag hides the script', () => {
+    setBrowserLanguages(['zh-TW-'])
+    expect(['zh-Hans', 'zh-Hant']).toContain(detectLocale(AVAILABLE, 'en'))
+  })
+
   it('returns the fallback when nothing in the preference list is available', () => {
     setBrowserLanguages(['kl-GL', 'xh-ZA', 'gn'])
     expect(detectLocale(AVAILABLE, 'en')).toBe('en')

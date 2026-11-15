@@ -17,6 +17,8 @@ const mockIsLoading = ref(false)
 const mockIsSaving = ref(false)
 const mockError = ref<{ code: string } | null>(null)
 const mockUser = ref<Record<string, unknown> | null>(null)
+// Drives the VaultAuthGuard stub: true = auth session still resolving.
+const mockGuardLoading = ref(false)
 
 vi.mock('@vault42/vue', () => ({
   useAccount: () => ({
@@ -37,7 +39,10 @@ vi.mock('@vault42/vue', () => ({
   }),
   VaultAuthGuard: defineComponent({
     setup(_, { slots }) {
-      return () => (slots.default ? slots.default() : h('div'))
+      return () => {
+        if (mockGuardLoading.value) return slots.loading ? slots.loading() : h('div')
+        return slots.default ? slots.default() : h('div')
+      }
     },
   }),
 }))
@@ -61,6 +66,7 @@ describe('AccountView', () => {
     mockIsSaving.value = false
     mockError.value = null
     mockUser.value = { id: 'u1', email: 'jane@example.com', display_name: 'Jane' }
+    mockGuardLoading.value = false
     mockFetchSocial.mockResolvedValue(undefined)
     mockLogout.mockResolvedValue(undefined)
   })
@@ -68,6 +74,14 @@ describe('AccountView', () => {
   it('reads the linked accounts when it opens', () => {
     mountView()
     expect(mockFetchSocial).toHaveBeenCalledOnce()
+  })
+
+  it('shows a spinner instead of the page while the session is still resolving', () => {
+    mockGuardLoading.value = true
+    const wrapper = mountView()
+
+    expect(wrapper.find('.vault42-spinner').exists()).toBe(true)
+    expect(wrapper.find('#account-display-name').exists()).toBe(false)
   })
 
   describe('profile', () => {
@@ -82,6 +96,18 @@ describe('AccountView', () => {
       mockUser.value = { id: 'u1', display_name: 'Late' }
       await flushPromises()
       expect((wrapper.find('#account-display-name').element as HTMLInputElement).value).toBe('Late')
+    })
+
+    // Sending the field absent would change nothing; an empty string is what was on screen.
+    it('saves an empty name for an account that never set one', async () => {
+      mockUser.value = { id: 'u1', email: 'jane@example.com' }
+      mockUpdateProfile.mockResolvedValue({ id: 'u1', display_name: '' })
+      const wrapper = mountView()
+
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+
+      expect(mockUpdateProfile).toHaveBeenCalledWith({ display_name: '' })
     })
 
     it('saves the name, says so, and updates the name the rest of the app shows', async () => {
@@ -202,12 +228,61 @@ describe('AccountView', () => {
       expect(mockUnlink).not.toHaveBeenCalled()
       expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     })
+
+    it('backs out of the warning on a click beside it', async () => {
+      mockSocial.value = [github]
+      const wrapper = mountView()
+
+      await button(wrapper, 'Unlink')!.trigger('click')
+      await wrapper.find('.vault42-modal-overlay').trigger('click')
+
+      expect(mockUnlink).not.toHaveBeenCalled()
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    })
+
+    it('backs out of the warning on Escape', async () => {
+      mockSocial.value = [github]
+      const wrapper = mountView()
+
+      await button(wrapper, 'Unlink')!.trigger('click')
+      await flushPromises()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      await flushPromises()
+
+      expect(mockUnlink).not.toHaveBeenCalled()
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('unlinks once when the warning is confirmed twice before it closes', async () => {
+      mockSocial.value = [github]
+      mockUnlink.mockResolvedValue(true)
+      const wrapper = mountView()
+
+      await button(wrapper, 'Unlink')!.trigger('click')
+      const confirm = wrapper.find('[role="dialog"]').findAll('button').find(b => b.text() === 'Unlink')!
+      ;(confirm.element as HTMLButtonElement).click()
+      ;(confirm.element as HTMLButtonElement).click()
+      await flushPromises()
+
+      expect(mockUnlink).toHaveBeenCalledOnce()
+    })
   })
 
   describe('deleting the account', () => {
     it('will not submit without a password', async () => {
       const wrapper = mountView()
       expect(button(wrapper, 'Delete my account')!.attributes('disabled')).toBeDefined()
+    })
+
+    // Enter in the empty password field submits the form past the disabled button.
+    it('will not erase when the form is submitted without a password', async () => {
+      const wrapper = mountView()
+
+      await wrapper.findAll('form')[1].trigger('submit')
+      await flushPromises()
+
+      expect(mockDeleteAccount).not.toHaveBeenCalled()
     })
 
     it('erases, signs out everywhere and lands on the sign-in page saying what happened', async () => {
