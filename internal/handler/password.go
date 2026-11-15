@@ -498,7 +498,12 @@ func (h *PasswordHandler) checkNewPassword(ctx context.Context, userID, newPassw
 	}
 
 	if h.pwHistory != nil {
-		history, _ := h.pwHistory.GetRecentByUser(ctx, userID, 5)
+		// A failed read used to be discarded, which made it an empty history and
+		// passed every password. A check that could not run refuses, as 500.
+		history, err := h.pwHistory.GetRecentByUser(ctx, userID, 5)
+		if err != nil {
+			return fmt.Errorf("read password history: %w", err)
+		}
 		for _, entry := range history {
 			// A capacity rejection arrives as (false, ErrArgon2Overloaded). Reading
 			// only the bool turned every comparison into "no match" under load, so a
