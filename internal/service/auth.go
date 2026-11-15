@@ -315,6 +315,9 @@ func (s *AuthService) SetLoginCountryRepo(r repository.LoginCountryRepository) {
 // account-lock notice.
 const newLocationNotifyWindow = 24 * time.Hour
 
+// deferredAuthJobTimeout bounds the work a login queues behind its response.
+const deferredAuthJobTimeout = 30 * time.Second
+
 // notifyNewCountry records the country a successful login came from and, when it
 // is a NEW country for a user who already had at least one recorded country,
 // sends a throttled out-of-band notice. Country granularity only: the raw IP is
@@ -329,7 +332,10 @@ const newLocationNotifyWindow = 24 * time.Hour
 // A first-ever login (the user had no recorded country) seeds the set silently:
 // the very first place someone logs in from is not a location change, so it must
 // not fire a notice.
-func (s *AuthService) notifyNewCountry(userID, emailAddr, ip, app string) {
+//
+// ctx is the job's, so a shutdown cancels this instead of waiting out a stuck database or
+// mail server. The timeout is for the ordinary case: nothing is waiting on this answer.
+func (s *AuthService) notifyNewCountry(ctx context.Context, userID, emailAddr, ip, app string) {
 	if s.ipIntel == nil || s.loginCountries == nil {
 		return
 	}
@@ -339,7 +345,8 @@ func (s *AuthService) notifyNewCountry(userID, emailAddr, ip, app string) {
 		// there is nothing to compare or notify about.
 		return
 	}
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(ctx, deferredAuthJobTimeout)
+	defer cancel()
 	wasNew, hadAny, err := s.loginCountries.UpsertAndWasNew(ctx, userID, cc)
 	if err != nil {
 		log.Printf("auth: login-country upsert failed for %s: %v", userID, err)
@@ -1063,7 +1070,7 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput, ip, ua string
 			}, nil
 		} else if s.mfaSvc.IsRequired() {
 			// No MFA methods configured but MFA is required — email OTP fallback
-			deferwork.Go(func(context.Context) { s.sendEmailOTP(user.ID, user.Email, app) })
+			deferwork.Go(func(ctx context.Context) { s.sendEmailOTP(ctx, user.ID, user.Email, app) })
 			challengePair, err := s.tokenSvc.IssueChallengeToken(ctx, user.ID, fp, MethodPassword)
 			if err != nil {
 				return nil, fmt.Errorf("issue 2FA challenge: %w", err)
@@ -1124,7 +1131,7 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput, ip, ua string
 
 	// New-location notice (AR-18): out of band, country granularity only, so it
 	// never blocks or fails the login.
-	deferwork.Go(func(context.Context) { s.notifyNewCountry(user.ID, user.Email, ip, app) })
+	deferwork.Go(func(ctx context.Context) { s.notifyNewCountry(ctx, user.ID, user.Email, ip, app) })
 
 	return &LoginResult{
 		AccessToken:  pair.AccessToken,
@@ -1844,7 +1851,7 @@ func (s *AuthService) CompleteMFALogin(ctx context.Context, userID, fingerprint,
 	// single-step one. Out of band, country granularity only. mfaUser is the
 	// re-read account resolved above (non-nil past the account-state gate).
 	app := vaultemail.AppFromContext(ctx)
-	deferwork.Go(func(context.Context) { s.notifyNewCountry(userID, mfaUser.Email, ip, app) })
+	deferwork.Go(func(ctx context.Context) { s.notifyNewCountry(ctx, userID, mfaUser.Email, ip, app) })
 
 	return &LoginResult{
 		AccessToken:  pair.AccessToken,
@@ -1860,9 +1867,17 @@ func (s *AuthService) SendEmailOTP(ctx context.Context, userID, emailAddr string
 	return s.doSendEmailOTP(ctx, userID, emailAddr, vaultemail.AppFromContext(ctx))
 }
 
+// QueueEmailOTP sends the emailed code off the request path, for a login that reaches
+// the fallback outside Login: the OAuth callback answers with a redirect, and SMTP
+// latency there would be timeable the same way it would be here.
+func (s *AuthService) QueueEmailOTP(userID, emailAddr, app string) {
+	deferwork.Go(func(ctx context.Context) { s.sendEmailOTP(ctx, userID, emailAddr, app) })
+}
+
 // sendEmailOTP is the fire-and-forget version called from the login flow goroutine.
-func (s *AuthService) sendEmailOTP(userID, emailAddr, app string) {
-	ctx := context.Background()
+func (s *AuthService) sendEmailOTP(ctx context.Context, userID, emailAddr, app string) {
+	ctx, cancel := context.WithTimeout(ctx, deferredAuthJobTimeout)
+	defer cancel()
 	if err := s.doSendEmailOTP(ctx, userID, emailAddr, app); err != nil {
 		log.Printf("auth: failed to send email OTP to %s: %v", userID, err)
 	}
