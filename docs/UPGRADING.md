@@ -33,14 +33,60 @@ where it used to skip it, and only the bridge's pods reach the vault's port 8080
 `REDIS_ADDR` are derived from the release when the chart deploys Postgres or Redis, so
 `helm install <anything> -f values-embedded.yaml` works under any release name. The gateway
 gains `VAULT_RECOVERY_PUBLIC_KEY_FILE`, `VAULT_MAX_EMAIL_TEMPLATE_SIZE` and, with
-`keyRotation.enabled`, `VAULT_KEY_ROTATION_DB`; the honeypot gets egress to its webhook.
+`keyRotation.enabled`, `VAULT_KEY_ROTATION_DB`; the honeypot gets egress to its webhook. With `metrics.enabled` and
+`metrics.prometheusRule.enabled`, the PrometheusRule gains one critical alert,
+`VaultRefreshFamilyRevokeFailed` (see below).
 
 **Secret.** No new keys. The gateway reads the recovery public key the vault already mounts.
 
-**Schema.** v1.1.3 shipped 43 migrations; this release ships 43, so an upgrade applies 0.
+**Schema.** v1.1.3 shipped 43 migrations; this release ships 44, so an upgrade applies 1.
+045 adds one nullable column, `auth.refresh_tokens.family_auth_time TIMESTAMPTZ`: the instant
+the user authenticated to open a refresh-token family, written only when that differs from
+the family's birth, which is a federated login dated by the identity provider's `auth_time`.
+NULL means the family's origin is its authentication instant, which is every password,
+passkey and MFA login and every family opened before the upgrade, so there is no backfill and
+existing sessions rotate exactly as they did. No grant changes: 001's table-level `INSERT`
+and `SELECT` cover the column, and 038's `UPDATE (used, revoked)` keeps it unwritable after
+the insert. A 1.1.3 binary rolled back onto the 045 schema names no such column and runs
+unchanged; federated families opened by 1.2.0 then rotate with the callback instant as
+`auth_time` again, as they did in 1.1.3.
 
-**Behaviour.** What an operator or an integrator can see:
+**Behaviour.** What an operator, a client or an integrator can see:
 
+* **A password change can answer 503 under load.** `POST /user/password` and
+  `POST /auth/password/reset/confirm` compare the new password against the last five with
+  Argon2id. A comparison refused for capacity used to read as "no match", so a recently used
+  password passed whenever a slot freed up before the hash; it now answers 503 `server_busy`,
+  the same as the hash itself does. Retry after a back-off. A password history that cannot be
+  read is refused with 500 `internal_error` rather than read as empty.
+* **A reset link survives a refused password.** `POST /auth/password/reset/confirm` spends
+  the link only once the new password has been accepted and hashed. After a `400`
+  (`password_too_short`, `password_breached`, `password_recently_used`) or the `503`, the same
+  link can be posted again with another password; a client that sent the user back to request
+  a new mail no longer has to. Two confirms racing on one link still write one password.
+* **The reset routes count in separate rate-limit buckets.** `POST /auth/password/reset` and
+  `POST /auth/password/reset/confirm` count in `pwreset` (3 per hour per address) and
+  `pwresetconfirm` (10 per hour), where they used to share one bucket of 3. Link requests can no longer
+  spend the confirm that finishes the reset. Both still fail closed without the cache.
+* **`POST /auth/confirm` refuses when its lockout counter cannot be read.** A cache error other
+  than a missing key answers 500 `internal_error` instead of skipping the lockout.
+* **Tokens with unreadable time claims are refused.** A JWT whose `exp`, `nbf` or `iat` is
+  present but is not a number in the NumericDate range is malformed, and so is one naming a
+  member twice under names Go's JSON decoder folds together (`iss` and `iſs`, at any depth,
+  including `cnf.jkt`). Tokens vault42 mints carry neither. The difference shows on an OIDC
+  provider whose ID token does: its login now fails instead of passing with that bound
+  unchecked.
+* **Federated logins keep the provider's `auth_time`, capped at the callback.** A refreshed
+  token from an OAuth/OIDC login states the instant the provider asserted, not the callback
+  instant, so a relying party enforcing `max_age` sees the real age of the login after a
+  refresh too. An asserted instant later than the callback is replaced by the callback
+  instant, on the login token and on the family.
+* **A new metric and alert.** `vault_refresh_family_revoke_failures_total` counts refresh-token
+  families a refused rotation (replay, fingerprint anomaly, account state, session lifetime or
+  inactivity) set out to revoke and the store did not. The request is still refused; each one
+  is a family that stayed live, and the service log names it (`not revoked after`). The chart's
+  `VaultRefreshFamilyRevokeFailed` fires on any increase over 15 minutes. Revoke the named
+  families once the token store is healthy.
 * **`SIGNING_KEY_FILE` set and unreadable now stops the process.** It used to boot on an
   ephemeral key, so each pod signed with its own and tokens failed at random. The exception is a
   file `VAULT_SECRET_FILE_CONSUME` removed on an earlier boot.
@@ -78,6 +124,8 @@ gains `VAULT_RECOVERY_PUBLIC_KEY_FILE`, `VAULT_MAX_EMAIL_TEMPLATE_SIZE` and, wit
   loopback too or the host is in `VAULT_OUTBOUND_ALLOWED_HOSTS`.
 * **The login page hides providers the server does not offer.** A deployment that relied on the
   buttons being there has none to lose: they led to `400 unknown_provider`.
+
+**Frontend image.** No change.
 
 ---
 

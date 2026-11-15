@@ -2,18 +2,56 @@
 
 ## 1.2.0 (unreleased)
 
-### Added
-
-* **An account page in the SPA,** at `/account`: edit the display name, download your data, manage
-  linked sign-ins and erase the account. Before this the routes existed and nothing reached them.
-  `useAccount` and five client methods carry it in the Vue SDK.
-* **The login page offers the providers the server has configured,** including OIDC ones under
-  their own names, and no divider when there are none. It always drew GitHub, Google and Facebook.
-* **DPoP in the Vue SDK:** `clientOptions: { dpop: true }` signs a proof for every request with a
-  non-extractable key kept in IndexedDB. Off by default, including in the bundled SPA.
+A minor release: new routes in the SPA and new API in the Vue SDK, and migration 045,
+which keeps a federated login's `auth_time` on its refresh family. Beside them, a long
+security list, fixes to password changes and resets, a JWT parser that read an unreadable
+time claim as absent, one new metric and chart alert, and CI that fuzzes every target and
+notices an untagged release. See `docs/UPGRADING.md` for what an operator, a client or an
+integrator can see.
 
 ### Fixed -- security
 
+* **A refresh restated a federated login as fresh.** The OAuth callback dates
+  the login token to the provider's `auth_time`, but a rotation stated the
+  family's birth, which for a federated login is the callback. One refresh
+  after a login answered out of an SSO session, a relying party's `max_age`
+  check passed on a login older than it allows, by as much as the age of the
+  provider's session. Migration 045 adds `auth.refresh_tokens.family_auth_time`,
+  written by a family's first row and inherited by every rotation, never taken
+  from the caller; a rotation states the earlier of it and the family's birth.
+  An integration test as the real `vault_app` role proves the role can write it
+  once and cannot rewrite it.
+* **A provider could assert a login in the future.** The ID token reader only
+  discards an `auth_time` past 2^40 s, so an instant hours ahead reached the
+  login token as stated and passed every `max_age` check until it had come and
+  gone. The callback now caps it at the moment the assertion arrived, on the
+  token and on the family.
+* **A JWT time claim that could not be read was treated as absent.** For
+  `MapClaims`, the type the OIDC ID token is parsed into, `{"nbf":"2999-01-01"}`
+  or `{"nbf":1e99}` verified as valid now, and without
+  `WithExpirationRequired` an unreadable `exp` verified as never expiring.
+  A present `exp`, `nbf` or `iat` that is not a number in the NumericDate range
+  is now malformed, as it already was for `RegisteredClaims`.
+* **Claim names were folded with `strings.ToLower`, not as encoding/json
+  folds them.** `ſ` (U+017F) and the Kelvin sign fold to `S` and `K` there, so
+  `{"iss":"a","iſs":"b"}` passed the duplicate-name refusal and set the issuer to
+  `b`. The refusal now uses encoding/json's fold, and checks every object rather
+  than only the top level, because `cnf.jkt`, the DPoP binding, is nested.
+* **A recently used password was accepted under load.** The history check read
+  only the boolean from each Argon2id comparison, so a comparison refused for
+  capacity read as "no match", and the change went through whenever a slot freed
+  up before the hash. It now answers 503 `server_busy`.
+* **A password history that could not be read accepted every password.** The
+  read error was discarded and the history was empty. It now refuses, as 500.
+* **`POST /auth/confirm` skipped its lockout when the counter could not be
+  read.** A cache error other than a missing key read as "no failures"; it now
+  refuses, as the window write beside it already did.
+* **`pnpm audit --audit-level high` failed the required Frontend check** on
+  re2js (GHSA-gg6h-894w-4m9c), pulled in by markdownlint-cli 0.50. Override
+  floors: re2js 2.8.7, and minimatch 11.0.1 (GHSA-g3hv-75wg-m249) and glob
+  14.0.2 (GHSA-3g3m-2fjr-6pw4) for two moderate advisories published since
+  1.1.3. All three are development tooling. `pnpm audit` reports no known
+  vulnerabilities at any severity.
 * **The blob quota held per pod, not per owner.** Two pods could each read the total, decide an upload
   fit, and both store it: one owner held 4 blobs against a limit of 1 in the test that shows it. It is
   now a database lock, like the document store's. A named replacement that fails rolls back, where it
@@ -56,6 +94,22 @@
 
 ### Fixed
 
+* **A refused password cost the user the reset link.** The confirm spent the
+  token before checking the new password, so a `password_breached`,
+  `password_recently_used` or `server_busy` answer meant requesting another
+  mail. The token is now looked up, the password checked and hashed, and only
+  then consumed by the atomic get-and-delete that keeps it single use.
+* **Link requests spent the confirm's rate limit.** One 3-per-hour bucket
+  fronted both reset routes, so three link requests (one slow mail is enough to
+  send three) left no attempt to finish the reset, and anyone behind the same
+  address could spend it for a stranger. The confirm has its own bucket,
+  `pwresetconfirm`, of 10 per hour.
+* **A refused rotation that failed to revoke its family left no trace.** Replay,
+  fingerprint anomaly, account state, session lifetime and inactivity refusals
+  each discarded the revocation's error, so a family that stayed live, and a
+  sibling token still rotating from it, were invisible. Each failure is now
+  logged with the family and the refusal, counted, and recorded as
+  `family_revoked` on the rotation-race `token_revoke` audit row.
 * **A social sign-in owing a second factor reached an empty form.** The callback now names the
   factors that can finish it, mails a code to someone with none under `VAULT_MFA_REQUIRED`, and the
   form says so when nothing can. The form also has a way back now, and shows the backup code form
@@ -94,12 +148,41 @@
 * **Seeded addresses were not folded,** so a capitalised one could never log in, and the seed logged
   every address on every boot.
 
+### Added
+
+* **An account page in the SPA,** at `/account`: edit the display name, download your data, manage
+  linked sign-ins and erase the account. Before this the routes existed and nothing reached them.
+  `useAccount` and five client methods carry it in the Vue SDK.
+* **The login page offers the providers the server has configured,** including OIDC ones under
+  their own names, and no divider when there are none. It always drew GitHub, Google and Facebook.
+* **DPoP in the Vue SDK:** `clientOptions: { dpop: true }` signs a proof for every request with a
+  non-extractable key kept in IndexedDB. Off by default, including in the bundled SPA.
+* **`vault_refresh_family_revoke_failures_total`** counts those families, and the
+  chart's PrometheusRule gains `VaultRefreshFamilyRevokeFailed` (critical) on any
+  increase over 15 minutes.
+
 ### Changed
 
-* **CI:** every fuzz target is swept nightly, where 24 of 29 had only ever run their seeds; a nightly
-  check goes red if a cut version goes untagged; actionlint and zizmor gate the workflows. gosec
-  2.30 retires the toolchain workaround. See `CONTRIBUTING.md`.
-* **Dependencies:** the Dependabot queue, and `pnpm audit` floors for re2js, minimatch and glob.
+* **1.1.3 sat untagged for a week, and nothing noticed.** The nightly now runs
+  `scripts/check-release-drift.sh`, which fails once VERSION has gone 72 hours
+  without its tag.
+* **Every fuzz target is fuzzed.** 24 of the 29, among them OAuth state, PKCE,
+  the JWT header parser and the outbound SSRF guard, only ever ran their seeds.
+  `scripts/fuzz-all.sh` finds the targets from source and the nightly sweeps
+  them; it fails closed on a pattern that fuzzes nothing.
+* **The workflows are linted.** actionlint and zizmor run in the required Lint
+  (non-Go) job. The release job no longer restores a pnpm cache, step outputs
+  reach the shell through `env`, and five pin comments that named the wrong
+  version are corrected.
+* **Scanners:** gosec 2.30, which reads Go 1.27.3 export data, so the
+  `GOTOOLCHAIN=go1.27.1` pin from 1.1.2 is gone; govulncheck 1.9.0;
+  golangci-lint 2.15.0.
+* **`local-ci.sh --at-tag` wrote its scratch tag to the real repository** when
+  run from a linked worktree, because `.git` is a file there. Fixed, with a test.
+* **Dependencies:** the golang builder image digest; cdproto 0.158.4 (browser
+  suite); the npm-dev group.
+* **`docs/admin-gateway.md`** matches the code's RBAC tiers, routes and
+  allowlist, and a spec test holds it there.
 * **Tests that could not fail now can.** A mutation sweep found the TOTP seed could be stored in the
   clear, a reset link left reusable and erasure run scrub-last with the suite still green. Those
   compliance tests and the WebAuthn, OAuth and email-verify replays now drive the real handlers,
