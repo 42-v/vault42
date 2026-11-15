@@ -516,6 +516,38 @@ and `UserRepo.ClearImportPending` are `vault_app`'s own statements, and
   email confirmation, import claiming, the import path's own ban and the lock/unlock pair all
   still work.
 
+### AR-20: The Metrics Port Is Open to Every Pod Until `metrics.networkPolicy.from` Names a Source
+
+`/metrics` is off by default, on a listener of its own and unauthenticated. With `metrics.enabled`
+the chart's NetworkPolicy opens that port to the peers in `metrics.networkPolicy.from`, and an empty
+list, which is the default, renders no `from` at all, so any pod that can route to the vault can read
+the counters.
+
+**What is exposed:** process counters such as Argon2 semaphore use and login and token totals. No
+account, address or token appears in them, but login totals do tell a watcher how an attack is going.
+
+**Why accepted:** there is no selector the chart could default to, because it does not know where a
+deployment's Prometheus runs, and a default that refuses every scrape reads as a broken monitoring
+setup. Set `metrics.networkPolicy.from` to the scraper's namespace or pods wherever other workloads
+share the cluster.
+
+### AR-21: `vault_app` Can Write `auth.admin_config`, and Cannot Withdraw the Claim It Writes
+
+`vault_app` holds `SELECT, INSERT, UPDATE` on `auth.admin_config` (migration 001), because the first
+boot claims `admin_token_hash` from the main binary. So anything reaching the database as that role
+can replace the hash. That buys little: the token gates CLI operations on a process already running
+as `vault_app`, so it is operator convenience and not an authorization boundary.
+
+The role also has no `DELETE`, which is the part that can bite without an attacker. When the first
+boot cannot deliver the token it tries to withdraw the claim, that delete is refused under this role,
+and the critical log line it writes is the only way to find out. The row then has to be removed by
+hand before an admin token can be minted again.
+
+**Why accepted for now:** the failure is loud and recoverable, and it needs a first boot that could
+not deliver its token. A narrow `SECURITY DEFINER` function to release the claim would close it and
+needs a migration, so it is tracked in `docs/TODO.md` rather than bundled into a release that
+otherwise has none.
+
 ---
 
 ## Resolved Risks
