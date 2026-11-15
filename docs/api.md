@@ -346,6 +346,7 @@ vault_audit_events_dropped_total 0
 | `vault_tokens_issued_total` | Counter | Total access tokens issued (login + MFA completion) |
 | `vault_tokens_refreshed_total` | Counter | Total token refresh operations |
 | `vault_refresh_token_replays_total` | Counter | Refresh tokens presented after they were already spent. Each one burned a rotation family; any non-zero rate is a session credential in more than one pair of hands |
+| `vault_refresh_family_revoke_failures_total` | Counter | Refresh-token families a refused rotation (replay, fingerprint anomaly, account state, session lifetime or inactivity) tried to revoke and the store did not. The request was still refused; each one is a family that stayed live. A log line names the family, and the rotation-race `token_revoke` audit row and the `refresh_token_replayed` row carry `family_revoked` |
 | `vault_audit_buffer_full_total` | Counter | Audit events that arrived to a full in-memory buffer. Non-critical events were discarded; critical event types were written straight to the store instead |
 | `vault_audit_events_dropped_total` | Counter | Buffered audit entries discarded because the store rejected the batch and the retry would not fit back into the buffer |
 

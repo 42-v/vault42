@@ -1422,7 +1422,7 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, ip, ua string, 
 	fpInput.UserAgent = ua
 	fp := vaultcrypto.ComputeFingerprint(fpInput)
 	if stored.FingerprintHash != "" && !vaultcrypto.CompareFingerprints(stored.FingerprintHash, fp) {
-		s.tokens.RevokeFamily(ctx, stored.FamilyID)                                                   // #nosec G104 -- best-effort revocation; returning ErrTokenInvalid regardless
+		s.revokeFamilyOnRefusal(ctx, stored.FamilyID, "fingerprint_anomaly")
 		s.auditLog.Log(ctx, audit.FingerprintAnomaly, stored.UserID, stored.ClientID, ip, ua, fp, "", // #nosec G104 -- audit is best-effort, never blocks auth flow
 			map[string]interface{}{"expected": stored.FingerprintHash})
 		return nil, ErrTokenInvalid
@@ -1517,7 +1517,7 @@ func (s *AuthService) containRefreshReuse(ctx context.Context, stored *model.Ref
 	revokeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), replayRevokeTimeout)
 	defer cancel()
 
-	revoked := s.tokens.RevokeFamily(revokeCtx, stored.FamilyID) == nil
+	revoked := s.revokeFamilyOnRefusal(revokeCtx, stored.FamilyID, reason)
 	if s.metrics != nil {
 		s.metrics.RecordRefreshTokenReplayed()
 	}
@@ -1526,6 +1526,26 @@ func (s *AuthService) containRefreshReuse(ctx context.Context, stored *model.Ref
 			"reason": reason, "family_id": stored.FamilyID,
 			"family_revoked": revoked,
 		})
+}
+
+// revokeFamilyOnRefusal revokes the family behind a refused rotation and reports
+// a revocation the store did not perform.
+//
+// Every caller refuses the request whatever this returns. What a failure changes
+// is that the family stays live, so a sibling token from it keeps rotating, and
+// the error used to be discarded at each call site with nothing written
+// anywhere. The log line names the family and the refusal, never a token; the
+// counter is what a deployment can alert on without reading logs.
+func (s *AuthService) revokeFamilyOnRefusal(ctx context.Context, familyID, refusal string) bool {
+	err := s.tokens.RevokeFamily(ctx, familyID)
+	if err == nil {
+		return true
+	}
+	log.Printf("auth: refresh family %s not revoked after %s: %v", familyID, refusal, err)
+	if s.metrics != nil {
+		s.metrics.RecordRefreshFamilyRevokeFailed()
+	}
+	return false
 }
 
 // accountStillHoldsSessions re-reads the account behind a rotation and returns
@@ -1557,7 +1577,7 @@ func (s *AuthService) accountStillHoldsSessions(ctx context.Context, stored *mod
 		return user, nil
 	}
 
-	s.tokens.RevokeFamily(ctx, stored.FamilyID) // #nosec G104 -- best-effort; reject regardless
+	s.revokeFamilyOnRefusal(ctx, stored.FamilyID, "account_state")
 	switch {
 	case user != nil && user.Banned:
 		return nil, ErrAccountBanned
@@ -1701,9 +1721,15 @@ func (s *AuthService) issueRotatedPair(ctx context.Context, stored *model.Refres
 		// claim a replay it cannot demonstrate. Filing a logout race as the
 		// critical class would page an operator for a second browser tab.
 		if errors.Is(err, repository.ErrFamilyRevoked) {
-			s.tokens.RevokeFamily(ctx, stored.FamilyID)                                            // #nosec G104 -- best-effort revocation; returning ErrReplayDetected regardless
+			// family_revoked is the key containRefreshReuse writes on its row, for
+			// the same reason: a family that stayed live is a different incident
+			// from one that was burned, and the row is the only record of which.
+			revoked := s.revokeFamilyOnRefusal(ctx, stored.FamilyID, "family_revoked_during_rotation")
 			s.auditLog.Log(ctx, audit.TokenRevoke, stored.UserID, stored.ClientID, ip, ua, "", "", // #nosec G104 -- audit is best-effort, never blocks auth flow
-				map[string]interface{}{"reason": "family_revoked_during_rotation", "family_id": stored.FamilyID})
+				map[string]interface{}{
+					"reason": "family_revoked_during_rotation", "family_id": stored.FamilyID,
+					"family_revoked": revoked,
+				})
 			return nil, ErrReplayDetected
 		}
 		return nil, err
@@ -2482,7 +2508,7 @@ func (s *AuthService) enforceSessionLifetime(ctx context.Context, stored *model.
 	}
 
 	if bounded && !time.Now().Before(origin.Add(maxLifetime)) {
-		s.tokens.RevokeFamily(ctx, stored.FamilyID)                                            // #nosec G104 -- best-effort revocation; rejecting regardless
+		s.revokeFamilyOnRefusal(ctx, stored.FamilyID, "session_lifetime_exceeded")
 		s.auditLog.Log(ctx, audit.TokenRevoke, stored.UserID, stored.ClientID, ip, ua, "", "", // #nosec G104 -- audit is best-effort, never blocks auth flow
 			map[string]interface{}{
 				"reason":    "session_lifetime_exceeded",
@@ -2556,7 +2582,7 @@ func (s *AuthService) enforceSessionInactivity(ctx context.Context, stored *mode
 	}
 
 	if !time.Now().Before(stored.CreatedAt.Add(idleTimeout)) {
-		s.tokens.RevokeFamily(ctx, stored.FamilyID)                                            // #nosec G104 -- best-effort revocation; rejecting regardless
+		s.revokeFamilyOnRefusal(ctx, stored.FamilyID, "session_inactivity_exceeded")
 		s.auditLog.Log(ctx, audit.TokenRevoke, stored.UserID, stored.ClientID, ip, ua, "", "", // #nosec G104 -- audit is best-effort, never blocks auth flow
 			map[string]interface{}{
 				"reason":    "session_inactivity_exceeded",
