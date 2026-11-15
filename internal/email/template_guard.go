@@ -235,24 +235,25 @@ func subjectRefusal() error {
 
 // guardSubject holds a subject line to what a file override's subject body is held to.
 // The two canary sets differ only in the secrets, so a subject that renders differently
-// under them has one in it, however it got there.
-func guardSubject(src string) error {
+// under them has one in it, however it got there. It returns the template it checked,
+// so the subject that is sent is that one rather than a second parse of the same text.
+func guardSubject(src string) (*template.Template, error) {
 	tmpl, err := template.New(guardSubjectName).Funcs(safeFuncMap()).Parse(src)
 	if err != nil {
-		return fmt.Errorf("email: template does not compile: %w", err)
+		return nil, fmt.Errorf("email: template does not compile: %w", err)
 	}
 	first, err := executeForGuard(tmpl, guardDataSets[0])
 	if err != nil {
-		return err
+		return nil, err
 	}
 	second, err := executeForGuard(tmpl, guardDataSets[1])
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if first != second {
-		return subjectRefusal()
+		return nil, subjectRefusal()
 	}
-	return nil
+	return tmpl, nil
 }
 
 // guardData builds the data a validation render sees. Only the three secret
