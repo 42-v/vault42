@@ -2,8 +2,11 @@ package adminapi
 
 import (
 	"bytes"
+	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,5 +45,47 @@ func TestAdminTOTPSetup_UnusableMasterKeyStoresNothing(t *testing.T) {
 	}
 	if body := rec.Body.String(); bytes.Contains([]byte(body), []byte("otpauth://")) {
 		t.Error("a QR provisioning URI was returned for a secret that was never encrypted")
+	}
+}
+
+// Through the handler rather than the cipher: storing the seed in the clear here would pass
+// any test of encryptTOTPSecret, and on this plane it is the second factor for the keys.
+func TestAdminTOTPSetup_StoresTheSeedEncryptedAndBoundToTheAdmin(t *testing.T) {
+	repo := newFakeAdminRepo()
+	admin := &model.AdminUser{ID: "adm-1", Username: "root"}
+	repo.users[admin.ID] = admin
+	masterKey := bytes.Repeat([]byte{0x42}, 32)
+
+	h := NewAuthHandler(repo, &stubAdminSessionRepo{}, audit.NewLogger(&mocks.MockAuditRepo{}, 0),
+		masterKey, "", time.Hour, 5, time.Hour)
+
+	rec := httptest.NewRecorder()
+	h.TOTPSetup(rec, adminCtx(httptest.NewRequest(http.MethodPost, "/admin/totp/setup", nil)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d (body: %s)", rec.Code, rec.Body.String())
+	}
+	var enrolled struct {
+		Secret string `json:"secret"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &enrolled); err != nil || enrolled.Secret == "" {
+		t.Fatalf("setup returned no secret: %v", err)
+	}
+
+	stored := repo.users[admin.ID].TOTPSecretEnc
+	if stored == "" {
+		t.Fatal("setup stored nothing")
+	}
+	if strings.Contains(stored, enrolled.Secret) || strings.Contains(stored, hex.EncodeToString([]byte(enrolled.Secret))) {
+		t.Fatal("the stored form carries the seed")
+	}
+	plain, err := decryptTOTPSecret(stored, masterKey, admin.ID)
+	if err != nil {
+		t.Fatalf("the stored form does not open: %v", err)
+	}
+	if plain != enrolled.Secret {
+		t.Error("the stored form opens to something other than the seed")
+	}
+	if _, err := decryptTOTPSecret(stored, masterKey, "adm-2"); err == nil {
+		t.Error("the stored form opens for another admin")
 	}
 }

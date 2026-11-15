@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,10 +147,20 @@ func TestVerifyIDToken_Rejections(t *testing.T) {
 
 	// An absent expected nonce must fail the login, not silently skip the
 	// binding check: a token that verifies without one is an injected token.
+	//
+	// The token carries no nonce either, or it would be refused for the mismatch further
+	// down and the guard could go missing without anything noticing. Lost state and a
+	// token omitting the claim is the case the guard is for: the two blanks compare equal.
 	t.Run("empty expected nonce is rejected", func(t *testing.T) {
-		tok := signIDToken(t, key, "k1", baseClaims(srv.URL, "client-1"))
-		if _, err := p.VerifyIDToken(ctx, tok, ""); err == nil {
+		claims := baseClaims(srv.URL, "client-1")
+		delete(claims, "nonce")
+		tok := signIDToken(t, key, "k1", claims)
+		_, err := p.VerifyIDToken(ctx, tok, "")
+		if err == nil {
 			t.Fatal("an otherwise-valid token must be rejected when no nonce is expected")
+		}
+		if !strings.Contains(err.Error(), "no expected nonce") {
+			t.Errorf("refused for the wrong reason: %v", err)
 		}
 	})
 }

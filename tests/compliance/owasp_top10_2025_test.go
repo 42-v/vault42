@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/42-v/vault42/internal/config"
 )
 
 // =============================================================================
@@ -658,35 +660,52 @@ func flattenConcat(e ast.Expr) []ast.Expr {
 // that the non-dev profile refuses to start when a control is off, so the
 // assertion is that each refusal is still wired into Config.Validate.
 func TestOWASP_A02_2025_ProductionProfileRefusesInsecureDefaults(t *testing.T) {
-	src := readProductionSource(t, "internal/config/config.go")
-	idx := strings.Index(src, "func (c *Config) Validate() error")
-	if idx < 0 {
-		t.Fatal("A02:2025: Config.Validate is gone; the startup security gate no longer exists")
+	secure := func(profile config.Profile) *config.Config {
+		return &config.Config{
+			Profile:          profile,
+			HMACSecret:       []byte(strings.Repeat("h", 32)),
+			Pepper:           strings.Repeat("p", 32),
+			MasterKey:        []byte(strings.Repeat("m", 32)),
+			Origin:           "https://vault.test",
+			TLSEnabled:       true,
+			TLSCertFile:      "/tls/cert.pem",
+			TLSKeyFile:       "/tls/key.pem",
+			RateLimitEnabled: true,
+		}
 	}
-	validate := src[idx:]
-	if end := strings.Index(validate, "\nfunc "); end > 0 {
-		validate = validate[:end]
+	if err := secure(config.ProfileProduction).Validate(); err != nil {
+		t.Fatalf("A02:2025: a fully configured production profile is refused, so the refusals below prove nothing: %v", err)
 	}
 
-	for _, c := range []struct{ needle, control string }{
-		{"HMACSecret", "HMAC secret length"},
-		{"Pepper", "password pepper length"},
-		{"RateLimitEnabled", "rate limiting cannot be silently disabled"},
-		{"TLSEnabled", "TLS cannot be silently disabled"},
-		{"Origin", "a CORS origin must be declared"},
+	for _, c := range []struct {
+		control string
+		weaken  func(*config.Config)
+	}{
+		{"HMAC secret length", func(c *config.Config) { c.HMACSecret = []byte(strings.Repeat("h", 31)) }},
+		{"password pepper length", func(c *config.Config) { c.Pepper = strings.Repeat("p", 31) }},
+		{"rate limiting cannot be silently disabled", func(c *config.Config) { c.RateLimitEnabled = false }},
+		{"TLS cannot be silently disabled", func(c *config.Config) { c.TLSEnabled = false }},
+		{"a CORS origin must be declared", func(c *config.Config) { c.Origin = "" }},
 	} {
-		if !strings.Contains(validate, c.needle) {
-			t.Errorf("A02:2025: Config.Validate no longer checks %s (%s)", c.needle, c.control)
+		weakened := secure(config.ProfileProduction)
+		c.weaken(weakened)
+		if err := weakened.Validate(); err == nil {
+			t.Errorf("A02:2025: the production profile starts without: %s", c.control)
+		}
+
+		// The bypass has to be the dev profile's and nobody else's.
+		weakenedDev := secure(config.ProfileDev)
+		c.weaken(weakenedDev)
+		if err := weakenedDev.Validate(); err != nil {
+			t.Errorf("A02:2025: the dev profile refused a relaxed %s: %v", c.control, err)
 		}
 	}
 
 	// The default profile must be the strict one. A deployment that forgets to
 	// set VAULT_PROFILE has to land in production, not in dev.
+	src := readProductionSource(t, "internal/config/config.go")
 	if !strings.Contains(src, `envOr("VAULT_PROFILE", "production")`) {
 		t.Error(`A02:2025: the default profile is no longer "production"; an unset VAULT_PROFILE would relax every gate`)
-	}
-	if !strings.Contains(validate, "ProfileDev") {
-		t.Error("A02:2025: Config.Validate no longer distinguishes the dev profile; verify the bypass is still scoped")
 	}
 }
 

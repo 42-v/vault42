@@ -32,6 +32,7 @@ func TestWriteUploadError_StatusMapping_v089(t *testing.T) {
 		{"too_small", service.ErrBlobTooSmall, http.StatusBadRequest, "blob_too_small"},
 		{"too_large", service.ErrBlobTooLarge, http.StatusRequestEntityTooLarge, "blob_too_large"},
 		{"quota_exceeded", service.ErrQuotaExceeded, http.StatusConflict, "quota_exceeded"},
+		{"account_erased", service.ErrAccountErased, http.StatusUnauthorized, "unauthorized"},
 		{"default_internal", service.ErrBlobNotFound, http.StatusInternalServerError, "internal_error"},
 	}
 	for _, tt := range tests {

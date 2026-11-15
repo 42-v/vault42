@@ -337,37 +337,6 @@ func TestNIST_TOTPSecretEntropy(t *testing.T) {
 	}
 }
 
-func TestNIST_TOTPSecretEncryptedAtRest(t *testing.T) {
-	// NIST SP 800-63B-4 §3.1.4.1: Secrets must be protected at rest.
-	// Vault encrypts with AES-256-GCM before DB storage.
-	secret, _ := vaultcrypto.GenerateTOTPSecret()
-	masterKey := make([]byte, 32)
-	rand.Read(masterKey)
-
-	encrypted, err := vaultcrypto.Encrypt([]byte(secret), masterKey)
-	if err != nil {
-		t.Fatalf("Encrypt failed: %v", err)
-	}
-	if strings.Contains(string(encrypted), secret) {
-		t.Fatal("Encrypted blob contains plaintext secret")
-	}
-
-	decrypted, err := vaultcrypto.Decrypt(encrypted, masterKey)
-	if err != nil {
-		t.Fatalf("Decrypt failed: %v", err)
-	}
-	if string(decrypted) != secret {
-		t.Fatal("Decrypted secret does not match original")
-	}
-
-	wrongKey := make([]byte, 32)
-	rand.Read(wrongKey)
-	_, err = vaultcrypto.Decrypt(encrypted, wrongKey)
-	if err == nil {
-		t.Fatal("Decrypt with wrong key should fail")
-	}
-}
-
 func TestNIST_TOTPTimeWindow(t *testing.T) {
 	// NIST SP 800-63B-4 §3.1.4.1: OTP accepted only within a limited time window.
 	// Vault allows ±1 period (30s), so window is 90 seconds total.

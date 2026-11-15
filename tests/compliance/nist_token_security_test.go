@@ -2,18 +2,22 @@ package compliance
 
 import (
 	"context"
-	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/42-v/vault42/internal/audit"
 	"github.com/42-v/vault42/internal/cache"
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
+	"github.com/42-v/vault42/internal/handler"
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/oauth2"
 	"github.com/42-v/vault42/internal/service"
+	"github.com/42-v/vault42/tests/mocks"
 )
 
 // =============================================================================
@@ -241,44 +245,52 @@ func TestNIST_HMAC_SHA256_TokenHashing(t *testing.T) {
 
 // --- Section 5.1: Password Reset Token Single-Use ---
 
+// redeemResetLinkTwice spends one reset link twice through the real handler, against a
+// cache that really forgets. Testing the cache alone, or the token's hash, stays green if
+// the handler reads the token without consuming it, which is the thing being claimed.
+func redeemResetLinkTwice(t *testing.T) (first, second *httptest.ResponseRecorder, writes int) {
+	t.Helper()
+	mc := cache.NewMemoryCache()
+	t.Cleanup(func() { mc.Close() })
+
+	const token = "single-use-reset-token"
+	if err := mc.Set(context.Background(), "reset:"+vaultcrypto.SHA256Hex(token), "user-1", 15*time.Minute); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	users := &mocks.MockUserRepo{
+		GetByIDFn: func(_ context.Context, id string) (*model.User, error) {
+			return &model.User{ID: id, Email: "user@example.com", EmailVerified: true}, nil
+		},
+		UpdatePasswordFn: func(context.Context, string, string) error {
+			writes++
+			return nil
+		},
+	}
+	h := handler.NewPasswordHandler(users, &mocks.MockPasswordHistoryRepo{}, &mocks.MockRefreshTokenRepo{}, nil,
+		audit.NewLogger(&mocks.MockAuditRepo{}, 0), mc, "https://vault.test", "Vault", "", 15, nil, false)
+
+	confirm := func() *httptest.ResponseRecorder {
+		body := strings.NewReader(`{"token":"` + token + `","password":"a-new-password-long-enough"}`)
+		rec := httptest.NewRecorder()
+		h.ResetConfirm(rec, httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", body))
+		return rec
+	}
+	first = confirm()
+	second = confirm()
+	return first, second, writes
+}
+
 func TestNIST_PasswordResetSingleUse(t *testing.T) {
 	// NIST SP 800-63B-4 §5.1: Password reset tokens MUST be single-use.
-	// Vault uses GetAndDelete for atomic single-use token consumption.
-	// After one successful retrieval, the token must no longer exist.
+	first, second, writes := redeemResetLinkTwice(t)
 
-	mc := cache.NewMemoryCache()
-	defer mc.Close()
-	ctx := context.Background()
-
-	tokenKey := "password_reset:user123"
-	tokenValue := "single-use-reset-token-abc123"
-
-	// Store the reset token
-	if err := mc.Set(ctx, tokenKey, tokenValue, 15*time.Minute); err != nil {
-		t.Fatalf("Set failed: %v", err)
+	if first.Code != http.StatusOK {
+		t.Fatalf("the first use answered %d: %s", first.Code, first.Body.String())
 	}
-
-	// First GetAndDelete succeeds
-	val, err := mc.GetAndDelete(ctx, tokenKey)
-	if err != nil {
-		t.Fatalf("First GetAndDelete should succeed: %v", err)
+	if second.Code != http.StatusBadRequest || !strings.Contains(second.Body.String(), "invalid_or_expired_token") {
+		t.Errorf("the second use answered %d: %s", second.Code, second.Body.String())
 	}
-	if val != tokenValue {
-		t.Fatalf("Expected %q, got %q", tokenValue, val)
-	}
-
-	// Second GetAndDelete returns ErrNotFound (token consumed)
-	_, err = mc.GetAndDelete(ctx, tokenKey)
-	if err == nil {
-		t.Fatal("Second GetAndDelete must fail — token should be consumed")
-	}
-	if !errors.Is(err, cache.ErrNotFound) {
-		t.Fatalf("Expected ErrNotFound, got: %v", err)
-	}
-
-	// Regular Get also returns ErrNotFound
-	_, err = mc.Get(ctx, tokenKey)
-	if !errors.Is(err, cache.ErrNotFound) {
-		t.Fatalf("Get after GetAndDelete must return ErrNotFound, got: %v", err)
+	if writes != 1 {
+		t.Errorf("the password was written %d times, want once", writes)
 	}
 }
