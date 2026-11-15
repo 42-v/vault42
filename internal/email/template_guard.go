@@ -204,6 +204,9 @@ func guardTemplate(src []byte) error {
 			rendered = append(rendered, out)
 		}
 		branded, alternate, unbranded := rendered[0], rendered[1], rendered[2]
+		if body.Name() == guardSubjectName && branded != alternate {
+			return subjectRefusal()
+		}
 		masked := maskSecrets(branded, guardCanaryA)
 		if masked != maskSecrets(alternate, guardCanaryB) {
 			return guardRefusal("the rendered body changes with the value of the link, token or " +
@@ -217,6 +220,37 @@ func guardTemplate(src []byte) error {
 		if err := scanEmailDocument(maskSecrets(unbranded, guardCanaryA)); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// guardSubjectName is the body a file override puts its subject line in.
+const guardSubjectName = "subject"
+
+func subjectRefusal() error {
+	return guardRefusal("the subject changes with the value of the link, token or code. A subject " +
+		"is shown on a lock screen and stored in the clear by every mail system it passes through, " +
+		"so a secret may only appear in the body")
+}
+
+// guardSubject holds a subject line to what a file override's subject body is held to.
+// The two canary sets differ only in the secrets, so a subject that renders differently
+// under them has one in it, however it got there.
+func guardSubject(src string) error {
+	tmpl, err := template.New(guardSubjectName).Funcs(safeFuncMap()).Parse(src)
+	if err != nil {
+		return fmt.Errorf("email: template does not compile: %w", err)
+	}
+	first, err := executeForGuard(tmpl, guardDataSets[0])
+	if err != nil {
+		return err
+	}
+	second, err := executeForGuard(tmpl, guardDataSets[1])
+	if err != nil {
+		return err
+	}
+	if first != second {
+		return subjectRefusal()
 	}
 	return nil
 }
@@ -261,32 +295,37 @@ var guardSecretFields = map[string]bool{"URL": true, "Token": true, "Code": true
 // steer control flow or be bound to a variable that later does.
 func refuseSecretControlFlow(bodies []*template.Template) error {
 	for _, body := range bodies {
-		if err := walkGuardNode(body.Tree.Root); err != nil {
+		if err := walkGuardNode(body.Tree.Root, true); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func walkGuardNode(n parse.Node) error {
+// walkGuardNode checks one node. dotIsData says whether {{.}} still stands for the whole
+// TemplateData at this point, because the data carries every secret: printing it, or
+// comparing a print of it, reaches a secret without naming one. A with or a range rebinds
+// dot inside its body, and every body starts out bound to the data, nested templates
+// included.
+func walkGuardNode(n parse.Node, dotIsData bool) error {
 	switch node := n.(type) {
 	case *parse.ListNode:
 		if node == nil {
 			return nil
 		}
 		for _, child := range node.Nodes {
-			if err := walkGuardNode(child); err != nil {
+			if err := walkGuardNode(child, dotIsData); err != nil {
 				return err
 			}
 		}
 	case *parse.IfNode:
-		return walkGuardBranch(&node.BranchNode, "if")
+		return walkGuardBranch(&node.BranchNode, "if", dotIsData, dotIsData)
 	case *parse.RangeNode:
-		return walkGuardBranch(&node.BranchNode, "range")
+		return walkGuardBranch(&node.BranchNode, "range", dotIsData, false)
 	case *parse.WithNode:
-		return walkGuardBranch(&node.BranchNode, "with")
+		return walkGuardBranch(&node.BranchNode, "with", dotIsData, false)
 	case *parse.ActionNode:
-		if !pipeUsesSecret(node.Pipe) {
+		if !pipeUsesSecret(node.Pipe, dotIsData) {
 			return nil
 		}
 		if len(node.Pipe.Decl) > 0 {
@@ -314,13 +353,31 @@ func walkGuardNode(n parse.Node) error {
 		// live OTP. Refusing a secret-bearing pipeline at the call site is
 		// the structural answer; operator overrides have no need to pass a
 		// secret as the nested template's data.
-		if pipeUsesSecret(node.Pipe) {
+		//
+		// Passing the whole data is the exception, and the ordinary way to call
+		// one: the callee's dot is then what it already is, and its body is
+		// walked on its own.
+		if pipeUsesSecret(node.Pipe, dotIsData) && !pipeIsWholeData(node.Pipe) {
 			return guardRefusal("a {{template}} call passes the link, token or code as the " +
 				"nested template's data. That rebinds the secret as {{.}} inside the define, " +
 				"where comparison oracles the differential cannot see recover it a bit at a time")
 		}
 	}
 	return nil
+}
+
+// pipeIsWholeData reports whether p is {{.}} or {{$}} and nothing else.
+func pipeIsWholeData(p *parse.PipeNode) bool {
+	if len(p.Cmds) != 1 || len(p.Cmds[0].Args) != 1 {
+		return false
+	}
+	switch node := p.Cmds[0].Args[0].(type) {
+	case *parse.DotNode:
+		return true
+	case *parse.VariableNode:
+		return len(node.Ident) == 1 && node.Ident[0] == "$"
+	}
+	return false
 }
 
 // pipeIsVerbatimSecret reports whether p is a bare secret field, optionally
@@ -364,25 +421,28 @@ func nodeIsSecretField(n parse.Node) bool {
 	return false
 }
 
-func walkGuardBranch(b *parse.BranchNode, keyword string) error {
-	if pipeUsesSecret(b.Pipe) {
+// walkGuardBranch checks a branch. bodyDotIsData differs from dotIsData for a with or a
+// range, whose pipeline runs under the outer dot and whose body under the value it rebinds
+// to. The else list keeps the outer dot.
+func walkGuardBranch(b *parse.BranchNode, keyword string, dotIsData, bodyDotIsData bool) error {
+	if pipeUsesSecret(b.Pipe, dotIsData) {
 		return guardRefusal("a {{%s}} decides on the value of the link, token or code. A body that "+
 			"differs by what a secret IS leaks it one branch at a time, and no amount of rendering "+
 			"finds the value it is waiting for", keyword)
 	}
-	if err := walkGuardNode(b.List); err != nil {
+	if err := walkGuardNode(b.List, bodyDotIsData); err != nil {
 		return err
 	}
-	return walkGuardNode(b.ElseList)
+	return walkGuardNode(b.ElseList, dotIsData)
 }
 
-func pipeUsesSecret(p *parse.PipeNode) bool {
+func pipeUsesSecret(p *parse.PipeNode, dotIsData bool) bool {
 	if p == nil {
 		return false
 	}
 	for _, cmd := range p.Cmds {
 		for _, arg := range cmd.Args {
-			if nodeUsesSecret(arg) {
+			if nodeUsesSecret(arg, dotIsData) {
 				return true
 			}
 		}
@@ -390,19 +450,27 @@ func pipeUsesSecret(p *parse.PipeNode) bool {
 	return false
 }
 
-func nodeUsesSecret(n parse.Node) bool {
+func nodeUsesSecret(n parse.Node, dotIsData bool) bool {
 	switch node := n.(type) {
+	case *parse.DotNode:
+		return dotIsData
 	case *parse.FieldNode:
 		return identsUseSecret(node.Ident)
 	case *parse.VariableNode:
 		// $.Code is a VariableNode{Ident:{"$","Code"}}, not a FieldNode.
 		// Missing this case left {{eq $.Code "000000"}} invisible to the
 		// structural walk while both canaries still rendered /c/false.
+		//
+		// A bare $ is the whole data wherever it is written, because no with or
+		// range can rebind it.
+		if len(node.Ident) == 1 && node.Ident[0] == "$" {
+			return true
+		}
 		return identsUseSecret(node.Ident)
 	case *parse.ChainNode:
-		return identsUseSecret(node.Field) || nodeUsesSecret(node.Node)
+		return identsUseSecret(node.Field) || nodeUsesSecret(node.Node, dotIsData)
 	case *parse.PipeNode:
-		return pipeUsesSecret(node)
+		return pipeUsesSecret(node, dotIsData)
 	}
 	return false
 }

@@ -79,6 +79,82 @@ func TestGuardRefusesBranchingOnSecrets(t *testing.T) {
 	guardOK(t, `{{$n := .AppName}}<p>{{$n}}: {{.Code}}</p>`)
 }
 
+// The secrets are fields of the data, so the data itself carries them. Every shape below
+// reaches a secret without naming one, which is what the field check was looking for, and
+// each renders the same under both canaries because the mask covers verbatim copies.
+func TestGuardRefusesTheWholeDataStandingInForASecret(t *testing.T) {
+	for _, body := range []string{
+		`{{if eq (printf "%v" .) "x"}}<p>a</p>{{end}}<p>b</p>`,
+		`{{if $}}<p>a</p>{{end}}`,
+		`{{with .}}<p>a</p>{{end}}`,
+		`{{if .LogoURL}}{{if eq (printf "%v" $) "x"}}<p>a</p>{{end}}{{end}}`,
+	} {
+		err := guardBad(t, body)
+		if !strings.Contains(err.Error(), "decides on the value") {
+			t.Errorf("%q was refused for the wrong reason: %v", body, err)
+		}
+	}
+	for _, body := range []string{
+		`{{$d := .}}<p>{{$d.AppName}}</p>`,
+		`{{$d := $}}<p>{{$d.AppName}}</p>`,
+	} {
+		err := guardBad(t, body)
+		if !strings.Contains(err.Error(), "assigned the link") {
+			t.Errorf("%q was refused for the wrong reason: %v", body, err)
+		}
+	}
+	for _, body := range []string{
+		`<p>{{.}}</p>`,
+		`<p>{{$}}</p>`,
+		`<p>{{printf "%v" .}}</p>`,
+		`<p>{{printf "%v" $}}</p>`,
+		`{{with .AppName}}<p>{{printf "%v" $}}</p>{{end}}`,
+	} {
+		err := guardBad(t, body)
+		if !strings.Contains(err.Error(), "derives a value") {
+			t.Errorf("%q was refused for the wrong reason: %v", body, err)
+		}
+	}
+	err := guardBad(t, `{{define "x"}}<p>a</p>{{end}}{{template "x" (printf "%v" .)}}`)
+	if !strings.Contains(err.Error(), "nested template") {
+		t.Errorf("err = %v, want the {{template}} rule", err)
+	}
+
+	// Dot only stands for the data until something rebinds it, and handing the whole data
+	// to a nested template changes nothing: its body is walked the same way.
+	guardOK(t, `{{with .AppName}}<p>{{.}}</p>{{end}}`)
+	guardOK(t, `{{define "x"}}<p>{{.AppName}}</p>{{end}}{{template "x" .}}`)
+	guardOK(t, `{{define "x"}}<p>{{.AppName}}</p>{{end}}{{template "x" $}}`)
+	guardOK(t, `{{if .LogoURL}}<p>a</p>{{else}}<p>{{.AppName}}</p>{{end}}`)
+}
+
+// A subject is the part of a mail shown on a lock screen, stored in plain text by the mail
+// provider and written into its logs. A code or a reset link has no business there.
+func TestSubjectsCannotCarryASecret(t *testing.T) {
+	for _, subject := range []string{
+		`Your code is {{.Code}}`,
+		`Reset: {{.URL}}`,
+		`{{.Token}}`,
+		`{{upper .Code}}`,
+		`{{$.Code}}`,
+	} {
+		_, err := CompileOverride(TemplateOverride{Subject: subject, HTMLContent: `<p>{{.Code}}</p>`})
+		if !errors.Is(err, errGuard) {
+			t.Errorf("CompileOverride accepted the subject %q: %v", subject, err)
+		}
+	}
+	if _, err := CompileOverride(TemplateOverride{Subject: `Sign in to {{.AppName}}`, HTMLContent: `<p>{{.Code}}</p>`}); err != nil {
+		t.Errorf("an ordinary subject was refused: %v", err)
+	}
+
+	// The other override shape: a file that defines its own subject.
+	err := guardBad(t, `{{define "subject"}}Code {{.Code}}{{end}}{{define "content"}}<p>{{.Code}}</p>{{end}}`)
+	if !strings.Contains(err.Error(), "subject") {
+		t.Errorf("err = %v, want the subject rule", err)
+	}
+	guardOK(t, `{{define "subject"}}Sign in to {{.AppName}}{{end}}{{define "content"}}<p>{{.Code}}</p>{{end}}`)
+}
+
 // The secret used whole is the whole point of the mail, so it must survive --
 // in text, and in the one attribute the configured link belongs in.
 func TestGuardAllowsSecretsUsedWhole(t *testing.T) {
@@ -495,7 +571,7 @@ func TestSecretControlFlowWalksNestedNodes(t *testing.T) {
 			t.Errorf("guardTemplate accepted %q", body)
 		}
 	}
-	if pipeUsesSecret(nil) {
+	if pipeUsesSecret(nil, true) {
 		t.Error("a nil pipeline references nothing")
 	}
 }
