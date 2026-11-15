@@ -3,6 +3,7 @@ package seed
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,8 @@ import (
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/repository"
+
+	"github.com/42-v/vault42/tests/mocks"
 )
 
 // Compile-time interface checks.
@@ -623,5 +626,67 @@ func TestRunAdmins_Table(t *testing.T) {
 				t.Errorf("err %v", err)
 			}
 		})
+	}
+}
+
+// Login folds the address it looks up and auth.users only ever holds a folded one.
+// A seeded "Mixed.Case@Test.com" was stored as typed, so it could never log in, and
+// seeding the folded spelling alongside it created a second account.
+func TestValidate_FoldsAndChecksUserEmails(t *testing.T) {
+	const password = "a long enough seeded password"
+	sf := &File{Users: []UserSeed{{Email: " Mixed.Case@Test.com ", Password: password}}}
+	if err := validate(sf); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if got := sf.Users[0].Email; got != "mixed.case@test.com" {
+		t.Errorf("email = %q, want the folded mixed.case@test.com", got)
+	}
+
+	dup := &File{Users: []UserSeed{
+		{Email: "Same@Test.com", Password: password},
+		{Email: "same@test.com", Password: password},
+	}}
+	if err := validate(dup); err == nil {
+		t.Error("two spellings of one address were accepted as two users")
+	}
+
+	bad := &File{Users: []UserSeed{{Email: "a@b@c", Password: password}}}
+	if err := validate(bad); err == nil {
+		t.Error("an address that is not one was accepted")
+	}
+}
+
+// docs/PRIVACY.md does not list the operational log as a store of email addresses,
+// and this line repeated each one on every boot.
+func TestSeedUserDoesNotLogTheAddress(t *testing.T) {
+	users := &mocks.MockUserRepo{
+		GetByEmailFn: func(_ context.Context, e string) (*model.User, error) {
+			return &model.User{ID: "u-1", Email: e}, nil
+		},
+	}
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	seedErr := seedUser(context.Background(), UserSeed{Email: "rider@example.com"}, users, "")
+	os.Stdout = stdout
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if seedErr != nil {
+		t.Fatal(seedErr)
+	}
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "rider@example.com") {
+		t.Errorf("the seed log carries the address: %q", out)
+	}
+	if !strings.Contains(string(out), "u-1") {
+		t.Errorf("the seed log lost the id it can name instead: %q", out)
 	}
 }
