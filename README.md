@@ -8,9 +8,9 @@ Vault42 issues its own tokens and is an OAuth2 *client* of other providers. It i
 | Go | Vue | C# | |
 |---|---|---|---|
 | ![Go](https://img.shields.io/badge/Go-1.27.3-00ADD8?style=flat&logo=go&logoColor=white) | ![Vue](https://img.shields.io/badge/Vue-3.5.44-4FC08D?style=flat&logo=vuedotjs&logoColor=white) | ![.NET](https://img.shields.io/badge/.NET-10.0-512BD4?style=flat&logo=dotnet&logoColor=white) | ![License](https://img.shields.io/badge/License-MIT-155724?style=flat&labelColor=000) |
-| ![Go Tests](https://img.shields.io/badge/Tests-5071-155724?style=flat&labelColor=000) | ![Vue Tests](https://img.shields.io/badge/Tests-1304-155724?style=flat&labelColor=000) | ![C# Tests](https://img.shields.io/badge/Tests-269-155724?style=flat&labelColor=000) | ![Total](https://img.shields.io/badge/Total-6644_tests-155724?style=flat&labelColor=000) |
-| ![Go Coverage](https://img.shields.io/badge/Coverage-100.00%25_reachable-155724?style=flat&labelColor=000) | ![Vue Coverage](https://img.shields.io/badge/Coverage-99.76%25-155724?style=flat&labelColor=000) | ![C# Coverage](https://img.shields.io/badge/Coverage-100.00%25-155724?style=flat&labelColor=000) | ![Locales](https://img.shields.io/badge/Locales-38-555?style=flat&labelColor=000) |
-| ![Go Lines](https://img.shields.io/badge/Lines-49991-555?style=flat&labelColor=000) | ![Vue Lines](https://img.shields.io/badge/Lines-7018-555?style=flat&labelColor=000) | ![C# Lines](https://img.shields.io/badge/Lines-2454-555?style=flat&labelColor=000) | ![Standards](https://img.shields.io/badge/Standards-11-555?style=flat&labelColor=000) |
+| ![Go Tests](https://img.shields.io/badge/Tests-5129-155724?style=flat&labelColor=000) | ![Vue Tests](https://img.shields.io/badge/Tests-1304-155724?style=flat&labelColor=000) | ![C# Tests](https://img.shields.io/badge/Tests-269-155724?style=flat&labelColor=000) | ![Total](https://img.shields.io/badge/Total-6702_tests-155724?style=flat&labelColor=000) |
+| ![Go Coverage](https://img.shields.io/badge/Coverage-99.88%25_reachable-155724?style=flat&labelColor=000) | ![Vue Coverage](https://img.shields.io/badge/Coverage-99.76%25-155724?style=flat&labelColor=000) | ![C# Coverage](https://img.shields.io/badge/Coverage-100.00%25-155724?style=flat&labelColor=000) | ![Locales](https://img.shields.io/badge/Locales-38-555?style=flat&labelColor=000) |
+| ![Go Lines](https://img.shields.io/badge/Lines-50789-555?style=flat&labelColor=000) | ![Vue Lines](https://img.shields.io/badge/Lines-7824-555?style=flat&labelColor=000) | ![C# Lines](https://img.shields.io/badge/Lines-2463-555?style=flat&labelColor=000) | ![Standards](https://img.shields.io/badge/Standards-11-555?style=flat&labelColor=000) |
 | ![Go Deps](https://img.shields.io/badge/Deps-3-555?style=flat&labelColor=000) | ![Vue Deps](https://img.shields.io/badge/Deps-3-555?style=flat&labelColor=000) | ![C# Deps](https://img.shields.io/badge/Deps-6-555?style=flat&labelColor=000) | ![Requirements](https://img.shields.io/badge/Requirements-456-555?style=flat&labelColor=000) |
 | ![Go Transitive Deps](https://img.shields.io/badge/Transitive-15-555?style=flat&labelColor=000) | ![Vue Transitive Deps](https://img.shields.io/badge/Transitive-76-555?style=flat&labelColor=000) | ![C# Transitive Deps](https://img.shields.io/badge/Transitive-26-555?style=flat&labelColor=000) | ![Total Deps](https://img.shields.io/badge/Deps-129_total-555?style=flat&labelColor=000) |
 <!-- /badges -->
@@ -22,16 +22,16 @@ The commands below need no clone.
 
 ```bash
 # Helm chart, from the OCI registry the release pushes it to
-helm pull oci://ghcr.io/42-v/charts/vault-auth --version 1.1.3
+helm pull oci://ghcr.io/42-v/charts/vault-auth --version 1.2.0
 
 # Images: the server, the mTLS admin gateway, the honeypot bridge
-docker pull ghcr.io/42-v/vault42:1.1.3
-docker pull ghcr.io/42-v/vault42-admin-gateway:1.1.3
-docker pull ghcr.io/42-v/vault42-bridge:1.1.3
+docker pull ghcr.io/42-v/vault42:1.2.0
+docker pull ghcr.io/42-v/vault42-admin-gateway:1.2.0
+docker pull ghcr.io/42-v/vault42-bridge:1.2.0
 
 # Client SDKs
-dotnet add package Vault42.AspNetCore --version 1.1.3
-dotnet add package Vault42.Blazor --version 1.1.3
+dotnet add package Vault42.AspNetCore --version 1.2.0
+dotnet add package Vault42.Blazor --version 1.2.0
 ```
 
 A default `helm install` renders, but it will not come up on its own: the Deployment mounts
@@ -60,7 +60,7 @@ Every artifact above is keyless-signed -- see [Verifying a release](#verifying-a
 - **IP access control and geo-fencing**: allowlist/blocklist, dynamic runtime bans, proxy-agnostic
 - **Append-only audit log**: DB-level enforcement (app role has no DELETE/TRUNCATE/DDL)
 - **mTLS admin plane**: the admin gateway requires a client certificate, and beyond "signed by our CA" it pins the peer's CN and SANs against `ADMIN_GW_CLIENT_CN_ALLOWLIST` and checks `ADMIN_GW_CLIENT_CRL_FILE` on every handshake. Both are optional so an upgrade does not break, and an unset allowlist logs a warning naming what it costs: every certificate the CA ever signed reaches the admin plane, including a decommissioned operator's
-- **Integrated Vue frontend**: embedded in the Go binary via `go:embed`, served as an SPA.
+- **Integrated Vue frontend**: embedded in the Go binary via `go:embed`, served as an SPA, with a self-service account page for the data export, linked sign-ins and erasure.
   Built into the container images and the release archives; a `go install` build embeds a
   placeholder instead, because it cannot run a frontend build. Run `scripts/build-all.sh`
   first to embed the real dashboard.
@@ -267,7 +267,7 @@ the images carry SBOM and SLSA provenance attestations:
 cosign verify \
   --certificate-identity-regexp '^https://github\.com/42-v/vault42/\.github/workflows/release\.yml@refs/tags/v.+$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  ghcr.io/42-v/vault42:1.1.3
+  ghcr.io/42-v/vault42:1.2.0
 ```
 
 Full instructions, covering all four artifact classes, are in

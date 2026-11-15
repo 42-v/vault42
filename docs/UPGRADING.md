@@ -26,13 +26,68 @@ executed, it says so.
 
 ---
 
+## 1.1.3 to 1.2.0
+
+**Chart.** `spec.selector` is unchanged. An ingress in bridge mode now routes to the bridge,
+where it used to skip it, and only the bridge's pods reach the vault's port 8080. `DB_HOST` and
+`REDIS_ADDR` are derived from the release when the chart deploys Postgres or Redis, so
+`helm install <anything> -f values-embedded.yaml` works under any release name. The gateway
+gains `VAULT_RECOVERY_PUBLIC_KEY_FILE`, `VAULT_MAX_EMAIL_TEMPLATE_SIZE` and, with
+`keyRotation.enabled`, `VAULT_KEY_ROTATION_DB`; the honeypot gets egress to its webhook.
+
+**Secret.** No new keys. The gateway reads the recovery public key the vault already mounts.
+
+**Schema.** v1.1.3 shipped 43 migrations; this release ships 43, so an upgrade applies 0.
+
+**Behaviour.** What an operator or an integrator can see:
+
+* **`SIGNING_KEY_FILE` set and unreadable now stops the process.** It used to boot on an
+  ephemeral key, so each pod signed with its own and tokens failed at random. The exception is a
+  file `VAULT_SECRET_FILE_CONSUME` removed on an earlier boot.
+* **`VAULT_SECRET_FILE_CONSUME` waits for validation.** Files read during startup are wiped once
+  the configuration has been accepted, so a refused config no longer destroys the key material.
+* **The gateway's key routes follow `VAULT_KEY_ROTATION_DB`.** The chart sets it. Outside the chart
+  set it on the gateway as well, or `/admin/keys` answers `503`. In file mode they always should
+  have: they were acting on a key nothing signed with.
+* **Admin mutations answer `404` for an id that matches nothing,** where they answered `200` and
+  audited a success. `POST /admin/clients` now requires `role`, as seeding always has.
+* **`PUT` and `DELETE` on three internal `admin_config` keys answer `403 reserved_key`.**
+* **An admin lockout no longer ends live sessions.** It stops new logins. Revoke a session to end it.
+* **Seeded addresses are folded.** A row seeded with capitals could never log in, so nothing that
+  worked changes, but seeding the same address again now creates the folded account beside the
+  old unusable row. Remove the old row if you have one.
+* **Rate limits and the per-source lockout count an IPv6 `/64` as one source.** IPv4 keys are
+  unchanged, so IPv4 counters survive the deploy; IPv6 counters start over once.
+* **One account is mailed at most one reset link per 5 minutes,** and `POST
+  /auth/password/reset/confirm` has its own limit of 10 per hour.
+* **Vue SDK types changed to match the wire.** `RegisterResult` is `{ status, message }`, and code
+  reading `user_id` or `email` from it was reading `undefined`. `UserProfile.updated_at` is gone for
+  the same reason. `OAuthProvider` now accepts any string, since OIDC providers are named by the
+  operator. `available_methods` and `count` are marked deprecated in favour of `mfa_methods` and
+  `total`; the server still sends both.
+* **The OAuth callback fragment gained `mfa_methods`.** A client of your own that reads the fragment
+  should use it; without it, it has no way to tell which factor to ask for.
+* **`GET /user/data-export` gained `login_countries` and `identity.marketing_consent`.** Additive.
+* **A stored email template whose subject carries `{{.Code}}`, `{{.Token}}` or `{{.URL}}` is refused
+  at load,** logged as `refused at load`, and that mail goes out with the embedded default until the
+  override is fixed. So is a body that prints or compares the whole data, such as `{{printf "%v" .}}`.
+  `PUT /admin/email-templates/{app}/{name}` answers the same refusal for new ones.
+* **`vault rotate-jwks` exits 0 when it worked.** A script that treated its exit 1 as normal should
+  stop doing so.
+* **A provider's discovery document can no longer point at loopback,** unless the issuer is on
+  loopback too or the host is in `VAULT_OUTBOUND_ALLOWED_HOSTS`.
+* **The login page hides providers the server does not offer.** A deployment that relied on the
+  buttons being there has none to lose: they led to `400 unknown_provider`.
+
+---
+
 ## 1.1.2 to 1.1.3
 
 **Chart.** Nothing to do. `spec.selector` is unchanged.
 
 **Secret.** No new keys.
 
-**Schema.** v1.1.2 shipped 43 migrations; this release ships 43, so an upgrade applies 0.
+**Schema.** 1.1.3 added no migrations to the 43 that v1.1.2 carried.
 
 **Behaviour.** No route, configuration key or response changes. Built with Go 1.27.3, whose
 crypto/x509 refuses any chain through one of a list of known compromised intermediate

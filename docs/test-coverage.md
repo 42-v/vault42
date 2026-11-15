@@ -1,6 +1,6 @@
 # Test Coverage Report
 
-Generated: 2026-11-03 | Tests: 5071 | Total: 99.61% statement coverage
+Generated: 2026-11-03 | Tests: 5147 | Total: 99.42% statement coverage
 
 Measured across the full suite (unit + attack + fuzz + integration +
 compliance) against `./internal/...`. Regenerate with `scripts/coverage.sh`.
@@ -23,27 +23,27 @@ compliance) against `./internal/...`. Regenerate with `scripts/coverage.sh`.
 | `internal/kms` | 100.00% |
 | `internal/ipintel` | 100.00% |
 | `internal/httputil` | 100.00% |
-| `internal/honeypot` | 100.00% |
 | `internal/frontend` | 100.00% |
 | `internal/dpop` | 100.00% |
 | `internal/deferwork` | 100.00% |
-| `internal/config` | 100.00% |
 | `internal/cli` | 100.00% |
 | `internal/cache` | 100.00% |
 | `internal/audit` | 100.00% |
 | `internal/alert` | 100.00% |
-| `internal/repository/postgres` | 99.91% |
 | `internal/adminapi` | 99.84% |
+| `internal/config` | 99.79% |
 | `internal/oauth2` | 99.74% |
 | `cmd/admin-gateway` | 99.72% |
-| `internal/handler` | 99.69% |
-| `internal/keystore` | 99.62% |
-| `internal/email` | 99.57% |
-| `cmd/bridge` | 99.57% |
+| `internal/handler` | 99.64% |
+| `internal/honeypot` | 99.53% |
 | `internal/jwt` | 99.30% |
-| `internal/service` | 99.28% |
-| `cmd/vault` | 98.40% |
+| `internal/service` | 99.29% |
+| `internal/keystore` | 99.25% |
+| `internal/repository/postgres` | 99.06% |
+| `internal/email` | 99.03% |
+| `cmd/vault` | 98.45% |
 | `internal/crypto` | 98.39% |
+| `cmd/bridge` | 98.37% |
 | `cmd/recover` | 98.15% |
 | `internal/firstboot` | 96.88% |
 

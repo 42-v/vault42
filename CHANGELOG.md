@@ -1,5 +1,110 @@
 # Changelog
 
+## 1.2.0 (unreleased)
+
+### Added
+
+* **An account page in the SPA,** at `/account`: edit the display name, download your data, manage
+  linked sign-ins and erase the account. Before this the routes existed and nothing reached them.
+  `useAccount` and five client methods carry it in the Vue SDK.
+* **The login page offers the providers the server has configured,** including OIDC ones under
+  their own names, and no divider when there are none. It always drew GitHub, Google and Facebook.
+* **DPoP in the Vue SDK:** `clientOptions: { dpop: true }` signs a proof for every request with a
+  non-extractable key kept in IndexedDB. Off by default, including in the bundled SPA.
+
+### Fixed -- security
+
+* **The blob quota held per pod, not per owner.** Two pods could each read the total, decide an upload
+  fit, and both store it: one owner held 4 blobs against a limit of 1 in the test that shows it. It is
+  now a database lock, like the document store's. A named replacement that fails rolls back, where it
+  logged that a blob was destroyed which was in fact still there.
+* **A write could survive the erasure it raced.** A blob, identity or consent write that passed the
+  live-account check before an erasure finished landed on the tombstone, with nothing left to purge it.
+  It now takes itself back, and a sign-in country is only recorded for a live account.
+* **An email template could reach a secret through the whole data.** `{{printf "%v" .}}` and
+  `{{if eq (printf "%v" $) "..."}}` name no secret field, so the guard let them through. A subject
+  could also carry the code or the reset link, into every mail log on the way.
+* **A remote provider's discovery document could aim the vault at this machine.** A loopback
+  endpoint was admitted under any issuer. It now needs a loopback issuer, or the host listed in
+  `VAULT_OUTBOUND_ALLOWED_HOSTS`.
+* **Rate limits and lockouts counted an IPv6 address, not a subscriber.** One `/64` was 2^64
+  buckets, so no per-address limit ever fired for a client that changed its interface identifier.
+  Every limiter and the per-source lockout now count the `/64`. IPv4 keys are unchanged byte for byte.
+* **A password reset could be requested at will.** Anyone who knew an address could flood the
+  mailbox and kill a link its owner was using. One link per account per 5 minutes now.
+* **Headers a proxy vouches for were read from the client's line.** The geo-fence, the TLS
+  fingerprint and `X-Vault-App` read `Header.Get`, the first line, behind a proxy that appends.
+* **The bridge flagged real browsers and real backends.** Any web page could send a visitor to the
+  honeypot for a day with a `fetch()` or an `<iframe>`, and the default User-Agents of Go, Python
+  and Java were scored as automation on the routes a backend calls, so a relying party was served
+  the honeypot's JWKS.
+* **The bridge's flag table had no bound, and one hung Redis froze it.** It held its lock across a
+  network call with no deadline, so every request stalled behind one flag.
+* **An ingress in bridge mode skipped the bridge,** and any pod could reach the vault directly and
+  set its own `X-Forwarded-For`.
+* **An erased account was reachable through the 2FA routes,** which accept an access token as well
+  as a challenge token, and a refused second factor wrote a device row holding an IP and a
+  User-Agent before it read the account state.
+* **An interrupted erasure could not be finished.** The scrub removes the password, so re-issuing
+  `DELETE /user/account`, which is the documented way to finish it, could never pass the check.
+* **The honeypot trap cookie could be told from a real one in one response:** it ignored the
+  inactivity clamp. Alerts also named the bridge pod rather than the client, and a bracketed IPv6
+  peer did not fit the column, so the row was lost.
+* **A CRL signed by one configured CA could name another as its issuer,** and withdraw its
+  revocations. An admin lockout could also be used to throw out a live super_admin session.
+* **`VAULT_SECRET_FILE_CONSUME` destroyed key material on a config it then refused.**
+
+### Fixed
+
+* **A social sign-in owing a second factor reached an empty form.** The callback now names the
+  factors that can finish it, mails a code to someone with none under `VAULT_MFA_REQUIRED`, and the
+  form says so when nothing can. The form also has a way back now, and shows the backup code form
+  to someone who holds nothing else, who used to get the same empty form.
+* **One mistyped password ended the session in the Vue SDK.** A `401 invalid_password` looked like
+  a dead token, so the client burned a refresh, replayed the attempt against the lockout, and
+  dropped the token while the app still rendered as signed in.
+* **Saving the Identity page erased the username, the state and the app's dynamic data,** because
+  `PUT /user/identity` is a full replace. Choosing "Prefer not to say" failed every save: the server
+  takes male, female or nothing, so the option is gone.
+* **Deleting an identity or a stored file could only fail,** since both routes need a recent password
+  and nothing asked for one, and the identity form then cleared as though it had worked.
+* **Resending an emailed code went out anonymous the first time,** and its failure was swallowed.
+* **The data export left out the countries signed in from and the consent record,** both of which
+  are personal data this service holds.
+* **A browser set to `zh-TW` or `zh-HK` got Simplified Chinese,** and `nb` or `nn` got English.
+* **Blazor `LogoutAsync` did not end the session after a reload or an expiry,** having no token to
+  authenticate the call with. It refreshes first.
+* **Types in the Vue SDK that did not match the wire:** `RegisterResult` declared `user_id` and
+  `email` and the server sends `status` and `message`; `UserProfile.updated_at` is never sent; the
+  canonical `mfa_methods` and `total` were missing. A spec test now holds these to the Go structs.
+* **`vault rotate-jwks` exited 1 after writing the key,** so a Job running it reported failure for a
+  rotation that had worked.
+* **Admin mutations reported success for ids that match nothing,** in the response and the audit log.
+* **Config values with a trailing newline silently became the default.**
+* **`SIGNING_KEY_FILE` set and unreadable booted on an ephemeral key.**
+* **Admin key routes acted on a key nothing signed with** in file mode, and the gateway could create
+  the key the vault was meant to import.
+* **Chart:** the gateway was missing `VAULT_RECOVERY_PUBLIC_KEY_FILE`, so admin erasures wrote no
+  escrow, and `VAULT_MAX_EMAIL_TEMPLATE_SIZE`; the honeypot could not reach its webhook; overlays
+  named Services and labels that only existed under one release name.
+* **A lost race in an admin import** was reported as imported, and wrote a consent row no user owned.
+* **The WebAuthn sign count could move backwards,** blinding the next clone check.
+* **The work a login queues behind its response had no deadline,** so a stuck database or mail
+  server held it, and a shutdown waited on it.
+* **Seeded addresses were not folded,** so a capitalised one could never log in, and the seed logged
+  every address on every boot.
+
+### Changed
+
+* **CI:** every fuzz target is swept nightly, where 24 of 29 had only ever run their seeds; a nightly
+  check goes red if a cut version goes untagged; actionlint and zizmor gate the workflows. gosec
+  2.30 retires the toolchain workaround. See `CONTRIBUTING.md`.
+* **Dependencies:** the Dependabot queue, and `pnpm audit` floors for re2js, minimatch and glob.
+* **Tests that could not fail now can.** A mutation sweep found the TOTP seed could be stored in the
+  clear, a reset link left reusable and erasure run scrub-last with the suite still green. Those
+  compliance tests and the WebAuthn, OAuth and email-verify replays now drive the real handlers,
+  and the CLI's exit codes are pinned command by command.
+
 ## 1.1.3 (2026-10-27)
 
 A patch release: the Dependabot queue, and the Go point release that had
