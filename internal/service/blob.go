@@ -307,7 +307,11 @@ func (s *BlobService) uploadInternal(ctx context.Context, userID string, data []
 		}
 
 		if createErr := s.repo.Create(ctx, blob); createErr != nil {
-			s.restoreReplaced(ctx, existing)
+			// Under a transactional lock returning the error rolls the delete back, and
+			// the transaction is aborted by now so a compensating insert could only fail.
+			if _, transactional := s.repo.(SubjectWriteSerializer); !transactional {
+				s.restoreReplaced(ctx, existing)
+			}
 			return fmt.Errorf("blob store: %w", createErr)
 		}
 		return nil
