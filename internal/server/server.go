@@ -511,6 +511,13 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	passwordResetRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
 		Name: "pwreset", Limit: 3, Window: time.Hour, KeyFunc: middleware.IPRateLimitKey, FailClosed: true, Weight: vpnScrutiny,
 	}, rlEnabled)
+	// Its own bucket, not passwordResetRL's. The token is 256 bits, so no guessing
+	// budget depends on this; sharing one meant three junk confirms from a NAT denied
+	// reset to everyone behind it for an hour, and that a user whose link had just
+	// been spent by a refused password could not ask for another.
+	passwordResetConfirmRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
+		Name: "pwresetconfirm", Limit: 10, Window: time.Hour, KeyFunc: middleware.IPRateLimitKey, FailClosed: true, Weight: vpnScrutiny,
+	}, rlEnabled)
 	// Two limiters guard the second-factor verify routes, because they bound two
 	// different things and one key cannot do both.
 	//
@@ -605,7 +612,7 @@ func (s *Server) setupRoutes() *http.ServeMux {
 
 	// Password reset (public, rate limited)
 	mux.Handle("POST /auth/password/reset", passwordResetRL(http.HandlerFunc(passwordHandler.ResetRequest)))
-	mux.Handle("POST /auth/password/reset/confirm", passwordResetRL(http.HandlerFunc(passwordHandler.ResetConfirm)))
+	mux.Handle("POST /auth/password/reset/confirm", passwordResetConfirmRL(http.HandlerFunc(passwordHandler.ResetConfirm)))
 
 	// Client credentials (public, uses Basic auth, rate limited)
 	//

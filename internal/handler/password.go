@@ -188,6 +188,16 @@ func (h *PasswordHandler) ResetRequest(w http.ResponseWriter, r *http.Request) {
 	// superseded mail. sendResetLink in the service does the same.
 	tokenHash := vaultcrypto.SHA256Hex(token)
 	if h.cache != nil {
+		// At most one link per account per window, taken before anything is retired.
+		// The caller is unauthenticated and the per-IP limiter does not bound this,
+		// so without it anyone who knows the address could mail the holder at will
+		// and kill the link they were in the middle of using. sendResetLink holds
+		// the same invariant. Fail closed: an unthrottled send is worse than a link
+		// the user asks for again, and the token needs this same cache anyway.
+		reserved, err := h.cache.SetIfNotExists(r.Context(), resetWindowKey(user.ID), "1", resetRequestWindow)
+		if err != nil || !reserved {
+			return
+		}
 		if oldHash, err := h.cache.GetAndDelete(r.Context(), "pwreset_user:"+user.ID); err == nil && oldHash != "" {
 			h.cache.Delete(r.Context(), "reset:"+oldHash) // #nosec G104 -- best-effort invalidation
 		}
@@ -215,6 +225,13 @@ func (h *PasswordHandler) ResetRequest(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// resetRequestWindow is how often one account can be sent a reset link. Short
+// enough that a mail lost to a spam filter can be asked for again in the same
+// sitting, long enough that a stranger cannot make a mailbox of it.
+const resetRequestWindow = 5 * time.Minute
+
+func resetWindowKey(userID string) string { return "pwreset_sent:" + userID }
+
 // ResetConfirm handles POST /auth/password/reset/confirm.
 func (h *PasswordHandler) ResetConfirm(w http.ResponseWriter, r *http.Request) {
 	var input PasswordResetConfirmInput
@@ -235,6 +252,11 @@ func (h *PasswordHandler) ResetConfirm(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "invalid_or_expired_token")
 		return
 	}
+
+	// Redeeming a link proved the caller holds the inbox, and the checks below can
+	// still refuse with the link already spent. The window must not stand between
+	// them and the next one.
+	h.cache.Delete(r.Context(), resetWindowKey(userID)) // #nosec G104 -- best-effort; the window expires on its own
 
 	// Fetch user, and refuse the same states ResetRequest refuses.
 	//

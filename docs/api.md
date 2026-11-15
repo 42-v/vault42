@@ -757,8 +757,10 @@ curl -X POST https://vault42.example.com/auth/confirm \
 
 Request a password reset email. Always returns success to prevent user enumeration. Uses constant-time dummy hash verification when the user is not found.
 
+One account is sent at most one link per 5 minutes, whoever asks. A request inside that window answers the same `200`, sends nothing, and leaves the earlier link valid, so nobody who knows an address can flood the mailbox or kill a link its owner is using. Redeeming a link releases the window.
+
 **Authentication:** None
-**Rate limit:** 3 requests per hour (per IP)
+**Rate limit:** 3 requests per hour (per IP), fail-closed
 
 **Request body:**
 
@@ -796,7 +798,7 @@ curl -X POST https://vault42.example.com/auth/password/reset \
 Complete a password reset using the token from the reset email.
 
 **Authentication:** None
-**Rate limit:** 3 requests per hour (per IP)
+**Rate limit:** 10 requests per hour (per IP), fail-closed, in a bucket of its own: spending this limit does not stop anyone behind the same address from requesting a link
 
 **Request body:**
 
