@@ -251,11 +251,11 @@ a capability that is absent:
 - **No ACME.** Bring your own certificate; dev uses mkcert.
 - **No mTLS on the main binary.** The admin gateway requires it; vault42 itself does not offer
   service-to-service mTLS.
-- **No progressive login delay.** Rate limiting is fixed-window. Credential-guessing and
-  key-release routes fail closed on a cache outage (section 8.1); the OAuth authorize, callback
-  and exchange limiters fall back to a per-pod counter. Account lockout is absolute rather than
-  graduated. Adding backoff later changes latency and `Retry-After` values, both already in the
-  contract, so it is compatible.
+- **Rate limiting is fixed-window, and account lockout is absolute rather than graduated.**
+  Credential-guessing and key-release routes fail closed on a cache outage (section 8.1); the OAuth
+  authorize, callback and exchange limiters fall back to a per-pod counter. A progressive login
+  delay sits in front of both: 100ms doubling to 2s per submitted address with recent failures,
+  paid on every outcome so that it cannot tell an existing account from a missing one.
 
 ### 0.9 Tenancy: what `X-Vault-App` does and does not guarantee
 
@@ -2630,7 +2630,7 @@ wrong -- they denied features that ship -- so every row below cites what was che
 | **SIEM streaming** | Not implemented. The audit log is queryable and exportable; nothing is pushed. |
 | **IP geolocation** | Not implemented. `GEO_ALLOWLIST` / `GEO_BLOCKLIST` act on a country header the proxy supplies (`GEO_IP_HEADER`); vault42 performs no lookup of its own. |
 | **Risk scoring (adaptive)** | Not implemented. `risk_score` is hardcoded per event type (0, 10, 20, 30, 70, 90) and is nonetheless **public** on `GET /admin/audit`, so section 0.6.1 excludes it from the stability contract: values are not comparable between event types and may change without a major bump. Clients MUST NOT threshold or rank on it. |
-| **Progressive login delays** | Not implemented. Rate limiting is fixed-window. Credential-guessing and key-release routes fail closed (section 8.1); the OAuth authorize, callback and exchange limiters fall back to a per-pod counter. Account lockout is absolute. Backoff has no public API surface -- it changes latency and `Retry-After` values, both already in the contract -- so adding it later is compatible. |
+| **Progressive login delays** | Implemented: 100ms doubling to 2s per submitted address with recent failures, on every outcome. Rate limiting itself is fixed-window, and lockout is absolute rather than graduated. |
 | **Row Level Security** | Not implemented |
 | **Audit log retention/cleanup** | Implemented as `VAULT_AUDIT_RETENTION_DAYS`, swept in-process via `audit.cleanup_old_entries()` (SECURITY DEFINER). `vault cleanup-audit` is a retired stub and writes nothing. |
 | **Account lock email notification** | Implemented: `TemplateAccountLocked` sent once per lockout window via cache dedup |
