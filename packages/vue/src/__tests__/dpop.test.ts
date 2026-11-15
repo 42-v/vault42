@@ -258,6 +258,7 @@ describe('the IndexedDB store', () => {
     const [first, second] = await twoProofs()
 
     expect(idb.seen.aborted).toBe(1)
+    expect(idb.seen.closed).toBe(1)
     expect(idb.records.size).toBe(0)
     expect(second).toEqual(first)
   })

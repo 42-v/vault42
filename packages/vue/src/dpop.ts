@@ -45,7 +45,10 @@ function indexedDBStore(): DPoPKeyStore {
             store.put(candidate, KEY_ID)
           } catch (e) {
             // A browser that cannot clone a CryptoKey, which some private modes cannot.
+            // An explicit abort() fires neither oncomplete nor onerror, so the connection
+            // is closed here or it stays open until the page is collected.
             tx.abort()
+            db.close()
             reject(e)
           }
         }
