@@ -240,6 +240,35 @@ func TestOAuth_Callback_AuthTimeSurvivesARefresh(t *testing.T) {
 	}
 }
 
+// A provider can state when it authenticated the user, but not a login fresher
+// than the moment vault42 saw its assertion arrive. The id_token reader only
+// discards instants past 2^40 s, so an auth_time six hours ahead (a skewed
+// issuer clock, or a hostile one) reached the login token as stated, and that
+// token passed every relying party's max_age check until the asserted instant
+// had come and gone. A rotation states the earlier of the family's birth and
+// its stored instant, so it was bounded; the login token was not. The token and
+// the stored family both have to read the callback instant instead.
+func TestOAuth_Callback_FutureAuthTimeIsCappedAtTheCallback(t *testing.T) {
+	asserted := time.Now().Add(6 * time.Hour).Truncate(time.Second)
+
+	before := time.Now().Add(-time.Second)
+	res := oidcCallback(t, func(c vjwt.MapClaims) {
+		c["auth_time"] = float64(asserted.Unix())
+	})
+	after := time.Now().Add(time.Second)
+
+	if res.claims.AuthTime < before.Unix() || res.claims.AuthTime > after.Unix() {
+		t.Fatalf("auth_time = %d, want the callback instant in [%d, %d]; the provider asserted %d, "+
+			"%s after the callback, and the login token restated it",
+			res.claims.AuthTime, before.Unix(), after.Unix(), asserted.Unix(),
+			time.Unix(res.claims.AuthTime, 0).Sub(before).Round(time.Minute))
+	}
+	if res.stored.FamilyAuthTime.Before(before) || res.stored.FamilyAuthTime.After(after) {
+		t.Fatalf("the stored family carries FamilyAuthTime %v, want the callback instant in [%v, %v]",
+			res.stored.FamilyAuthTime, before, after)
+	}
+}
+
 // auth_time is OPTIONAL in OIDC Core §2 unless the request sent max_age or asked
 // for it as an essential claim, so most issuers omit it and the login must still
 // succeed. What it must not do is date the session to the epoch: the token

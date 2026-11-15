@@ -643,9 +643,16 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	// assertion arrive. Emitting zero instead would drop auth_time from the token
 	// entirely (internal/service/token.go omits the claim for a zero instant),
 	// and emitting the epoch would date every federated session to 1970.
+	//
+	// The same instant is the ceiling. The id_token reader only discards values
+	// past 2^40 s, so an issuer with a skewed or hostile clock could assert a login
+	// hours in the future, and the token issued here would pass every relying
+	// party's max_age check until that instant had passed. A provider cannot have
+	// authenticated anyone later than the moment its assertion arrived here.
+	callbackAt := time.Now()
 	authTime := userInfo.AuthTime
-	if authTime.IsZero() {
-		authTime = time.Now()
+	if authTime.IsZero() || authTime.After(callbackAt) {
+		authTime = callbackAt
 	}
 
 	// Issue tokens. The only factor vault42 observed is the provider assertion,
