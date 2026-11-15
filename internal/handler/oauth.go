@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/42-v/vault42/internal/cache"
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/dpop"
+	vaultemail "github.com/42-v/vault42/internal/email"
 	"github.com/42-v/vault42/internal/httputil"
 	"github.com/42-v/vault42/internal/middleware"
 	"github.com/42-v/vault42/internal/model"
@@ -619,6 +621,9 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			fragment := url.Values{}
 			fragment.Set("requires_2fa", "true")
 			fragment.Set("challenge_token", challengeToken)
+			if methods := h.federatedChallengeMethods(r.Context(), acct.ID, acct.Email); len(methods) > 0 {
+				fragment.Set("mfa_methods", strings.Join(methods, ","))
+			}
 			redirectURL := h.origin + "/oauth/callback#" + fragment.Encode()
 			http.Redirect(w, r, redirectURL, http.StatusFound)
 			return
@@ -793,4 +798,26 @@ func (h *OAuthHandler) Exchange(w http.ResponseWriter, r *http.Request) {
 	}
 
 	WriteJSON(w, http.StatusOK, tokenData)
+}
+
+// federatedChallengeMethods names the second factors that can complete a challenge this
+// callback just issued, chosen the way Login chooses them. The login form draws its
+// inputs from this list, so without it a social sign-in reached a form with nothing on it.
+//
+// Someone with no factor under VAULT_MFA_REQUIRED is mailed a code, as Login does.
+// A status that cannot be read names nothing, and the challenge stays required: that
+// failure is what made it required, and the form says so rather than drawing nothing.
+func (h *OAuthHandler) federatedChallengeMethods(ctx context.Context, userID, address string) []string {
+	status, err := h.mfaSvc.GetStatus(ctx, userID)
+	if err != nil {
+		return nil
+	}
+	if len(status.Methods) > 0 {
+		return status.Methods
+	}
+	if h.authSvc == nil {
+		return nil
+	}
+	h.authSvc.QueueEmailOTP(userID, address, vaultemail.AppFromContext(ctx))
+	return []string{"email_otp"}
 }
