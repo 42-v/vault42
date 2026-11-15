@@ -211,6 +211,7 @@ func TestPasswordEndpoints_Argon2OverloadFailsClosed(t *testing.T) {
 		resetUsers, &mocks.MockPasswordHistoryRepo{}, &mocks.MockRefreshTokenRepo{},
 		&mocks.MockEmailSender{}, newTestAuditLogger(),
 		&mocks.MockCache{
+			GetFn:          func(context.Context, string) (string, error) { return "user-reset", nil },
 			GetAndDeleteFn: func(context.Context, string) (string, error) { return "user-reset", nil },
 		},
 		"https://vault.test", "TestVault", "", 15, nil, false,

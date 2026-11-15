@@ -208,7 +208,12 @@ func TestNewPasswordHandler_HIBPNilClientGuard_v089(t *testing.T) {
 			return "", cache.ErrNotFound
 		},
 		SetFn: func(context.Context, string, string, time.Duration) error { return nil },
-		GetFn: func(context.Context, string) (string, error) { return "", cache.ErrNotFound },
+		GetFn: func(_ context.Context, key string) (string, error) {
+			if key == cacheKey {
+				return "user-123", nil
+			}
+			return "", cache.ErrNotFound
+		},
 	}
 
 	// hibpEnabled=true but hibp client is nil: the constructor MUST flip

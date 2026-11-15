@@ -152,6 +152,12 @@ func TestResetConfirm_Valid(t *testing.T) {
 	}
 
 	c := &mocks.MockCache{
+		GetFn: func(_ context.Context, key string) (string, error) {
+			if key == "reset:"+tokenHash {
+				return "user-abc", nil
+			}
+			return "", nil
+		},
 		GetAndDeleteFn: func(_ context.Context, key string) (string, error) {
 			if key == "reset:"+tokenHash {
 				return "user-abc", nil
@@ -270,6 +276,12 @@ func TestResetConfirm_PasswordReused(t *testing.T) {
 	}
 
 	c := &mocks.MockCache{
+		GetFn: func(_ context.Context, key string) (string, error) {
+			if key == "reset:"+tokenHash {
+				return "user-abc", nil
+			}
+			return "", nil
+		},
 		GetAndDeleteFn: func(_ context.Context, key string) (string, error) {
 			if key == "reset:"+tokenHash {
 				return "user-abc", nil

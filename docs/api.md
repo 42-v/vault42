@@ -831,14 +831,15 @@ All existing refresh tokens for the user are revoked after a successful reset.
 | 503 | `server_busy` | Argon2id semaphore full (load shedding) |
 | 503 | `rate_limiter_unavailable` | Cache backend down; this limiter fails closed |
 
-**The reset token is spent before the new password is validated.** It is consumed
-by an atomic get-and-delete, deliberately, to close a reuse race -- so
-`password_breached` and `password_recently_used` reject the request *after* the
-token is already gone, and the same link cannot be retried with a better
-password. Only `invalid_request` and `password_too_short` are checked ahead of
-it. A client that lets the user pick a replacement password after one of those
-`400`s must send them through `POST /auth/password/reset` again for a fresh link;
-re-posting the old one returns `invalid_or_expired_token`.
+**The reset token is spent only once the new password has been accepted.** The
+token is looked up without being consumed, the password is checked
+(`password_too_short`, `password_breached`, `password_recently_used`) and hashed
+(`server_busy`), and only then is the token consumed by an atomic get-and-delete,
+which is what makes it single use: of two confirms racing on one link, exactly
+one writes a password and the other gets `invalid_or_expired_token`. After any of
+those `400`s or the `503`, the same link can be posted again with a different
+password. A link retired while the request was in flight (a newer reset request,
+a password change) is refused with `invalid_or_expired_token`.
 
 The two `500`s are not generic faults either. In both, the new password **is
 already in effect** and the token is likewise spent. The correct client response

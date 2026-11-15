@@ -38,6 +38,12 @@ func resetConfirmOn(t *testing.T, user *model.User) (*httptest.ResponseRecorder,
 
 	var wrote bool
 	cache := &mocks.MockCache{
+		GetFn: func(_ context.Context, key string) (string, error) {
+			if strings.HasPrefix(key, "reset:") {
+				return user.ID, nil
+			}
+			return "", nil
+		},
 		GetAndDeleteFn: func(_ context.Context, key string) (string, error) {
 			if strings.HasPrefix(key, "reset:") {
 				return user.ID, nil
