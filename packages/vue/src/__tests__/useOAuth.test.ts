@@ -105,18 +105,17 @@ describe('useOAuth', () => {
       expect(mockFetch).not.toHaveBeenCalled()
     })
 
-    it('interpolates the provider into the query string without encoding it', () => {
-      // DEFECT (reported): client.getOAuthAuthorizeURL builds the URL by string
-      // concatenation, so a provider value that is not one of the three union
-      // members smuggles extra query parameters into the authorize request.
+    it('keeps a provider name inside the provider parameter', () => {
+      // OIDC providers are named by the operator, so this is no longer only three
+      // known values, and a name must not be able to add parameters to the request.
       const location = stubLocation()
       const { composable } = mountComposable()
 
       composable.authorize('github&redirect_uri=https://evil.example' as OAuthProvider)
 
       const params = new URL(location.href).searchParams
-      expect(params.get('provider')).toBe('github')
-      expect(params.get('redirect_uri')).toBe('https://evil.example')
+      expect(params.get('provider')).toBe('github&redirect_uri=https://evil.example')
+      expect(params.has('redirect_uri')).toBe(false)
     })
   })
 
@@ -134,6 +133,18 @@ describe('useOAuth', () => {
     it('returns null for an ordinary SPA route fragment', () => {
       const { composable } = mountComposable()
       expect(composable.parseCallback('#/dashboard/settings')).toBeNull()
+    })
+
+    it('lists the factors that can complete a federated challenge', () => {
+      const { composable } = mountComposable()
+      const parsed = composable.parseCallback('#requires_2fa=true&challenge_token=t&mfa_methods=totp,backup_code')
+      expect(parsed?.mfa_methods).toEqual(['totp', 'backup_code'])
+    })
+
+    it('names no factor when the server named none', () => {
+      const { composable } = mountComposable()
+      expect(composable.parseCallback('#requires_2fa=true&challenge_token=t')?.mfa_methods).toBeUndefined()
+      expect(composable.parseCallback('#requires_2fa=true&mfa_methods=')?.mfa_methods).toEqual([])
     })
 
     it('parses the success fragment into a code', () => {

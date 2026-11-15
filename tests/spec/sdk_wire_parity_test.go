@@ -85,15 +85,25 @@ func tsInterfaceFields(t *testing.T, src, name string) []string {
 
 func TestSDKResponseTypesNameExactlyTheFieldsTheServerSends(t *testing.T) {
 	root := repoRoot(t)
-	goSrc := readFileString(t, filepath.Join(root, "internal", "handler", "response_types.go"))
+	handlerSrc := readFileString(t, filepath.Join(root, "internal", "handler", "response_types.go"))
+	loginSrc := readFileString(t, filepath.Join(root, "internal", "service", "auth.go"))
+	mfaSrc := readFileString(t, filepath.Join(root, "internal", "service", "mfa.go"))
 	tsSrc := readFileString(t, filepath.Join(root, "packages", "vue", "src", "types.ts"))
 
-	for _, pair := range []struct{ goName, tsName string }{
-		{"DeviceInfo", "Device"},
-		{"SessionInfo", "Session"},
+	for _, pair := range []struct{ goSrc, goName, tsName string }{
+		{handlerSrc, "DeviceInfo", "Device"},
+		{handlerSrc, "SessionInfo", "Session"},
+		{handlerSrc, "IdentityResponse", "IdentityData"},
+		{handlerSrc, "ProfileResponse", "UserProfile"},
+		{handlerSrc, "StatusMessageResponse", "RegisterResult"},
+		{handlerSrc, "blobListWire", "BlobListResult"},
+		// These two are marshalled from a private struct beside the service, which is
+		// what the client actually receives. The exported type carries other tags.
+		{loginSrc, "loginResultWire", "LoginResult"},
+		{mfaSrc, "mfaStatusWire", "MFAStatus"},
 	} {
 		t.Run(pair.tsName, func(t *testing.T) {
-			wire := goStructJSONFields(t, goSrc, pair.goName)
+			wire := goStructJSONFields(t, pair.goSrc, pair.goName)
 			sdk := tsInterfaceFields(t, tsSrc, pair.tsName)
 
 			inWire := map[string]bool{}

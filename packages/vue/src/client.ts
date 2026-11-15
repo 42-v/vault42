@@ -20,7 +20,11 @@ import type {
   BlobUploadResult,
   BlobListResult,
   Capabilities,
+  ProfileUpdate,
+  SocialAccount,
+  DataExport,
 } from './types'
+import { createDPoPSigner, isSenderConstrained } from './dpop'
 
 /**
  * The error every failed client call rejects with.
@@ -67,6 +71,22 @@ const PRINTABLE_ASCII = /^[\x20-\x7E]*$/
 const SLASH = 0x2f
 
 /**
+ * 401s that are the server's verdict on a password or code in the request, and say
+ * nothing about the bearer. A refresh cannot help, a replay would count the attempt twice
+ * against the lockout, and the token that came with it is fine.
+ */
+const VERDICTS_ON_A_SECRET = new Set([
+  'invalid_password',
+  'password_required',
+  'invalid_current_password',
+  'invalid_code',
+  'invalid_backup_code',
+  'webauthn_verification_failed',
+  'user_verification_required',
+  'cloned_authenticator_detected',
+])
+
+/**
  * Transport for the Vault HTTP API: one method per endpoint, plus the access
  * token and the automatic refresh that every call goes through.
  *
@@ -79,7 +99,8 @@ const SLASH = 0x2f
  * an HttpOnly cookie the browser holds and this code cannot read.
  *
  * A 401 on an authenticated request triggers one refresh and one replay of the
- * original request. Concurrent calls share a single in-flight refresh rather
+ * original request, unless it is a verdict on a password or code the request carried,
+ * which is rethrown with the session left alone. Concurrent calls share a single in-flight refresh rather
  * than each starting their own. Either way the token is dropped, so a dead
  * session cannot spin -- but the two failures do not reject alike, and a caller
  * following "Branch on code" above needs both:
@@ -94,10 +115,11 @@ export class VaultClient {
   private options: VaultClientOptions
   private _accessToken: string | null = null
   private _refreshing: Promise<RefreshResult> | null = null
+  private dpop: ReturnType<typeof createDPoPSigner> | null
 
   /**
    * @param baseURL - Origin of the Vault server. Trailing slashes are stripped.
-   * @param options - Optional per-request hook.
+   * @param options - Optional per-request hook, and whether to send DPoP proofs.
    */
   constructor(baseURL: string, options?: VaultClientOptions) {
     // Trailing slashes are stripped by scanning rather than with /\/+$/, which
@@ -108,6 +130,7 @@ export class VaultClient {
     while (end > 0 && baseURL.charCodeAt(end - 1) === SLASH) end--
     this.baseURL = baseURL.slice(0, end)
     this.options = options || {}
+    this.dpop = this.options.dpop ? createDPoPSigner() : null
   }
 
   /**
@@ -314,6 +337,36 @@ export class VaultClient {
     return this.request<{ status: string }>('POST', '/auth/2fa/email-otp/resend', undefined, false)
   }
 
+  // ---- Account ----
+
+  /** Changes only the fields it is given, and answers with the whole updated profile. */
+  async updateProfile(changes: ProfileUpdate): Promise<UserProfile> {
+    return this.request<UserProfile>('PUT', '/user/profile', changes)
+  }
+
+  /** Everything held about the signed-in user, for them to keep or take elsewhere. */
+  async exportData(): Promise<DataExport> {
+    return this.request<DataExport>('GET', '/user/data-export')
+  }
+
+  async listSocialAccounts(): Promise<SocialAccount[]> {
+    const result = await this.request<{ accounts: SocialAccount[] }>('GET', '/user/social')
+    return result?.accounts ?? []
+  }
+
+  /**
+   * The server keeps no last-credential guard here. Unlinking the only way an account
+   * can sign in leaves it unreachable, so warn before calling this.
+   */
+  async unlinkSocialAccount(id: string): Promise<void> {
+    await this.request<void>('DELETE', `/user/social/${this.safePath(id)}`)
+  }
+
+  /** Erases the account. Permanent, and the session it ran on ends with it. */
+  async deleteAccount(password: string): Promise<void> {
+    await this.request<void>('DELETE', '/user/account', { password })
+  }
+
   // ---- Confirm (re-auth) ----
 
   async confirmPassword(password: string): Promise<ConfirmResult> {
@@ -362,7 +415,7 @@ export class VaultClient {
   // ---- OAuth ----
 
   getOAuthAuthorizeURL(provider: OAuthProvider): string {
-    return `${this.baseURL}/auth/oauth2/authorize?provider=${provider}`
+    return `${this.baseURL}/auth/oauth2/authorize?provider=${encodeURIComponent(provider)}`
   }
 
   async exchangeOAuthCode(code: string): Promise<LoginResult> {
@@ -495,10 +548,10 @@ export class VaultClient {
    * Response so the caller can read it as JSON or as bytes.
    *
    * `makeInit` is re-invoked per attempt so the retry carries the refreshed
-   * bearer rather than the one the server just rejected.
+   * bearer, and a proof of its own, rather than the ones the server just rejected.
    */
-  private async dispatch(url: string, makeInit: () => RequestInit, retry: boolean): Promise<Response> {
-    let init = makeInit()
+  private async dispatch(url: string, makeInit: () => Promise<RequestInit>, retry: boolean): Promise<Response> {
+    let init = await makeInit()
     if (this.options.onRequest) {
       init = this.options.onRequest(init)
     }
@@ -506,7 +559,7 @@ export class VaultClient {
     const response = await fetch(url, init)
 
     // Auto-refresh on 401 (only for authenticated endpoints, not login/register)
-    if (response.status === 401 && retry && this._accessToken) {
+    if (response.status === 401 && retry && this._accessToken && !(await this.judgesASecret(response))) {
       try {
         await this.refresh()
       } catch {
@@ -530,6 +583,16 @@ export class VaultClient {
     }
 
     return response
+  }
+
+  /** Reads a copy, because {@link VaultClient.toError} still needs the body. */
+  private async judgesASecret(response: Response): Promise<boolean> {
+    try {
+      const body = await response.clone().json()
+      return VERDICTS_ON_A_SECRET.has(body?.error)
+    } catch {
+      return false
+    }
   }
 
   private async toError(response: Response): Promise<VaultAPIError> {
@@ -575,18 +638,41 @@ export class VaultClient {
     }
   }
 
+  /**
+   * The credential headers for one attempt. With DPoP on, every request carries a proof:
+   * it is what binds a token at login and what the server demands on a bound refresh.
+   * Without the key to make one the request does not go out at all, because whoever
+   * switched DPoP on did not ask for tokens to travel unprotected when it fails.
+   */
+  private async credentialHeaders(method: string, url: string): Promise<Record<string, string>> {
+    const token = this._accessToken
+    const headers: Record<string, string> = {}
+    if (token) {
+      headers.Authorization = `${this.dpop && isSenderConstrained(token) ? 'DPoP' : 'Bearer'} ${token}`
+    }
+    if (this.dpop) {
+      try {
+        headers.DPoP = await this.dpop.proof(method, url, token)
+      } catch {
+        throw new VaultAPIError('dpop_unavailable', NO_HTTP_STATUS, 'Could not sign a DPoP proof')
+      }
+    }
+    return headers
+  }
+
   private async binaryRequest(
     method: string,
     path: string,
     extraHeaders: Record<string, string> = {},
     body?: Blob,
   ): Promise<Response> {
-    return this.dispatch(`${this.baseURL}${path}`, () => ({
+    const url = `${this.baseURL}${path}`
+    return this.dispatch(url, async () => ({
       method,
       credentials: 'include',
       headers: {
         'X-Requested-With': 'XMLHttpRequest',
-        ...(this._accessToken ? { 'Authorization': `Bearer ${this._accessToken}` } : {}),
+        ...(await this.credentialHeaders(method, url)),
         ...extraHeaders,
       },
       ...(body ? { body } : {}),
@@ -597,14 +683,14 @@ export class VaultClient {
     const url = this.resolve(path)
     const serialized = body ? JSON.stringify(body) : undefined
 
-    const response = await this.dispatch(url, () => ({
+    const response = await this.dispatch(url, async () => ({
       method,
       credentials: 'include',
       headers: {
         'Accept': 'application/json',
         'X-Requested-With': 'XMLHttpRequest',
         ...(body ? { 'Content-Type': 'application/json' } : {}),
-        ...(this._accessToken ? { 'Authorization': `Bearer ${this._accessToken}` } : {}),
+        ...(await this.credentialHeaders(method, url)),
       },
       ...(serialized !== undefined ? { body: serialized } : {}),
     }), retry)

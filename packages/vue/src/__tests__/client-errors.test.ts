@@ -453,3 +453,48 @@ describe('VaultClient — Errors', () => {
     })
   })
 })
+
+// A 401 here is the server's verdict on a password or a code, not on the bearer. Treating
+// it as a dead session burned a refresh, replayed the attempt so it counted twice against
+// the lockout, and then dropped the token, leaving the app rendered as signed in while
+// every later request went out anonymous. One typo in a password prompt did all of that.
+describe('a 401 that judges a password rather than the session', () => {
+  beforeEach(() => {
+    mockFetch.mockReset()
+  })
+
+  function answering(code: string): VaultClient {
+    mockFetch.mockImplementation(async () => new Response(JSON.stringify({ error: code }), {
+      status: 401,
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    const client = new VaultClient('https://vault.test')
+    client.accessToken = 'live-token'
+    return client
+  }
+
+  function paths(): string[] {
+    return mockFetch.mock.calls.map(([url]) => new URL(String(url)).pathname)
+  }
+
+  it.each([
+    ['a mistyped confirmation', 'invalid_password', '/auth/confirm', (c: VaultClient) => c.confirmPassword('typo')],
+    ['a mistyped current password', 'invalid_current_password', '/user/password', (c: VaultClient) => c.changePassword('typo', 'new-password-long-enough')],
+    ['a mistyped password on erasure', 'invalid_password', '/user/account', (c: VaultClient) => c.deleteAccount('typo')],
+  ])('%s keeps the session and is not replayed', async (_name, code, path, call) => {
+    const client = answering(code)
+
+    await expect(call(client)).rejects.toMatchObject({ code, status: 401 })
+
+    expect(paths()).toEqual([path])
+    expect(client.accessToken).toBe('live-token')
+  })
+
+  it('still refreshes on a 401 that does judge the bearer', async () => {
+    const client = answering('token_expired')
+
+    await expect(client.getProfile()).rejects.toMatchObject({ status: 401 })
+
+    expect(paths()).toContain('/auth/refresh')
+  })
+})
