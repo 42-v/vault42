@@ -497,4 +497,16 @@ describe('a 401 that judges a password rather than the session', () => {
 
     expect(paths()).toContain('/auth/refresh')
   })
+
+  // A proxy in front of the server can answer 401 with a page of its own. That names no
+  // password or code, so it is taken as a verdict on the session.
+  it('refreshes on a 401 whose body is not JSON', async () => {
+    mockFetch.mockImplementation(async () => new Response('<html>401</html>', { status: 401 }))
+    const client = new VaultClient('https://vault.test')
+    client.accessToken = 'live-token'
+
+    await expect(client.getProfile()).rejects.toMatchObject({ code: 'session_expired', status: 401 })
+
+    expect(paths()).toEqual(['/user/profile', '/auth/refresh'])
+  })
 })

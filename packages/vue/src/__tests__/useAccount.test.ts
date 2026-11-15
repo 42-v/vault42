@@ -95,6 +95,21 @@ describe('useAccount', () => {
       expect(composable.isLoading.value).toBe(false)
     })
 
+    it.each([
+      ['an empty body', undefined],
+      ['a body without the list', {}],
+    ])('empties the list when the server answers with %s', async (_name, body) => {
+      mockFetch.mockResolvedValueOnce(answer(200, { accounts: [github] }))
+      const { composable } = setup()
+      await composable.fetchSocialAccounts()
+      mockFetch.mockResolvedValueOnce(answer(200, body))
+
+      await composable.fetchSocialAccounts()
+
+      expect(composable.socialAccounts.value).toEqual([])
+      expect(composable.error.value).toBeNull()
+    })
+
     it('records a failed listing instead of showing an empty list as the truth', async () => {
       mockFetch.mockResolvedValue(answer(500, { error: 'internal_error' }))
       const { composable } = setup()

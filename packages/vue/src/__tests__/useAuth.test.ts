@@ -145,6 +145,20 @@ describe('useAuth', () => {
       expect(composable.oauthProviders.value).toEqual(['github'])
     })
 
+    // A server from before the field, or one whose list marshals as null.
+    it.each([
+      ['leaves the field out', { registration_enabled: true, mfa_required: false }],
+      ['sends null', { registration_enabled: true, mfa_required: false, oauth_providers: null }],
+    ])('offers none when the capabilities answer %s', async (_name, caps) => {
+      routeFetch({
+        '/auth/capabilities': jsonResponse(caps),
+        '/auth/refresh': errorResponse('invalid_token', 401),
+      })
+      const { composable } = mountAuth()
+      await composable.init()
+      expect(composable.oauthProviders.value).toEqual([])
+    })
+
     it('offers none when the capabilities call fails', async () => {
       routeFetch({
         '/auth/capabilities': errorResponse('internal_error', 500),
@@ -174,6 +188,18 @@ describe('useAuth', () => {
 
       expect(resendHeaders().get('Authorization')).toBe('Bearer challenge-1')
       expect(client.accessToken).toBeNull()
+    })
+
+    it('keeps the session bearer when no challenge is in progress', async () => {
+      routeFetch({ '/auth/2fa/email-otp/resend': jsonResponse({ status: 'sent' }) })
+      const { composable, client } = mountAuth()
+      composable.accessToken.value = 'session-1'
+      client.accessToken = 'session-1'
+
+      await composable.resend2FAEmailOTP()
+
+      expect(resendHeaders().get('Authorization')).toBe('Bearer session-1')
+      expect(client.accessToken).toBe('session-1')
     })
 
     it('rethrows a failed resend without arming the challenge afterwards', async () => {

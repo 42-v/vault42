@@ -150,36 +150,64 @@ describe('createDPoPSigner', () => {
 describe('the IndexedDB store', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  /** Just enough of IndexedDB to run the store's own logic, with one record kept across opens. */
-  function fakeIndexedDB() {
+  /**
+   * Just enough of IndexedDB to run the store's own logic, with one record kept across opens.
+   * `fail` makes the open, the put or the commit go wrong the way a browser's would.
+   */
+  function fakeIndexedDB(fail: { open?: Error; put?: Error; commit?: Error } = {}) {
     const records = new Map<string, unknown>()
+    const seen = { aborted: 0, closed: 0 }
     let stores = 0
     return {
       records,
+      seen,
       open() {
         const request: Record<string, unknown> = {}
         const db = {
           createObjectStore() { stores++ },
-          close() {},
+          close() { seen.closed++ },
           transaction() {
-            const tx: Record<string, unknown> = {}
+            let aborted = false
+            const tx: Record<string, unknown> = {
+              abort() {
+                aborted = true
+                seen.aborted++
+              },
+            }
+            const settle = () => {
+              if (aborted) return
+              if (fail.commit) {
+                tx.error = fail.commit
+                ;(tx.onerror as () => void)()
+                return
+              }
+              ;(tx.oncomplete as () => void)()
+            }
             const objectStore = {
               get(key: string) {
                 const read: Record<string, unknown> = {}
                 queueMicrotask(() => {
                   read.result = records.get(key)
                   ;(read.onsuccess as () => void)()
-                  queueMicrotask(() => (tx.oncomplete as () => void)())
+                  queueMicrotask(settle)
                 })
                 return read
               },
-              put(value: unknown, key: string) { records.set(key, value) },
+              put(value: unknown, key: string) {
+                if (fail.put) throw fail.put
+                records.set(key, value)
+              },
             }
             tx.objectStore = () => objectStore
             return tx
           },
         }
         queueMicrotask(() => {
+          if (fail.open) {
+            request.error = fail.open
+            ;(request.onerror as () => void)()
+            return
+          }
           request.result = db
           if (stores === 0) (request.onupgradeneeded as () => void)()
           ;(request.onsuccess as () => void)()
@@ -187,6 +215,12 @@ describe('the IndexedDB store', () => {
         return request
       },
     }
+  }
+
+  async function twoProofs(): Promise<[Record<string, string>, Record<string, string>]> {
+    const signer = createDPoPSigner()
+    const first = decode(await signer.proof('GET', URL_, null)).header.jwk
+    return [first, decode(await signer.proof('GET', URL_, null)).header.jwk]
   }
 
   it('hands a later page the key the first one stored', async () => {
@@ -206,6 +240,36 @@ describe('the IndexedDB store', () => {
     const first = decode(await signer.proof('GET', URL_, null)).header.jwk
 
     expect(decode(await signer.proof('GET', URL_, null)).header.jwk).toEqual(first)
+  })
+
+  it('does without it when the database refuses to open', async () => {
+    vi.stubGlobal('indexedDB', fakeIndexedDB({ open: new DOMException('blocked', 'UnknownError') }))
+
+    const [first, second] = await twoProofs()
+
+    expect(second).toEqual(first)
+  })
+
+  // Some private modes cannot clone a CryptoKey into storage.
+  it('aborts the write and does without it when the key cannot be stored', async () => {
+    const idb = fakeIndexedDB({ put: new DOMException('could not be cloned', 'DataCloneError') })
+    vi.stubGlobal('indexedDB', idb)
+
+    const [first, second] = await twoProofs()
+
+    expect(idb.seen.aborted).toBe(1)
+    expect(idb.records.size).toBe(0)
+    expect(second).toEqual(first)
+  })
+
+  it('closes the database and does without it when the write fails to commit', async () => {
+    const idb = fakeIndexedDB({ commit: new DOMException('disk full', 'QuotaExceededError') })
+    vi.stubGlobal('indexedDB', idb)
+
+    const [first, second] = await twoProofs()
+
+    expect(idb.seen.closed).toBe(1)
+    expect(second).toEqual(first)
   })
 })
 
