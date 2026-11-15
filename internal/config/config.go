@@ -446,6 +446,11 @@ func Load() (*Config, error) {
 	if err := checkEnvValues(); err != nil {
 		return nil, err
 	}
+	// That check only covers the values it knows how to read, and Load and Validate
+	// both have refusals of their own after the secrets are read. So reads made here
+	// are consumed by ConsumeLoadedSecrets, once the process has decided to run.
+	stopDeferring := deferSecretConsumption()
+	defer stopDeferring()
 	profile, err := parseProfile(envOr("VAULT_PROFILE", "production"))
 	if err != nil {
 		return nil, err
@@ -470,7 +475,7 @@ func Load() (*Config, error) {
 		DBStatementTimeout: envDuration("DB_STATEMENT_TIMEOUT", 10*time.Second),
 		DBLockTimeout:      envDuration("DB_LOCK_TIMEOUT", 3*time.Second),
 
-		CacheBackend:       os.Getenv("CACHE_BACKEND"),
+		CacheBackend:       strings.TrimSpace(os.Getenv("CACHE_BACKEND")),
 		RedisAddr:          os.Getenv("REDIS_ADDR"),
 		RedisTLS:           envBool("REDIS_TLS"),
 		RedisTLSCAFile:     os.Getenv("REDIS_TLS_CA_FILE"),
@@ -1366,8 +1371,11 @@ func envListFold(key string, fold func(string) string) []string {
 	return out
 }
 
+// The env readers trim, as checkEnvValues does. A value carrying a trailing newline
+// used to pass that validator and then fail to parse here, silently becoming the
+// default: an access token TTL of 15m where the operator had asked for 24h.
 func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		return v
 	}
 	return fallback
@@ -1389,7 +1397,7 @@ func envBoolDefault(key string, def bool) bool {
 }
 
 func envInt(key string, def int) int {
-	v := os.Getenv(key)
+	v := strings.TrimSpace(os.Getenv(key))
 	if v == "" {
 		return def
 	}
@@ -1401,7 +1409,7 @@ func envInt(key string, def int) int {
 }
 
 func envDuration(key string, def time.Duration) time.Duration {
-	v := os.Getenv(key)
+	v := strings.TrimSpace(os.Getenv(key))
 	if v == "" {
 		return def
 	}

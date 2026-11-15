@@ -15,10 +15,11 @@ executed, it says so.
 2. **Verify the images.** `cosign verify`, per
    [SECURITY.md](../SECURITY.md#verifying-releases). An unverified image is not an upgrade.
 3. **Check the Secret has every key the new chart mounts.** `helm get notes` lists them, and
-   the list is generated from the chart rather than written by hand. Two of them fail
-   quietly if missing: without `pepper` the production profile refuses to start
-   (`VAULT_PEPPER_FILE required (>=32 bytes)`), and without `signing-key` each replica signs
-   with its own ephemeral key, so tokens minted by one replica are rejected by the others.
+   the list is generated from the chart rather than written by hand. Two of them stop the
+   pod if missing: without `pepper` the production profile refuses to start
+   (`VAULT_PEPPER_FILE required (>=32 bytes)`), and without `signing-key` the vault exits with
+   `SIGNING_KEY_FILE is set and cannot be read`. Up to 1.1.3 it booted instead, each replica
+   on its own ephemeral key, so tokens minted by one were rejected by the others.
 4. **Re-apply anything set outside Helm.** `helm upgrade` regenerates the whole pod spec, so
    `kubectl set env` values are discarded. See
    [deployment-guide.md](deployment-guide.md#upgrades).
