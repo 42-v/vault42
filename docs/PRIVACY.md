@@ -365,6 +365,12 @@ re-confirmation of credentials (step-up). Rights exercises are recorded in the a
 
 ### 5.3 Right to erasure (Art. 17)
 
+- A write racing an erasure does not survive it. A blob, identity or consent write looks at the
+  account again once it has landed and takes itself back if the account has been erased, answering
+  as if the token had already been refused. A sign-in country is only recorded while the account is
+  live. If that second look itself fails the write stands and the failure is logged, because taking
+  it back could destroy the only copy of a live user's data; re-running the erasure removes it if
+  the account turns out to be gone.
 - The user can delete the identity profile via **`DELETE /user/identity`**, individual blobs via
   **`DELETE /user/blobs/{id}`** (and named blobs), individual devices/sessions, and MFA
   credentials, each through the corresponding authenticated endpoint.

@@ -186,3 +186,15 @@ func parseServerClosures(t *testing.T, path string) map[string]ast.Expr {
 	})
 	return bodies
 }
+
+// The guard looks before the handler. The services look again after the write, and that
+// only happens if the deployment gave them something to look with: a service left without
+// it behaves exactly as before, so nothing but this notices the wiring going missing.
+func TestPersonalDataServicesLookAgainAfterTheyWrite(t *testing.T) {
+	src := commentFreeSource(t, filepath.Join(repoRoot(t), "internal", "server", "server.go"))
+	for _, want := range []string{"identitySvc.SetLiveCheck(isLive)", "blobSvc.SetLiveCheck(isLive)"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("internal/server/server.go no longer calls %s, so a write can outlive the erasure it raced", want)
+		}
+	}
+}

@@ -51,6 +51,7 @@ type BlobService struct {
 	masterKey  []byte
 	hmacSecret []byte
 	config     BlobConfig
+	liveCheck  AccountLiveCheck
 	// writeLocks serializes the quota decision and the write it authorizes, per
 	// owner, within this process. An array of mutexes rather than a pointer to
 	// one, so the zero value works and nothing has to be initialized; the
@@ -92,6 +93,12 @@ func (s *BlobService) serializePseudonymWrite(ctx context.Context, pseudonym str
 		return serializer.WithSubjectWriteLock(ctx, pseudonym, fn)
 	}
 	return fn(ctx)
+}
+
+// SetLiveCheck makes an upload look again at the account once it has written, to close
+// the race with an erasure described on undoIfErased.
+func (s *BlobService) SetLiveCheck(check AccountLiveCheck) {
+	s.liveCheck = check
 }
 
 // NewBlobService creates a new blob service.
@@ -308,6 +315,12 @@ func (s *BlobService) uploadInternal(ctx context.Context, userID string, data []
 		// Returned exactly as the section produced it. The handler matches
 		// ErrQuotaExceeded against this value to choose a 409, so wrapping it
 		// here would change what a rejected caller sees.
+		return nil, err
+	}
+
+	if err := undoIfErased(ctx, s.liveCheck, userID, "a blob", func(ctx context.Context) error {
+		return s.repo.Delete(ctx, blob.ID, pseudo)
+	}); err != nil {
 		return nil, err
 	}
 

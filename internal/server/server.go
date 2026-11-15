@@ -466,13 +466,14 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	// token minted before DELETE /user/account keeps working for the rest of its
 	// TTL; see middleware.LiveAccount for why that is a write-path concern and
 	// not something Auth should be doing on every read.
-	liveMw := middleware.LiveAccount(func(ctx context.Context, userID string) (bool, error) {
+	isLive := func(ctx context.Context, userID string) (bool, error) {
 		// The error is returned beside the verdict rather than branched on:
 		// LiveAccount refuses on either, so a lookup that failed and a lookup
 		// that found a tombstone reach the same answer by the same path.
 		u, err := d.Users.GetByID(ctx, userID)
 		return u != nil && !u.Deleted, err
-	})
+	}
+	liveMw := middleware.LiveAccount(isLive)
 	// authedWrite and confirmedWrite are authed and confirmed with that check in
 	// front of the handler. A route that can put personal data back onto a
 	// tombstoned row uses these; a read-only route does not pay for the lookup.
@@ -744,6 +745,7 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	// Identity store (encrypted PII)
 	if d.Identity != nil {
 		identitySvc = service.NewIdentityService(d.Identity, d.MasterKey, d.HMACSecret)
+		identitySvc.SetLiveCheck(isLive)
 		identityHandler := handler.NewIdentityHandler(identitySvc, d.AuditLog)
 		identityReadRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
 			Name: "identityread", Limit: 30, Window: time.Minute, KeyFunc: middleware.IPRateLimitKey,
@@ -767,6 +769,7 @@ func (s *Server) setupRoutes() *http.ServeMux {
 			MaxBlobsPerUser: cfg.BlobMaxPerUser,
 			QuotaBytes:      cfg.BlobQuotaBytes,
 		})
+		blobSvc.SetLiveCheck(isLive)
 		blobHandler := handler.NewBlobHandler(blobSvc, d.AuditLog, cfg.BlobMinSize, cfg.BlobMaxSize)
 		blobUploadRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
 			Name: "blobupload", Limit: 10, Window: time.Minute, KeyFunc: middleware.IPRateLimitKey,

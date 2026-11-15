@@ -214,6 +214,8 @@ func (h *IdentityHandler) Put(w http.ResponseWriter, r *http.Request) {
 			WriteError(w, http.StatusBadRequest, "invalid_profile")
 		case errors.Is(err, service.ErrConcurrentUpdate):
 			WriteError(w, http.StatusConflict, "concurrent_update")
+		case errors.Is(err, service.ErrAccountErased):
+			WriteError(w, http.StatusUnauthorized, "unauthorized")
 		default:
 			WriteError(w, http.StatusInternalServerError, "internal_error")
 		}
@@ -279,6 +281,10 @@ func (h *IdentityHandler) Unsubscribe(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, service.ErrConcurrentUpdate) {
 			WriteError(w, http.StatusConflict, "concurrent_update")
+			return
+		}
+		if errors.Is(err, service.ErrAccountErased) {
+			WriteError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
 		WriteError(w, http.StatusInternalServerError, "internal_error")

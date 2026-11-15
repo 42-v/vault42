@@ -30,10 +30,11 @@ func (r *LoginCountryRepo) UpsertAndWasNew(ctx context.Context, userID, cc strin
 	var wasNew, hadAny bool
 	err := r.db.Pool.QueryRow(ctx, `
 		WITH prior AS (
-			SELECT count(*) AS n FROM auth.login_countries WHERE user_id = $1
+			SELECT count(*) AS n FROM auth.login_countries WHERE user_id = $1::uuid
 		), ins AS (
 			INSERT INTO auth.login_countries (user_id, country_code)
-			VALUES ($1, $2)
+			SELECT $1::uuid, $2::char(2)
+			WHERE EXISTS (SELECT 1 FROM auth.users WHERE id = $1::uuid AND deleted = FALSE)
 			ON CONFLICT (user_id, country_code) DO NOTHING
 			RETURNING 1
 		)
