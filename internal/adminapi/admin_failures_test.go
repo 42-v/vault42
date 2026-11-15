@@ -95,8 +95,8 @@ func TestUpdateConfig_MalformedBodyIsRejected(t *testing.T) {
 	}
 	h := &Handler{adminConfig: repo, auditLog: audit.NewLogger(&mocks.MockAuditRepo{}, 0)}
 
-	req := httptest.NewRequest(http.MethodPut, "/admin/config/admin_token_hash", strings.NewReader("not json"))
-	req.SetPathValue("key", "admin_token_hash")
+	req := httptest.NewRequest(http.MethodPut, "/admin/config/site_name", strings.NewReader("not json"))
+	req.SetPathValue("key", "site_name")
 	rec := adminCtx(req)
 	w := httptest.NewRecorder()
 

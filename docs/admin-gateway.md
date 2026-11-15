@@ -112,6 +112,10 @@ All endpoints are prefixed with `/admin/`.
 | `POST` | `/admin/keys/rotate` | Session + RBAC | `keys:rotate` | Generate new signing key |
 | `DELETE` | `/admin/keys/{kid}` | Session + RBAC | `keys:revoke` | Revoke a signing key |
 
+The key routes act on the database key store, so they exist only when `VAULT_KEY_ROTATION_DB=true` on the gateway as well as the vault; the chart sets both from `keyRotation.enabled`. In file mode they answer `503`, because nothing signs with that store. The gateway never creates a signing key: on a first boot the vault does, which is what lets it import `SIGNING_KEY_FILE`.
+
+A mutation names a row that has to exist. Locking, unlocking or revoking an id that matches nothing answers `404` (`user_not_found`, `client_not_found`, `admin_not_found`, `key_not_found`) and writes no success row to the audit log. A failed `DELETE /admin/keys/{kid}` is a `500` with a failed audit row, not a `404`.
+
 ### User Management
 
 | Method | Path | Auth | Permission | Description |
@@ -154,7 +158,7 @@ All endpoints are prefixed with `/admin/`.
 | Method | Path | Auth | Permission | Description |
 |--------|------|------|------------|-------------|
 | `GET` | `/admin/config` | Session + RBAC | `config:read` | Read configuration |
-| `PUT` | `/admin/config` | Session + RBAC | `config:write` | Update configuration |
+| `PUT` | `/admin/config` | Session + RBAC | `config:write` | Update configuration. `admin_token_hash`, `hmac_secret_fingerprint` and `first_admin_bootstrapped_at` are the server's own bookkeeping and answer `403 reserved_key` here and on delete |
 
 ### Metrics
 
@@ -316,7 +320,7 @@ The UPDATE half is a real ceiling: it compares against `OLD.role`, which comes f
 - **Session tokens**: 64-byte random, SHA256-hashed before database storage
 - **TOTP secrets**: Encrypted at rest with AES-256 (master key)
 - **TOTP replay prevention**: Each accepted TOTP code's time-step counter is stored per admin. Replayed codes (same or earlier counter) are rejected within the ±1 period window
-- **Account lockout**: Configurable failed attempts threshold and lockout duration. Lockout counter is atomic (SQL `RETURNING` clause) -- immune to race conditions under concurrent login attempts
+- **Account lockout**: Stops new logins and leaves a live session alone. Its only writer is the failed-login counter, so it says someone guessed at this username, not that the session is suspect; enforcing it let anyone holding a client certificate throw out a super_admin mid-incident with five bad passwords. A session is ended by revoking it. Configurable failed attempts threshold and lockout duration. Lockout counter is atomic (SQL `RETURNING` clause) -- immune to race conditions under concurrent login attempts
 - **Admin revocation**: Deleting an admin CASCADE deletes all sessions -- no race window between session revoke and admin revoke. `created_by` is `ON DELETE SET NULL` (migration 042) so revoking an admin who opened other accounts succeeds and those accounts survive with their provenance moved into the audit row; before 042 it was `NO ACTION`, and revoking any admin who had created another failed with a 500 that left the account and its live sessions in place
 - **Audit trail**: All admin mutations logged with admin ID, timestamp, IP, user agent
 - **No external dependencies**: Uses stdlib HTTP only (no frameworks)

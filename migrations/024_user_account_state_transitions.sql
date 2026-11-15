@@ -18,10 +18,10 @@
 -- A blanket REVOKE is wrong, which is why this is not one line. Two of the five
 -- have a real writer in vault_app and would break with the grant:
 --
---   * import_pending: UserRepo.ClearImportPending (user.go:73), reached from the
+--   * import_pending: UserRepo.ClearImportPending (user.go:76), reached from the
 --     password-reset handler and the OAuth callback when an imported account is
 --     claimed.
---   * email_verified: UserRepo.VerifyEmail (user.go:337), the whole of email
+--   * email_verified: UserRepo.VerifyEmail (user.go:346), the whole of email
 --     confirmation.
 --
 -- Both move in one direction only, and nothing anywhere moves either back. So the

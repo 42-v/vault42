@@ -49,7 +49,7 @@ func (r *UserRepo) CreateImported(ctx context.Context, user *model.User) error {
 	if roles == nil {
 		roles = []string{}
 	}
-	_, err := r.db.Pool.Exec(ctx, `
+	tag, err := r.db.Pool.Exec(ctx, `
 		INSERT INTO auth.users
 			(id, email, email_verified, password_hash, display_name, avatar_url, locale,
 			 mfa_required, created_at, updated_at, roles,
@@ -64,6 +64,9 @@ func (r *UserRepo) CreateImported(ctx context.Context, user *model.User) error {
 	)
 	if err != nil {
 		return fmt.Errorf("create imported user: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return repository.ErrEmailAlreadyExists
 	}
 	return nil
 }
@@ -308,18 +311,24 @@ func (r *UserRepo) ResetFailedLogin(ctx context.Context, id string) error {
 
 // LockUntil locks the user account until the specified time.
 func (r *UserRepo) LockUntil(ctx context.Context, id string, until time.Time) error {
-	_, err := r.db.Pool.Exec(ctx, `UPDATE auth.users SET locked_until=$2 WHERE id=$1`, id, until)
+	tag, err := r.db.Pool.Exec(ctx, `UPDATE auth.users SET locked_until=$2 WHERE id=$1`, id, until)
 	if err != nil {
 		return fmt.Errorf("lock user: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return repository.ErrUserNotUpdatable
 	}
 	return nil
 }
 
 // Unlock clears the account lock and resets the failed login counter.
 func (r *UserRepo) Unlock(ctx context.Context, id string) error {
-	_, err := r.db.Pool.Exec(ctx, `UPDATE auth.users SET locked_until=NULL, failed_login_count=0 WHERE id=$1`, id)
+	tag, err := r.db.Pool.Exec(ctx, `UPDATE auth.users SET locked_until=NULL, failed_login_count=0 WHERE id=$1`, id)
 	if err != nil {
 		return fmt.Errorf("unlock user: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return repository.ErrUserNotUpdatable
 	}
 	return nil
 }

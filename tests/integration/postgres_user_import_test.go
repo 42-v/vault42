@@ -2,11 +2,14 @@ package integration_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/repository/postgres"
+
+	"github.com/42-v/vault42/internal/repository"
 )
 
 func TestPostgresUserImport(t *testing.T) {
@@ -53,8 +56,10 @@ func TestPostgresUserImport(t *testing.T) {
 	t.Run("CreateImported is idempotent on email", func(t *testing.T) {
 		dup := *u
 		dup.ID = randomID()
-		if err := repo.CreateImported(ctx, &dup); err != nil {
-			t.Fatalf("re-import: %v", err)
+		// Idempotent means the row is untouched, not that the caller is told it wrote
+		// one: an import carrying on from a nil here wrote a consent row no user owned.
+		if err := repo.CreateImported(ctx, &dup); !errors.Is(err, repository.ErrEmailAlreadyExists) {
+			t.Fatalf("re-import = %v, want ErrEmailAlreadyExists", err)
 		}
 		got, _ := repo.GetByEmail(ctx, u.Email)
 		if got.ID != u.ID {

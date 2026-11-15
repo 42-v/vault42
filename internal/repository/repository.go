@@ -163,6 +163,21 @@ var ErrSessionLimitReached = errors.New("concurrent session limit reached")
 // row.
 var ErrUserNotUpdatable = errors.New("user row is absent or erased")
 
+// ErrClientNotFound and ErrAdminNotFound are the same report as ErrUserNotUpdatable
+// for the other two admin-plane mutations: the statement matched no row. Reported as
+// success, a mistyped id answered 200 and wrote a success row to the audit log, so
+// whoever was containing an incident believed a client or an admin was revoked.
+var (
+	ErrClientNotFound = errors.New("client not found")
+	ErrAdminNotFound  = errors.New("admin user not found")
+)
+
+// ErrEmailAlreadyExists is returned by UserRepository.CreateImported when its
+// ON CONFLICT DO NOTHING swallowed the insert. The statement succeeds with no row,
+// so without this a caller reports an import that did not happen and goes on to
+// write under an id no user row owns.
+var ErrEmailAlreadyExists = errors.New("an account with this email already exists")
+
 // ErrTOTPCounterNotAdvanced is returned by UpdateLastTOTPCounter when the stored
 // counter is already at or past the one offered: another request accepted the
 // same (or a later) code first. The caller must refuse the code, because its

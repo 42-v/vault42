@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/httputil"
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/internal/repository"
 	"github.com/42-v/vault42/internal/sanitize"
 	"github.com/42-v/vault42/internal/seed"
 	"github.com/42-v/vault42/internal/service"
@@ -158,6 +160,13 @@ func (h *Handler) ImportUsers(w http.ResponseWriter, r *http.Request) {
 			MustResetPassword: u.MustResetPassword,
 		}
 		if err := h.users.CreateImported(r.Context(), user); err != nil {
+			// The check above lost a race against a registration or a parallel batch.
+			// It is the same outcome as that check finding the row, and it must stop
+			// here: id belongs to nothing, so the consent write below would orphan.
+			if errors.Is(err, repository.ErrEmailAlreadyExists) {
+				results = append(results, importResult{Email: email, Status: "skipped"})
+				continue
+			}
 			results = append(results, importResult{Email: email, Status: "error", Error: "create_failed"})
 			continue
 		}
