@@ -711,9 +711,15 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			// what keeps those two facts from disagreeing if the route ever
 			// gains the middleware: a token carrying cnf.jkt on a family that
 			// recorded no binding is the rotation hole in its original form.
-			DPoPJKT:   dpop.Thumbprint(r.Context()),
-			ExpiresAt: pair.RefreshExpAt,
-			CreatedAt: time.Now(),
+			DPoPJKT: dpop.Thumbprint(r.Context()),
+			// The family is born at this callback, but the user authenticated
+			// at authTime, which is earlier whenever the provider answered out
+			// of an SSO session. Without it every rotation restates auth_time
+			// as the family's birth, and a relying party's max_age check then
+			// accepts a staler login than the one this token was issued for.
+			FamilyAuthTime: authTime,
+			ExpiresAt:      pair.RefreshExpAt,
+			CreatedAt:      time.Now(),
 		}, sessionCap); err != nil {
 			if errors.Is(err, repository.ErrSessionLimitReached) {
 				WriteError(w, http.StatusTooManyRequests, "session_limit_reached")

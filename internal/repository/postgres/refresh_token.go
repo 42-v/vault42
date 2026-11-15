@@ -28,14 +28,17 @@ func NewRefreshTokenRepo(db *DB) *RefreshTokenRepo {
 const refreshFamilyLockClass int32 = 0x52544b46 // "RTKF"
 
 // insertRefreshRowSQL inserts one refresh-token row and carries the family's
-// birth date, the family's DPoP binding and both anti-race guards. It is shared
-// verbatim by Create and CreateWithinCap so the two insert paths cannot drift:
-// see Create for what each clause defends.
+// birth date, the family's DPoP binding, the family's authentication instant
+// and both anti-race guards. It is shared verbatim by Create and
+// CreateWithinCap so the two insert paths cannot drift: see Create for what
+// each clause defends.
 const insertRefreshRowSQL = `
-	INSERT INTO auth.refresh_tokens (id, user_id, client_id, token_hash, family_id, device_id, fingerprint_hash, expires_at, created_at, family_created_at, dpop_jkt)
+	INSERT INTO auth.refresh_tokens (id, user_id, client_id, token_hash, family_id, device_id, fingerprint_hash, expires_at, created_at, family_created_at, dpop_jkt, family_auth_time)
 	SELECT $1::uuid, $2::uuid, $3::uuid, $4::varchar, $5::uuid, $6::uuid, $7::varchar, $8::timestamptz, $9::timestamptz,
 	       COALESCE((SELECT MIN(family_created_at) FROM auth.refresh_tokens WHERE family_id = $5), $9),
 	       (SELECT CASE WHEN COUNT(*) = 0 THEN $10::varchar ELSE MIN(dpop_jkt) END
+	          FROM auth.refresh_tokens WHERE family_id = $5),
+	       (SELECT CASE WHEN COUNT(*) = 0 THEN $11::timestamptz ELSE MIN(family_auth_time) END
 	          FROM auth.refresh_tokens WHERE family_id = $5)
 	WHERE COALESCE((SELECT bool_or(family.revoked)
 	                FROM (SELECT revoked FROM auth.refresh_tokens WHERE family_id = $5 ORDER BY id FOR UPDATE) AS family), FALSE) = FALSE
@@ -54,7 +57,18 @@ func refreshTokenInsertArgs(token *model.RefreshToken) []any {
 		token.ID, token.UserID, nullStr(token.ClientID), token.TokenHash,
 		token.FamilyID, nullStr(token.DeviceID), nullStr(token.FingerprintHash),
 		token.ExpiresAt, token.CreatedAt, nullStr(token.DPoPJKT),
+		nullTime(token.FamilyAuthTime),
 	}
+}
+
+// nullTime binds the zero time as SQL NULL. family_auth_time reads NULL as "the
+// family's origin is the authentication instant"; the zero time written as a
+// timestamp would instead date the authentication to year 1.
+func nullTime(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t
 }
 
 // Create inserts a new refresh token into the auth.refresh_tokens table.
@@ -79,6 +93,14 @@ func refreshTokenInsertArgs(token *model.RefreshToken) []any {
 // value in this column (an ordinary bearer family), so a family that exists and
 // is unbound inherits its own NULL rather than falling through to the argument,
 // and a presented proof cannot upgrade it.
+//
+// SECURITY INVARIANT (rotated auth_time, migration 045): family_auth_time is
+// carried the same way and for the same reason. A rotation states it as the
+// access token's auth_time, so a caller able to move it later could make a
+// session look freshly authenticated to a relying party's max_age check. Only a
+// family's first row takes it from the caller; NULL stays meaningful (the
+// family's origin is the authentication instant), so a family opened without
+// one cannot acquire one either.
 //
 // SECURITY INVARIANT (reuse detection): the insert is conditional on the family
 // carrying no revoked row, and returns repository.ErrFamilyRevoked instead of
@@ -216,13 +238,16 @@ func (r *RefreshTokenRepo) FamilyOrigin(ctx context.Context, familyID string) (t
 func (r *RefreshTokenRepo) GetByTokenHash(ctx context.Context, hash string) (*model.RefreshToken, error) {
 	var t model.RefreshToken
 	var clientID, deviceID, fpHash, jkt *string
+	var familyAuthTime *time.Time
 	err := r.db.Pool.QueryRow(ctx, `
 		SELECT id, user_id, COALESCE(client_id::text, ''), token_hash, family_id,
 		       COALESCE(device_id::text, ''), COALESCE(fingerprint_hash, ''),
-		       COALESCE(dpop_jkt, ''), expires_at, used, revoked, created_at
+		       COALESCE(dpop_jkt, ''), expires_at, used, revoked, created_at,
+		       family_auth_time
 		FROM auth.refresh_tokens WHERE token_hash = $1`, hash).Scan(
 		&t.ID, &t.UserID, &clientID, &t.TokenHash, &t.FamilyID,
 		&deviceID, &fpHash, &jkt, &t.ExpiresAt, &t.Used, &t.Revoked, &t.CreatedAt,
+		&familyAuthTime,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -238,6 +263,10 @@ func (r *RefreshTokenRepo) GetByTokenHash(ctx context.Context, hash string) (*mo
 	// read path at all, so a store that stops returning it silently unbinds
 	// every family rather than failing.
 	t.DPoPJKT = deref(jkt)
+	// The rotation path states this as auth_time. A store that stops returning
+	// it falls back to the family's origin, which is the later instant the
+	// column exists to correct.
+	t.FamilyAuthTime = deref(familyAuthTime)
 	return &t, nil
 }
 

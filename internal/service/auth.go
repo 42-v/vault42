@@ -1690,7 +1690,7 @@ func (s *AuthService) issueRotatedPair(ctx context.Context, stored *model.Refres
 	ctx = dpop.WithThumbprint(ctx, stored.DPoPJKT)
 	pair, err := s.tokenSvc.IssueRotatedPair(
 		ctx, stored.UserID, roles, []string{"read", "write"},
-		stored.ClientID, fp, stored.FamilyID, familyOrigin,
+		stored.ClientID, fp, stored.FamilyID, familyOrigin, stored.FamilyAuthTime,
 	)
 	if err != nil {
 		return nil, err
@@ -1704,7 +1704,7 @@ func (s *AuthService) issueRotatedPair(ctx context.Context, stored *model.Refres
 		ID: newID, UserID: stored.UserID, ClientID: stored.ClientID,
 		TokenHash: vaultcrypto.SHA256Hex(pair.RefreshToken), FamilyID: stored.FamilyID,
 		DeviceID: stored.DeviceID, FingerprintHash: fp, DPoPJKT: stored.DPoPJKT,
-		ExpiresAt: pair.RefreshExpAt, CreatedAt: time.Now(),
+		FamilyAuthTime: stored.FamilyAuthTime, ExpiresAt: pair.RefreshExpAt, CreatedAt: time.Now(),
 	}); err != nil {
 		// Still a token_revoke, and deliberately not audit.RefreshTokenReplayed.
 		// The two reuse-detection arms in Refresh have a token in front of them
@@ -2467,7 +2467,8 @@ func (s *AuthService) CheckSessionLimit(ctx context.Context, userID string) erro
 //
 // The origin is looked up whether or not a bound is configured, because it is
 // two things at once: the instant the bound is measured from, and the
-// authentication instant a rotation puts in auth_time (see IssueRotatedPair).
+// authentication instant a rotation puts in auth_time unless the family stored
+// an earlier one (see IssueRotatedPair).
 // Only the REFUSALS are gated on maxLifetime. Short-circuiting the whole
 // function when the bound was off meant a documented, supported setting
 // (VAULT_MAX_SESSION_LIFETIME=0) silently dropped auth_time from every token

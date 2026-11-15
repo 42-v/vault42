@@ -41,7 +41,7 @@ Each processing purpose below is tied to the lawful basis on which it is carried
 | P4 | **Security monitoring and abuse prevention** -- audit logging, rate limiting, account lockout, breach-password screening | Audit entries (user/client id, IP, user-agent, fingerprint hash, event metadata, risk score), rate-limit counters, failed-login counters | Art. 6(1)(f) legitimate interest in securing the service; Art. 6(1)(c) legal obligation to keep security records where applicable |
 | P5 | **Identity profile** -- storing optional personal details an end user chooses to provide (name, country, date of birth, sex, billing address, app-specific data) | Encrypted identity profile | Art. 6(1)(b) where required to deliver a requested feature; otherwise Art. 6(1)(a) consent |
 | P6 | **Encrypted user data blobs** -- opaque user-supplied data stored on the user's behalf | Encrypted blob payload + encrypted label | Art. 6(1)(b) contract (storage feature requested by the user) |
-| P7 | **Social / federated login** -- linking an external OAuth/OIDC identity to an account | Provider name and provider user id. The provider-supplied email is read during the callback and not persisted, and no provider access or refresh token is stored | Art. 6(1)(b) contract; Art. 6(1)(a) consent (the user initiates the link) |
+| P7 | **Social / federated login** -- linking an external OAuth/OIDC identity to an account | Provider name and provider user id, and the instant the provider says it authenticated the user, kept on that login's refresh-token family so a refreshed token states the same `auth_time`. The provider-supplied email is read during the callback and not persisted, and no provider access or refresh token is stored | Art. 6(1)(b) contract; Art. 6(1)(a) consent (the user initiates the link) |
 | P8 | **Account import** -- migrating a pre-existing account from a prior system | Email, source-system tag, source-system id, import-pending flag | Art. 6(1)(b) contract; Art. 6(1)(f) legitimate interest in service continuity |
 | P9 | **Transactional email** -- verification, password reset, MFA codes, security notices | Email address | Art. 6(1)(b) contract (necessary to operate the account) |
 | P10 | **Marketing email** -- optional product/marketing communications | Email address + marketing-email preference flag | Art. 6(1)(a) consent -- sent only when the user has opted in |
@@ -176,6 +176,7 @@ The process log is not one of these stores. What it may carry is described in §
 | **auth.refresh_tokens** | | | |
 | token_hash, family_id, device_id, fingerprint_hash | P3 | Until expiry, rotation, or revocation (§4) | 6(1)(b)/6(1)(f) |
 | expires_at, used, revoked | P3 | As above | 6(1)(b) |
+| family_auth_time (federated login only) | P3, P7 | As above | 6(1)(b) |
 | **auth.devices** | | | |
 | fingerprint_hash | P3, P4 | Until device removed or account erased | 6(1)(f) |
 | friendly_name | P3 | Until device removed or account erased | 6(1)(b) |
