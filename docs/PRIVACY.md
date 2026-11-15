@@ -344,8 +344,9 @@ re-confirmation of credentials (step-up). Rights exercises are recorded in the a
 - The user can read the currently stored identity profile via **`GET /user/identity`**, and
   review active sessions and devices via **`GET /user/sessions`** and **`GET /user/devices`**.
 - A consolidated, machine-readable export of all personal data associated with the account --
-  profile, identity, blob metadata, service-scoped documents, linked social accounts, devices,
-  and the user-scoped audit events -- is provided via the data-export facility (**`GET /user/data-export`**) where the
+  profile, identity including the marketing consent record (source and time), blob metadata,
+  service-scoped documents, linked social accounts, devices, the countries signed in from, and
+  the user-scoped audit events -- is provided via the data-export facility (**`GET /user/data-export`**) where the
   deployment exposes it; otherwise the Operator produces the same export on request. The export
   is delivered in a structured, commonly used, machine-readable format (JSON) so it can be ported
   to another controller.

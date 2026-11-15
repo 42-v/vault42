@@ -843,6 +843,9 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	// Data portability (GDPR Articles 15/20) — aggregates all personal data
 	// held for the requesting user. Reuses the existing services/repositories.
 	dataExportHandler := handler.NewDataExportHandler(d.Users, d.Devices, d.Social, d.AuditEvents, identitySvc, blobSvc, svcDocSvc, d.AuditLog)
+	if d.LoginCountries != nil {
+		dataExportHandler.SetLoginCountries(d.LoginCountries)
+	}
 	dataExportRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
 		Name: "dataexport", Limit: 5, Window: time.Minute, KeyFunc: middleware.IPRateLimitKey,
 	}, rlEnabled)

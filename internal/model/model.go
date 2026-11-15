@@ -740,3 +740,9 @@ type AdminSession struct {
 	// revocation. A revoked session is rejected even before ExpiresAt.
 	Revoked bool `json:"revoked"`
 }
+
+// LoginCountry is one country an account has signed in from, kept to spot a new one.
+type LoginCountry struct {
+	CountryCode string    `json:"country_code"`
+	FirstSeenAt time.Time `json:"first_seen_at"`
+}

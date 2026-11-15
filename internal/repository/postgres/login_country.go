@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"fmt"
+
+	"github.com/42-v/vault42/internal/model"
 )
 
 // LoginCountryRepo implements repository.LoginCountryRepository using
@@ -47,6 +49,30 @@ func (r *LoginCountryRepo) UpsertAndWasNew(ctx context.Context, userID, cc strin
 		return false, false, fmt.Errorf("upsert login country: %w", err)
 	}
 	return wasNew, hadAny, nil
+}
+
+// ListByUser returns every country recorded for a user, oldest first.
+func (r *LoginCountryRepo) ListByUser(ctx context.Context, userID string) ([]*model.LoginCountry, error) {
+	rows, err := r.db.Pool.Query(ctx, `
+		SELECT country_code, first_seen_at FROM auth.login_countries
+		WHERE user_id = $1 ORDER BY first_seen_at, country_code`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list login countries: %w", err)
+	}
+	defer rows.Close()
+
+	var countries []*model.LoginCountry
+	for rows.Next() {
+		c := &model.LoginCountry{}
+		if err := rows.Scan(&c.CountryCode, &c.FirstSeenAt); err != nil {
+			return nil, fmt.Errorf("scan login country: %w", err)
+		}
+		countries = append(countries, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list login countries: %w", err)
+	}
+	return countries, nil
 }
 
 // DeleteAllForUser clears a tombstoned account's recorded countries as part of

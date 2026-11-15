@@ -30,6 +30,13 @@ type DataExportHandler struct {
 	blobSvc     *service.BlobService
 	svcDocSvc   *service.DocumentService
 	auditLog    *audit.Logger
+	countries   repository.LoginCountryRepository
+}
+
+// SetLoginCountries adds the countries an account has signed in from to the export.
+// It is left unset where that table is not kept at all.
+func (h *DataExportHandler) SetLoginCountries(countries repository.LoginCountryRepository) {
+	h.countries = countries
 }
 
 // NewDataExportHandler creates a new data export handler. blobSvc may be nil
@@ -99,6 +106,7 @@ func (h *DataExportHandler) Export(w http.ResponseWriter, r *http.Request) {
 		Devices:          []DataExportDevice{},
 		Blobs:            []DataExportBlob{},
 		SocialAccounts:   []DataExportSocialAccount{},
+		LoginCountries:   []DataExportLoginCountry{},
 		AuditEvents:      []DataExportAuditEvent{},
 		ServiceDocuments: []*service.DocumentExport{},
 	}
@@ -123,7 +131,25 @@ func (h *DataExportHandler) Export(w http.ResponseWriter, r *http.Request) {
 				UpdatedAt:       updatedAt.Format(time.RFC3339),
 				Billing:         data.Billing,
 				Dynamic:         data.Dynamic,
+
+				MarketingConsent: marketingConsentView(data.MarketingConsent),
 			}
+		}
+	}
+
+	// Countries signed in from. A failed read fails the export rather than returning an
+	// empty list, which would claim nothing is held.
+	if h.countries != nil {
+		countries, ccErr := h.countries.ListByUser(r.Context(), userID)
+		if ccErr != nil {
+			WriteError(w, http.StatusInternalServerError, "internal_error")
+			return
+		}
+		for _, c := range countries {
+			resp.LoginCountries = append(resp.LoginCountries, DataExportLoginCountry{
+				CountryCode: c.CountryCode,
+				FirstSeenAt: c.FirstSeenAt,
+			})
 		}
 	}
 

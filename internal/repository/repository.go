@@ -301,6 +301,10 @@ type LoginCountryRepository interface {
 	// the value from ipintel and never an empty string.
 	UpsertAndWasNew(ctx context.Context, userID, cc string) (wasNew bool, hadAny bool, err error)
 
+	// ListByUser returns every country recorded for a user. It is the Art. 15 read of
+	// this table: the export has to show what is held, and nothing else reads it back.
+	ListByUser(ctx context.Context, userID string) ([]*model.LoginCountry, error)
+
 	// DeleteAllForUser removes every recorded country for a user. It is the
 	// Art. 17 step for this table and, like the rest of the erasure cascade, it
 	// is idempotent: erasing a user who never had a country recorded succeeds and

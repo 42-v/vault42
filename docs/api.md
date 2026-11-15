@@ -1391,6 +1391,9 @@ The endpoint aggregates the live repositories and stores nothing of its own, so 
     {"provider": "google", "provider_user_id": "1234567890",
      "email": "user@example.com", "created_at": "2026-01-04T09:14:00Z"}
   ],
+  "login_countries": [
+    {"country_code": "SK", "first_seen_at": "2026-01-04T09:14:00Z"}
+  ],
   "audit_events": [
     {"timestamp": "2026-08-10T08:03:00Z", "event_type": "login_success",
      "ip": "203.0.113.10", "user_agent": "Mozilla/5.0 ..."}
@@ -1411,7 +1414,7 @@ The endpoint aggregates the live repositories and stores nothing of its own, so 
 
 **Audit events are capped at 1000, most recent first.** Because a silently truncated export is indistinguishable from a complete one, the response always states the shape of the truncation: `audit_events_total` is how many exist, `audit_events_limit` is the cap, and `audit_events_truncated` says whether it was reached. A subject who sees `true` can ask the Operator for the remainder rather than assuming this is everything.
 
-`identity` is `null` when the identity store is disabled or the user has set no profile. `blobs` is `[]` when blob storage is disabled.
+`identity` is `null` when the identity store is disabled or the user has set no profile. `blobs` is `[]` when blob storage is disabled. `identity.marketing_consent` is the record behind `marketing_emails`, as on `GET /user/identity`. `login_countries` is every country the account has signed in from and when each was first seen; a failure to read it fails the export rather than returning an empty list.
 
 **`service_documents` carries the document bodies in full**, unlike `blobs`, which carries metadata only. A service document is arbitrary caller-supplied JSON stored against the user, so it is personal data the subject is entitled to receive and there is no metadata-only form of it that would satisfy the request. This category was missing from this page entirely until 1.0.3, which understated what an export contains -- the wrong direction for a document a data-subject or a DPO reads to decide whether the export is complete. `owner` appears only when the document is owned by someone other than the exporting user.
 

@@ -384,11 +384,19 @@ func (m *MockDeviceRepo) DeleteAllForUser(ctx context.Context, userID string) er
 // like a real store: it remembers the countries seen per user, so wasNew and
 // hadAny follow the first-seen semantics without a database.
 type MockLoginCountryRepo struct {
+	ListByUserFn       func(ctx context.Context, userID string) ([]*model.LoginCountry, error)
 	UpsertAndWasNewFn  func(ctx context.Context, userID, cc string) (bool, bool, error)
 	DeleteAllForUserFn func(ctx context.Context, userID string) error
 
 	mu   sync.Mutex
 	seen map[string]map[string]bool
+}
+
+func (m *MockLoginCountryRepo) ListByUser(ctx context.Context, userID string) ([]*model.LoginCountry, error) {
+	if m.ListByUserFn != nil {
+		return m.ListByUserFn(ctx, userID)
+	}
+	return nil, nil
 }
 
 func (m *MockLoginCountryRepo) UpsertAndWasNew(ctx context.Context, userID, cc string) (bool, bool, error) {
