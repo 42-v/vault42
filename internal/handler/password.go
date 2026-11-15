@@ -462,7 +462,15 @@ func (h *PasswordHandler) updatePassword(ctx context.Context, userID, newPasswor
 	if h.pwHistory != nil {
 		history, _ := h.pwHistory.GetRecentByUser(ctx, userID, 5)
 		for _, entry := range history {
-			if match, _ := vaultcrypto.VerifyPassword(newPassword, entry.PasswordHash, h.pepper); match {
+			// A capacity rejection arrives as (false, ErrArgon2Overloaded). Reading
+			// only the bool turned every comparison into "no match" under load, so a
+			// recently used password passed whenever a slot freed up before the hash
+			// below. Any other error (an unparseable stored hash) is still no match.
+			match, err := vaultcrypto.VerifyPassword(newPassword, entry.PasswordHash, h.pepper)
+			if errors.Is(err, vaultcrypto.ErrArgon2Overloaded) {
+				return err
+			}
+			if match {
 				return errPasswordRecentlyUsed
 			}
 		}
