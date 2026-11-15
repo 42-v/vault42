@@ -405,10 +405,11 @@ re-confirmation of credentials (step-up). Rights exercises are recorded in the a
   account state and refuses a tombstoned account with `401`. Reading and deleting are unaffected,
   and re-running the erasure itself stays possible so an interrupted one can be completed.
 - **The recovery escrow is a second exception to immediate erasure.** Where the Operator has
-  configured a recovery key, full account erasure **first writes one encrypted record** to
+  configured a recovery key, full account erasure **writes one encrypted record** to
   `auth.account_recovery` holding the user's email, account creation date, roles and display
-  name, and erasure is refused if that write fails. The account record is then scrubbed as
-  described above, so the plaintext email no longer exists anywhere the service can read: the
+  name, in the same database transaction that scrubs the account record as described above,
+  together with the `account_erased` audit entry: all three are written or none is, and
+  erasure is refused if they cannot be. The plaintext email then no longer exists anywhere the service can read: the
   escrow payload is encrypted to a public key whose private half the Operator holds offline,
   and the running service cannot decrypt it. The retained copy exists so an accidental or
   malicious deletion can be reversed (P11, Art. 6(1)(f)), which the Operator relies on under

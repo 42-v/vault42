@@ -8,6 +8,7 @@ import (
 
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/internal/repository"
 	"github.com/42-v/vault42/tests/mocks"
 )
 
@@ -40,7 +41,7 @@ func TestDeleteAccount_EveryCascadeStepFailsClosed(t *testing.T) {
 			name: "scrubbing the user row",
 			want: "scrub user",
 			fail: func(m *erasureMocks) {
-				m.users.SoftDeleteScrubFn = func(context.Context, string, string) error { return boom }
+				m.users.SoftDeleteScrubFn = func(context.Context, string, string, repository.ErasureRecord) error { return boom }
 			},
 		},
 		{
@@ -115,7 +116,7 @@ func TestDeleteAccount_EveryCascadeStepFailsClosed(t *testing.T) {
 	}
 }
 
-// Escrow, then tombstone, then purge is the invariant, and the table above cannot see it:
+// Tombstone (with its escrow), then purge is the invariant, and the table above cannot see it:
 // it fails one step at a time, so a scrub moved below any step it does not fail still
 // passes. If the scrub ran after the purges, a failure in between would leave a live
 // account that can still log in, with its identity, its files and its second factors gone.
@@ -130,11 +131,17 @@ func TestDeleteAccount_TombstonesBeforeAnyPurge(t *testing.T) {
 	}
 
 	m := newErasureMocks()
+	// Since migration 046 the escrow travels in the scrub's own statement, so the
+	// tombstone and its record are one step; a separate Append would be a regression.
 	m.recovery.AppendFn = func(context.Context, *model.AccountRecovery) error {
-		note("escrow")
+		note("escrow outside the scrub")
 		return nil
 	}
-	m.users.SoftDeleteScrubFn = func(context.Context, string, string) error {
+	m.users.SoftDeleteScrubFn = func(_ context.Context, _, _ string, rec repository.ErasureRecord) error {
+		if rec.Escrow == nil {
+			note("scrub without escrow")
+			return nil
+		}
 		note("scrub")
 		return nil
 	}
@@ -159,12 +166,12 @@ func TestDeleteAccount_TombstonesBeforeAnyPurge(t *testing.T) {
 		t.Fatalf("DeleteAccount: %v", err)
 	}
 
-	if len(order) < 2 || order[0] != "escrow" || order[1] != "scrub" {
-		t.Fatalf("order = %v, want escrow then scrub ahead of every purge", order)
+	if len(order) < 1 || order[0] != "scrub" {
+		t.Fatalf("order = %v, want the scrub, carrying its escrow, ahead of every purge", order)
 	}
 	// Ten of the eleven stores: the service documents need a repository of their own and
 	// have their own test. A step dropped from the cascade would otherwise slip past this.
-	if purges := len(order) - 2; purges != 10 {
+	if purges := len(order) - 1; purges != 10 {
 		t.Errorf("%d purges ran, want the 10 wired here: %v", purges, order)
 	}
 }

@@ -73,10 +73,16 @@ func TestNoTriggerWritesAnAuditRowItIsAboutToRollBack(t *testing.T) {
 		sql := stripSQLComments(t, e.Name(), string(raw))
 
 		for _, fn := range splitFunctionBodies(sql) {
-			if !strings.Contains(strings.ToUpper(fn.body), "INSERT INTO AUDIT.AUDIT_LOG") {
+			upper := strings.ToUpper(fn.body)
+			insert := strings.Index(upper, "INSERT INTO AUDIT.AUDIT_LOG")
+			if insert < 0 {
 				continue
 			}
-			if !strings.Contains(strings.ToUpper(fn.body), "RAISE EXCEPTION") {
+			// Only a RAISE after the INSERT can take the row down with it. A
+			// function that validates its arguments first and audits only once
+			// nothing is left to refuse (046's erase_user_identity) writes a row
+			// that commits with the action it records.
+			if !strings.Contains(upper[insert:], "RAISE EXCEPTION") {
 				continue
 			}
 			t.Errorf("migrations/%s:%d has a function that INSERTs into audit.audit_log and "+

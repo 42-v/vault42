@@ -10,6 +10,7 @@ import (
 
 	"github.com/42-v/vault42/internal/audit"
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/internal/repository"
 	"github.com/42-v/vault42/internal/service"
 	"github.com/42-v/vault42/tests/mocks"
 )
@@ -140,7 +141,7 @@ func TestAdminDeleteUser_ErasureFailureIsNotReportedAsDeleted(t *testing.T) {
 		GetByIDFn: func(_ context.Context, id string) (*model.User, error) {
 			return &model.User{ID: id, Email: "user@example.com"}, nil
 		},
-		SoftDeleteScrubFn: func(context.Context, string, string) error {
+		SoftDeleteScrubFn: func(context.Context, string, string, repository.ErasureRecord) error {
 			return errors.New("db down")
 		},
 	}

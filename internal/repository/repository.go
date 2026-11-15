@@ -124,10 +124,25 @@ type UserRepository interface {
 	// where the caller gets a 400 naming the role rather than a 23514.
 	SetRoles(ctx context.Context, id string, roles []string) error
 	// SoftDeleteScrub erases a user's PII in place: it sets a tombstone email,
-	// clears display_name and avatar_url, and marks the row deleted=true with
+	// clears the personal columns, and marks the row deleted=true with
 	// deleted_at=now. The row is retained (not removed) to preserve referential
 	// integrity; the account-state gate rejects deleted users at login/refresh.
-	SoftDeleteScrub(ctx context.Context, id, tombstoneEmail string) error
+	//
+	// The escrow in rec and the account_erased audit row are written by the same
+	// statement as the scrub (migration 046), so no caller can tombstone an account
+	// without leaving the record of it.
+	SoftDeleteScrub(ctx context.Context, id, tombstoneEmail string, rec ErasureRecord) error
+}
+
+// ErasureRecord is what an erasure leaves behind, written in the same
+// transaction as the tombstone. DeletedBy names the initiator ("self" or
+// "admin:<id>") and must not be empty; Reason is a short machine tag. Escrow is
+// the sealed recovery record, nil when recovery escrow is not configured, in
+// which case the audit row records recovered=false.
+type ErasureRecord struct {
+	DeletedBy string
+	Reason    string
+	Escrow    *model.AccountRecovery
 }
 
 // ErrFamilyRevoked is returned by RefreshTokenRepository.Create when the family

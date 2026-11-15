@@ -53,12 +53,12 @@ type MockUserRepo struct {
 	SetMustResetPwFn       func(ctx context.Context, id string, required bool) error
 	SetBannedFn            func(ctx context.Context, id string, banned bool, reason string) error
 	SetRolesFn             func(ctx context.Context, id string, roles []string) error
-	SoftDeleteScrubFn      func(ctx context.Context, id, tombstoneEmail string) error
+	SoftDeleteScrubFn      func(ctx context.Context, id, tombstoneEmail string, rec repository.ErasureRecord) error
 }
 
-func (m *MockUserRepo) SoftDeleteScrub(ctx context.Context, id, tombstoneEmail string) error {
+func (m *MockUserRepo) SoftDeleteScrub(ctx context.Context, id, tombstoneEmail string, rec repository.ErasureRecord) error {
 	if m.SoftDeleteScrubFn != nil {
-		return m.SoftDeleteScrubFn(ctx, id, tombstoneEmail)
+		return m.SoftDeleteScrubFn(ctx, id, tombstoneEmail, rec)
 	}
 	return nil
 }

@@ -39,7 +39,7 @@ gains `VAULT_RECOVERY_PUBLIC_KEY_FILE`, `VAULT_MAX_EMAIL_TEMPLATE_SIZE` and, wit
 
 **Secret.** No new keys. The gateway reads the recovery public key the vault already mounts.
 
-**Schema.** v1.1.3 shipped 43 migrations; this release ships 44, so an upgrade applies 1.
+**Schema.** v1.1.3 shipped 43 migrations; this release ships 45, so an upgrade applies 2.
 045 adds one nullable column, `auth.refresh_tokens.family_auth_time TIMESTAMPTZ`: the instant
 the user authenticated to open a refresh-token family, written only when that differs from
 the family's birth, which is a federated login dated by the identity provider's `auth_time`.
@@ -50,6 +50,17 @@ and `SELECT` cover the column, and 038's `UPDATE (used, revoked)` keeps it unwri
 the insert. A 1.1.3 binary rolled back onto the 045 schema names no such column and runs
 unchanged; federated families opened by 1.2.0 then rotate with the callback instant as
 `auth_time` again, as they did in 1.1.3.
+
+046 replaces `auth.erase_user_identity(UUID, TEXT)` with a seven-argument form that also
+writes the escrow record and the `account_erased` audit row, in the same transaction as the
+tombstone, and drops the two-argument form. `EXECUTE` stays with `vault_app` and
+`vault_admin` and nobody else. It is `DROP FUNCTION` plus `CREATE FUNCTION`: no table is
+rewritten or locked beyond the catalog. An erasure is now one audit row written at the
+tombstone, not one written after the cascade, so a cascade that fails midway leaves the
+row plus the re-run's `retry` row. A 1.1.3 binary rolled back onto the 046 schema calls the
+two-argument form, which no longer exists, so account erasure fails closed with an error
+on both planes until it is rolled forward; nothing else is affected. Anything outside the
+repository that calls the function directly has to move to the new signature.
 
 **Behaviour.** What an operator, a client or an integrator can see:
 

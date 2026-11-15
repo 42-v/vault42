@@ -96,7 +96,9 @@ func (m *mockUserRepo) ClearMustResetPassword(context.Context, string) error    
 func (m *mockUserRepo) SetMustResetPassword(context.Context, string, bool) error { return nil }
 func (m *mockUserRepo) SetBanned(context.Context, string, bool, string) error    { return nil }
 func (m *mockUserRepo) SetRoles(context.Context, string, []string) error         { return nil }
-func (m *mockUserRepo) SoftDeleteScrub(context.Context, string, string) error    { return nil }
+func (m *mockUserRepo) SoftDeleteScrub(context.Context, string, string, repository.ErasureRecord) error {
+	return nil
+}
 func (m *mockUserRepo) LockUntil(ctx context.Context, id string, until time.Time) error {
 	if m.LockUntilFn != nil {
 		return m.LockUntilFn(ctx, id, until)

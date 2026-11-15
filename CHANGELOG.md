@@ -2,12 +2,12 @@
 
 ## 1.2.0 (unreleased)
 
-A minor release: new routes in the SPA and new API in the Vue SDK, and migration 045,
-which keeps a federated login's `auth_time` on its refresh family. Beside them, a long
-security list, fixes to password changes and resets, a JWT parser that read an unreadable
-time claim as absent, one new metric and chart alert, and CI that fuzzes every target and
-notices an untagged release. See `docs/UPGRADING.md` for what an operator, a client or an
-integrator can see.
+A minor release: new routes in the SPA and new API in the Vue SDK, and two migrations: 045
+keeps a federated login's `auth_time` on its refresh family, and 046 makes the erasure
+tombstone write its own escrow and audit row. Beside them, a long security list, fixes to
+password changes and resets, a JWT parser that read an unreadable time claim as absent, one
+new metric and chart alert, and CI that fuzzes every target and notices an untagged release.
+See `docs/UPGRADING.md` for what an operator, a client or an integrator can see.
 
 ### Fixed -- security
 
@@ -21,6 +21,16 @@ integrator can see.
   from the caller; a rotation states the earlier of it and the family's birth.
   An integration test as the real `vault_app` role proves the role can write it
   once and cannot rewrite it.
+* **The erasure tombstone destroyed an account without recording it.**
+  `auth.erase_user_identity()`, on which `vault_app` and `vault_admin` hold
+  `EXECUTE`, only scrubbed the row; the escrow record and the `account_erased`
+  audit row were separate statements in Go. Any statement reaching the database
+  as either role could tombstone an account with no recoverable copy and no
+  audit entry, the destruction 041 revoked as `DELETE`. Migration 046 has the
+  function write the escrow and the audit row in the same transaction as the
+  scrub, refuse an empty initiator or a partial escrow, and drops the
+  two-argument form. An integration test as both real roles proves the record
+  is written and every path around it is refused.
 * **A provider could assert a login in the future.** The ID token reader only
   discards an `auth_time` past 2^40 s, so an instant hours ahead reached the
   login token as stated and passed every `max_age` check until it had come and

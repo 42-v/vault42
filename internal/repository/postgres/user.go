@@ -255,12 +255,12 @@ func (r *UserRepo) SetRoles(ctx context.Context, id string, roles []string) erro
 // avatar_url, and a column grant is standing: it also authorizes
 // `UPDATE auth.users SET email=... WHERE id=<anyone>`, which is an account
 // takeover because password reset follows the address. The function is SECURITY
-// DEFINER, owned by the migration role, and writes nothing but a tombstone, so
-// the roles keep erasure and lose arbitrary identity writes (migration 015).
-// tombstoneEmail must be deleted-<id>@<domain>.invalid; the function refuses
-// anything else.
-func (r *UserRepo) SoftDeleteScrub(ctx context.Context, id, tombstoneEmail string) error {
-	_, err := r.db.Pool.Exec(ctx, `SELECT auth.erase_user_identity($1, $2)`, id, tombstoneEmail)
+// DEFINER, owned by the migration role, and writes only a tombstone, so the roles
+// keep erasure and lose arbitrary identity writes (migration 015); since 046 it
+// also writes rec's escrow and audit row with it (erasureArgs). tombstoneEmail
+// must be deleted-<id>@<domain>.invalid; the function refuses anything else.
+func (r *UserRepo) SoftDeleteScrub(ctx context.Context, id, tombstoneEmail string, rec repository.ErasureRecord) error {
+	_, err := r.db.Pool.Exec(ctx, eraseUserIdentitySQL, erasureArgs(id, tombstoneEmail, rec)...)
 	if err != nil {
 		return fmt.Errorf("soft-delete scrub user: %w", err)
 	}
@@ -419,4 +419,26 @@ func clampUserAgent(ua string) string {
 		return ua
 	}
 	return string(runes[:userAgentColumn])
+}
+
+// eraseUserIdentitySQL is the one statement that tombstones an account.
+const eraseUserIdentitySQL = `SELECT auth.erase_user_identity($1, $2, $3, $4, $5, $6, $7)`
+
+// erasureArgs lays out SoftDeleteScrub's arguments for auth.erase_user_identity.
+//
+// The function writes rec.Escrow into auth.account_recovery and the
+// account_erased audit row in the same transaction as the scrub (migration
+// 046). Before that it only scrubbed, so EXECUTE on it destroyed an account
+// with no recoverable copy and no audit entry. A nil Escrow goes as three NULLs,
+// which the function records as recovered=false; it refuses a partial one.
+//
+// Kept at the end of the file because migration prose cites lines above it.
+func erasureArgs(id, tombstoneEmail string, rec repository.ErasureRecord) []any {
+	var escrowID, escrowPseudonym *string
+	var escrowPayload []byte
+	if rec.Escrow != nil {
+		escrowID, escrowPseudonym = &rec.Escrow.ID, &rec.Escrow.Pseudonym
+		escrowPayload = rec.Escrow.Payload
+	}
+	return []any{id, tombstoneEmail, rec.DeletedBy, rec.Reason, escrowID, escrowPseudonym, escrowPayload}
 }

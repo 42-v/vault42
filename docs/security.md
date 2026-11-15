@@ -510,11 +510,25 @@ and `UserRepo.ClearImportPending` are `vault_app`'s own statements, and
   024 removes is the part password control does not reach: lifting a ban, which the account-state
   gate refuses before any credential is read, and mass denial of service, which no code path can
   perform at all.
+- **Erasure is the one retirement both roles keep, and it cannot be silent.** `vault_app` and
+  `vault_admin` hold `EXECUTE` on `auth.erase_user_identity()`, because that function is how
+  `DELETE /user/account` and the admin gateway's erasure tombstone an account, so anything reaching
+  the database as either role can still retire any account through it. Until migration 046 it
+  wrote only the tombstone: the escrow record and the `account_erased` audit row were separate Go
+  statements, which left the unrecoverable, unaudited destruction 041 revoked as `DELETE` one
+  function call away. 046 moves both writes into the function, in the transaction that scrubs the
+  row, refuses an empty initiator or a partial escrow, and drops the two-argument form. What it
+  cannot do: check the escrow ciphertext, which is sealed to the offline recovery key, so a caller
+  can pass a payload nobody can decrypt (the audit row still names the initiator); and raise the
+  `mass-erasure` alert, which is fed in-process by the erasure service, so a burst of calls that
+  bypasses the service is on disk in `audit.audit_log` but pages nobody.
 - **It is not a boundary against the owner**, for the reasons AR-14 and AR-15 give.
 - **Guarded against regression.** `TestVaultAppCannotFlipThePrivilegedAccountStateColumns`
   connects as the real roles with the real grants and asserts both halves: the refusals, and that
   email confirmation, import claiming, the import path's own ban and the lock/unlock pair all
-  still work.
+  still work. `TestEraseUserIdentityRecordsItself` does the same for erasure under both roles:
+  the tombstone writes its audit row and escrow, and the two-argument form, an empty initiator, a
+  partial escrow, a raw `UPDATE` and a raw `DELETE` are all refused.
 
 ### AR-20: The Metrics Port Is Open to Every Pod Until `metrics.networkPolicy.from` Names a Source
 

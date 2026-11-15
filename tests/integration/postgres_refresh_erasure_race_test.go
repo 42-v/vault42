@@ -10,6 +10,7 @@ import (
 
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/internal/repository"
 	"github.com/42-v/vault42/internal/repository/postgres"
 )
 
@@ -33,7 +34,7 @@ func eraseAccount(t *testing.T, pool *pgxpool.Pool, userID string) {
 	db := &postgres.DB{Pool: pool}
 	ctx := context.Background()
 
-	if err := postgres.NewUserRepo(db).SoftDeleteScrub(ctx, userID, "deleted-"+userID+"@deleted.invalid"); err != nil {
+	if err := postgres.NewUserRepo(db).SoftDeleteScrub(ctx, userID, "deleted-"+userID+"@deleted.invalid", repository.ErasureRecord{DeletedBy: "self", Reason: "test"}); err != nil {
 		t.Fatalf("tombstone the user row: %v", err)
 	}
 	if err := postgres.NewRefreshTokenRepo(db).DeleteAllForUser(ctx, userID); err != nil {
