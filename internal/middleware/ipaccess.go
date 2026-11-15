@@ -277,7 +277,11 @@ func denyByGeo(w http.ResponseWriter, r *http.Request, reqID, clientIP string, g
 	// client-credentials grant.
 	var country string
 	if isTrustedProxy(stripPort(r.RemoteAddr)) {
-		country = strings.ToUpper(strings.TrimSpace(r.Header.Get(geoHeader)))
+		// The rightmost value of the last line. A proxy may append a line or join
+		// onto the client's, and both leave what it vouches for at the end.
+		line := lastHeaderLine(r, geoHeader)
+		line = line[strings.LastIndexByte(line, ',')+1:]
+		country = strings.ToUpper(strings.TrimSpace(line))
 	}
 
 	// An allowlist says only these countries may reach this service,

@@ -2030,7 +2030,12 @@ func accountLockoutKey(userID string) string {
 // fleet, the rollout would have zeroed every live per-source counter at once and
 // handed every in-flight attacker a fresh five guesses — the same objection that
 // rules out renaming accountLockoutKey, and it applies here too.
+//
+// The source is httputil.LimiterIP's bucket rather than the address, because one
+// /64 is one subscriber: on the full address the per-source counter never tripped
+// for a client that changed its interface identifier between guesses.
 func sourceLockoutKey(userID, ip string, generation int) string {
+	ip = httputil.LimiterIP(ip)
 	if generation == 0 {
 		return fmt.Sprintf("lockout:%s|%s", userID, ip)
 	}
@@ -2336,48 +2341,50 @@ func (s *AuthService) isIPLocked(ctx context.Context, ip string) bool {
 	if ip == "" {
 		return false
 	}
-	if s.cache == nil {
-		if s.rateLimits != nil {
-			window := time.Now().Truncate(lockoutDuration)
-			count, err := s.rateLimits.Get(ctx, "lockout_ip:"+ip, window)
-			if err != nil {
-				log.Printf("auth: IP lockout DB fallback failed for %s: %v", httputil.ObfuscatedIP(ip), err)
-				return false
-			}
-			return count >= ipLockoutThreshold
+	key := ipLockoutKey(ip)
+	if s.cache != nil {
+		if n, ok := s.cachedCount(ctx, key); ok {
+			return n >= ipLockoutThreshold
 		}
-		log.Printf("auth: WARNING: IP lockout check unavailable (cache nil)")
+	}
+	if s.rateLimits == nil {
+		log.Printf("auth: WARNING: IP lockout check unavailable (no cache, no rate-limit repository)")
 		return false
 	}
-	key := "lockout_ip:" + ip
-	val, err := s.cache.Get(ctx, key)
-	if err != nil || val == "" {
+	count, err := s.rateLimits.Get(ctx, key, time.Now().Truncate(lockoutDuration))
+	if err != nil {
+		log.Printf("auth: IP lockout DB fallback failed for %s: %v", httputil.ObfuscatedIP(ip), err)
 		return false
 	}
-	var n int
-	fmt.Sscanf(val, "%d", &n) // #nosec G104 -- parse failure returns 0, which means not locked
-	return n >= ipLockoutThreshold
+	return count >= ipLockoutThreshold
 }
 
-// recordFailedIP increments the IP-based lockout counter.
-// Falls back to the rate limit repository when cache is unavailable.
+// ipLockoutKey is the counter behind the per-source lockout, shared by the cache
+// and the database fallback so a failure of one does not start the count over
+// under a different name.
+func ipLockoutKey(ip string) string {
+	return "lockout_ip:" + httputil.LimiterIP(ip)
+}
+
+// recordFailedIP increments the IP-based lockout counter. It falls back to the
+// rate limit repository when the cache is unavailable or the increment fails.
 func (s *AuthService) recordFailedIP(ctx context.Context, ip string) {
 	if ip == "" {
 		return
 	}
-	if s.cache == nil {
-		if s.rateLimits != nil {
-			window := time.Now().Truncate(lockoutDuration)
-			if _, err := s.rateLimits.Increment(ctx, "lockout_ip:"+ip, window); err != nil {
-				log.Printf("auth: IP lockout DB fallback increment failed for %s: %v", httputil.ObfuscatedIP(ip), err)
-			}
+	key := ipLockoutKey(ip)
+	if s.cache != nil {
+		if _, err := s.cache.Increment(ctx, key, lockoutDuration); err == nil {
 			return
 		}
-		log.Printf("auth: WARNING: IP lockout unavailable (cache nil), brute-force protection degraded for IP %s", httputil.ObfuscatedIP(ip))
+	}
+	if s.rateLimits == nil {
+		log.Printf("auth: WARNING: IP lockout unavailable, brute-force protection degraded for IP %s", httputil.ObfuscatedIP(ip))
 		return
 	}
-	key := "lockout_ip:" + ip
-	s.cache.Increment(ctx, key, lockoutDuration) // #nosec G104 -- best-effort IP lockout counter
+	if _, err := s.rateLimits.Increment(ctx, key, time.Now().Truncate(lockoutDuration)); err != nil {
+		log.Printf("auth: IP lockout DB fallback increment failed for %s: %v", httputil.ObfuscatedIP(ip), err)
+	}
 }
 
 // CheckSessionLimit applies the concurrent-session-family cap on behalf of a

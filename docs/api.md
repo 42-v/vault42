@@ -155,7 +155,7 @@ Error codes are lowercase, underscore-separated strings (e.g., `invalid_credenti
 
 ## Rate Limiting
 
-Rate limits are enforced per-IP, per-user, or per-client depending on the endpoint. When rate limiting is active, the following headers are present on every response (including successful ones):
+Rate limits are enforced per-IP, per-user, or per-client depending on the endpoint. "Per IP" means the exact address for IPv4 and the `/64` for IPv6, because a `/64` is what one subscriber is handed; the per-source login lockout counts the same way. When rate limiting is active, the following headers are present on every response (including successful ones):
 
 | Header | Description |
 |--------|-------------|
