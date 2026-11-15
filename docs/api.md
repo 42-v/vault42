@@ -1298,7 +1298,7 @@ Erase the authenticated user's account. **This is the most destructive endpoint 
 
 **Mounted only when an account-recovery repository is wired.** Where it is not, the route does not exist and answers a `text/plain` 404 rather than the JSON error envelope.
 
-**Authentication:** Bearer token **and** the current password in the request body. A stolen access token alone cannot erase an account.
+**Authentication:** Bearer token **and** the current password in the request body. A stolen access token alone cannot erase an account. On an account already tombstoned the password is not checked, since the scrub has removed it: re-issuing the request is how an interrupted erasure is finished, and all it can do at that point is remove what remains. `password` must still be present.
 **Rate limit:** 3 requests per hour (per IP), fail-closed
 
 **Request body:**

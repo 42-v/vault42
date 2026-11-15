@@ -109,3 +109,42 @@ func TestAccountDelete_MissingPassword(t *testing.T) {
 		t.Fatalf("expected 401, got %d; body: %s", rec.Code, rec.Body.String())
 	}
 }
+
+// DELETE /user/account documents re-issuing the request as how an interrupted
+// erasure is finished, and LiveAccount leaves the route unguarded for that reason.
+// But the scrub clears password_hash first, so the password check could never pass
+// on a tombstone and the promised re-run answered 401 with the data still there.
+func TestAccountDelete_AnInterruptedErasureCanBeFinished(t *testing.T) {
+	purged := false
+	users := &mocks.MockUserRepo{
+		GetByIDFn: func(_ context.Context, id string) (*model.User, error) {
+			return &model.User{ID: id, Email: "deleted-user@deleted.invalid", Deleted: true}, nil
+		},
+	}
+	devices := &mocks.MockDeviceRepo{
+		DeleteAllForUserFn: func(context.Context, string) error {
+			purged = true
+			return nil
+		},
+	}
+	erasure := service.NewErasureService(
+		users, &mocks.MockIdentityRepo{}, &mocks.MockBlobRepo{}, devices,
+		&mocks.MockSocialAccountRepo{}, &mocks.MockPasswordHistoryRepo{}, &mocks.MockRefreshTokenRepo{},
+		&mocks.MockTOTPRepo{}, &mocks.MockWebAuthnRepo{}, &mocks.MockBackupCodeRepo{},
+		&mocks.MockAccountRecoveryRepo{}, newTestAuditLogger(), nil, nil,
+	)
+	h := NewAccountHandler(erasure, users, newTestAuditLogger(), "")
+
+	req := httptest.NewRequest(http.MethodDelete, "/user/account",
+		jsonBody(t, map[string]string{"password": "correctP@ssw0rd!"}))
+	req = setAuthContext(req, "user-123")
+	rec := httptest.NewRecorder()
+	h.Delete(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("re-running erasure on a tombstone = %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	if !purged {
+		t.Error("the re-run never reached the erasure cascade, so what the first attempt left is still there")
+	}
+}
