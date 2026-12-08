@@ -1,6 +1,6 @@
 # Test Coverage Report
 
-Generated: 2026-11-15 | Tests: 5192 | Total: 99.62% statement coverage
+Generated: 2026-12-08 | Tests: 5192 | Total: 99.62% statement coverage
 
 Measured across the full suite (unit + attack + fuzz + integration +
 compliance) against `./internal/...`. Regenerate with `scripts/coverage.sh`.
