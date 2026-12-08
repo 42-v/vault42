@@ -197,6 +197,9 @@ See `docs/UPGRADING.md` for what an operator, a client or an integrator can see.
   clear, a reset link left reusable and erasure run scrub-last with the suite still green. Those
   compliance tests and the WebAuthn, OAuth and email-verify replays now drive the real handlers,
   and the CLI's exit codes are pinned command by command.
+* **The register's blob citations name the right code.** ASVS V5.2.3 anchored its
+  evidence on an unrelated comment, and CR-25 and `docs/COMPLIANCE.md` cited the
+  plaintext and label wipes at lines holding other code, both since 1.0.4.
 
 ## 1.1.3 (2026-10-27)
 

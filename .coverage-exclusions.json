@@ -468,7 +468,7 @@
       "source": "\t\t\treturn nil, \"\", \"\", aadErr",
       "bucket": "C",
       "confirmed": true,
-      "justification": "Bucket C. Redundant with the identical check at blob.go:369. decryptBlob calls blobDataAAD(blob.ID, pseudo) first and returns on error, and blobLabelAAD applies the same blobAADSafeID predicate to the same blob.ID, so a stored row whose id would fail here has already been refused. The guard is kept because the two AAD helpers are independent and a future caller may reach the label path without the data path."
+      "justification": "Bucket C. Redundant with the identical check at blob.go:381. decryptBlob calls blobDataAAD(blob.ID, pseudo) first and returns on error, and blobLabelAAD applies the same blobAADSafeID predicate to the same blob.ID, so a stored row whose id would fail here has already been refused. The guard is kept because the two AAD helpers are independent and a future caller may reach the label path without the data path."
     },
     {
       "package": "internal/service",
