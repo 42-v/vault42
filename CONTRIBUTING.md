@@ -158,6 +158,12 @@ they appear in the checks list:
 
 `.github/workflows/commitlint.yml` lints the commits and the pull request title.
 
+`.github/workflows/origin.yml` runs `scripts/check-origin.sh`, as the base branch has it: the branch
+prefix says who made the pull request (`v/`, `local/`, `tend/`, `claude/`, `grok/`, `dependabot/`),
+every commit's Co-Authored-By trailers have to agree with it, and the PR is labeled with the answer.
+A pull request from a fork is an outside contribution and passes whatever its branch is named.
+`CLAUDE.md`, "Who works here", has the table.
+
 The nightly scan (`.github/workflows/nightly-security.yml`) runs two things a pull request does
 not: the fuzz sweep, and `scripts/check-release-drift.sh`, which goes red once the version `main`
 names has gone 72 hours without its tag. Nothing else in CI looks at what has actually shipped.

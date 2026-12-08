@@ -13,7 +13,6 @@ dist/
 # scroll past. .claude/ is the agent's own scratch directory; the rest is what
 # .gitignore lists under "Internal-only".
 /.claude/
-/CLAUDE.md
 /GROK_OUTPUT.md
 /.review.md
 /.task.md
