@@ -200,6 +200,11 @@ See `docs/UPGRADING.md` for what an operator, a client or an integrator can see.
 * **The register's blob citations name the right code.** ASVS V5.2.3 anchored its
   evidence on an unrelated comment, and CR-25 and `docs/COMPLIANCE.md` cited the
   plaintext and label wipes at lines holding other code, both since 1.0.4.
+* **A pull request says who made it.** Every author pushes as one GitHub account,
+  so the Origin workflow checks the branch prefix (`v/`, `local/`, `tend/`,
+  `claude/`, `grok/`) against each commit's Co-Authored-By trailers and labels
+  the PR. `CLAUDE.md` is published, with that table and the rules every Claude
+  session working here keeps.
 
 ## 1.1.3 (2026-10-27)
 

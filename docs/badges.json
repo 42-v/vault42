@@ -10,7 +10,7 @@
   "packages": 49,
   "goFiles": 198,
   "goLines": 51138,
-  "testFiles": 1005,
+  "testFiles": 1006,
   "directDeps": 3,
   "transitiveDeps": 15,
   "totalTests": 6890,
