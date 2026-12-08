@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -111,31 +112,12 @@ func (h *DataExportHandler) Export(w http.ResponseWriter, r *http.Request) {
 		ServiceDocuments: []*service.DocumentExport{},
 	}
 
-	// Identity profile (decrypted PII). Absent profile is not an error.
-	if h.identitySvc != nil {
-		data, updatedAt, idErr := h.identitySvc.Get(r.Context(), userID)
-		if idErr != nil {
-			WriteError(w, http.StatusInternalServerError, "internal_error")
-			return
-		}
-		if data != nil {
-			resp.Identity = &IdentityResponse{
-				GivenName:       data.GivenName,
-				FamilyName:      data.FamilyName,
-				Username:        data.Username,
-				Country:         data.Country,
-				State:           data.State,
-				DateOfBirth:     data.DateOfBirth,
-				Sex:             data.Sex,
-				MarketingEmails: data.MarketingEmails,
-				UpdatedAt:       updatedAt.Format(time.RFC3339),
-				Billing:         data.Billing,
-				Dynamic:         data.Dynamic,
-
-				MarketingConsent: marketingConsentView(data.MarketingConsent),
-			}
-		}
+	identity, idErr := h.exportIdentity(r.Context(), userID)
+	if idErr != nil {
+		WriteError(w, http.StatusInternalServerError, "internal_error")
+		return
 	}
+	resp.Identity = identity
 
 	// Countries signed in from. A failed read fails the export rather than returning an
 	// empty list, which would claim nothing is held.
@@ -258,4 +240,33 @@ func (h *DataExportHandler) Export(w http.ResponseWriter, r *http.Request) {
 	}
 
 	WriteJSON(w, http.StatusOK, resp)
+}
+
+// exportIdentity returns the decrypted identity profile for the export, or nil
+// when the identity store is disabled or holds no profile for the user: an
+// absent profile is not an error. A failed read is, and the caller refuses the
+// whole export rather than return one that omits a profile the store may hold.
+func (h *DataExportHandler) exportIdentity(ctx context.Context, userID string) (*IdentityResponse, error) {
+	if h.identitySvc == nil {
+		return nil, nil
+	}
+	data, updatedAt, err := h.identitySvc.Get(ctx, userID)
+	if err != nil || data == nil {
+		return nil, err
+	}
+	return &IdentityResponse{
+		GivenName:       data.GivenName,
+		FamilyName:      data.FamilyName,
+		Username:        data.Username,
+		Country:         data.Country,
+		State:           data.State,
+		DateOfBirth:     data.DateOfBirth,
+		Sex:             data.Sex,
+		MarketingEmails: data.MarketingEmails,
+		UpdatedAt:       updatedAt.Format(time.RFC3339),
+		Billing:         data.Billing,
+		Dynamic:         data.Dynamic,
+
+		MarketingConsent: marketingConsentView(data.MarketingConsent),
+	}, nil
 }

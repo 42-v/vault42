@@ -413,7 +413,7 @@
     {
       "package": "internal/service",
       "file": "internal/service/blob.go",
-      "line": 196,
+      "line": 193,
       "occurrence": 1,
       "source": "\t\treturn nil, fmt.Errorf(\"blob compress init: %w\", err)",
       "bucket": "C",
@@ -423,7 +423,7 @@
     {
       "package": "internal/service",
       "file": "internal/service/blob.go",
-      "line": 199,
+      "line": 196,
       "occurrence": 1,
       "source": "\t\treturn nil, fmt.Errorf(\"blob compress write: %w\", err)",
       "bucket": "C",
@@ -433,7 +433,7 @@
     {
       "package": "internal/service",
       "file": "internal/service/blob.go",
-      "line": 202,
+      "line": 199,
       "occurrence": 1,
       "source": "\t\treturn nil, fmt.Errorf(\"blob compress close: %w\", err)",
       "bucket": "C",
@@ -443,7 +443,7 @@
     {
       "package": "internal/service",
       "file": "internal/service/blob.go",
-      "line": 222,
+      "line": 219,
       "occurrence": 1,
       "source": "\t\treturn nil, err",
       "bucket": "C",
@@ -453,7 +453,7 @@
     {
       "package": "internal/service",
       "file": "internal/service/blob.go",
-      "line": 236,
+      "line": 233,
       "occurrence": 1,
       "source": "\t\t\treturn nil, aadErr",
       "bucket": "C",
@@ -463,7 +463,7 @@
     {
       "package": "internal/service",
       "file": "internal/service/blob.go",
-      "line": 414,
+      "line": 411,
       "occurrence": 1,
       "source": "\t\t\treturn nil, \"\", \"\", aadErr",
       "bucket": "C",

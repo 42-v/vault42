@@ -175,11 +175,8 @@ func (s *BlobService) UploadNamed(ctx context.Context, userID string, data []byt
 
 // uploadInternal is the shared implementation for Upload and UploadNamed.
 func (s *BlobService) uploadInternal(ctx context.Context, userID string, data []byte, label, refName string) (*model.Blob, error) {
-	if s.config.MinBlobSize > 0 && len(data) < s.config.MinBlobSize {
-		return nil, ErrBlobTooSmall
-	}
-	if len(data) > s.config.MaxBlobSize {
-		return nil, ErrBlobTooLarge
+	if sizeErr := s.checkBlobSize(len(data)); sizeErr != nil {
+		return nil, sizeErr
 	}
 
 	pseudo := s.Pseudonym(userID)
@@ -514,4 +511,18 @@ type BlobQuotaInfo struct {
 	MaxBytes  int `json:"max_bytes"`
 	UsedCount int `json:"used_count"`
 	MaxCount  int `json:"max_count"`
+}
+
+// checkBlobSize refuses a plaintext outside the configured bounds before any
+// work is done on it. The bounds are on the plaintext, not the stored size: the
+// stored size is only known after compression, and the quota charges that one.
+// A MinBlobSize of zero means no lower bound.
+func (s *BlobService) checkBlobSize(n int) error {
+	if s.config.MinBlobSize > 0 && n < s.config.MinBlobSize {
+		return ErrBlobTooSmall
+	}
+	if n > s.config.MaxBlobSize {
+		return ErrBlobTooLarge
+	}
+	return nil
 }
