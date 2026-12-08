@@ -99,6 +99,7 @@ func (m *mockUserRepo) SetRoles(context.Context, string, []string) error        
 func (m *mockUserRepo) SoftDeleteScrub(context.Context, string, string, repository.ErasureRecord) error {
 	return nil
 }
+
 func (m *mockUserRepo) LockUntil(ctx context.Context, id string, until time.Time) error {
 	if m.LockUntilFn != nil {
 		return m.LockUntilFn(ctx, id, until)

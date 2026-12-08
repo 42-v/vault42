@@ -92,7 +92,6 @@ func TestAWriteThatLosesTheRaceWithErasureLeavesNothingBehind(t *testing.T) {
 		}
 
 		wasNew, _, err := postgres.NewLoginCountryRepo(appDB).UpsertAndWasNew(ctx, user.ID, "SK")
-
 		if err != nil {
 			t.Fatalf("upsert: %v", err)
 		}

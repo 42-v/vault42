@@ -15,7 +15,7 @@ var ErrAccountErased = errors.New("account erased")
 type AccountLiveCheck func(ctx context.Context, userID string) (bool, error)
 
 // eraseRaceUndoTimeout bounds looking again and taking a write back, which run after
-// the request may already have been cancelled.
+// the request may already have been canceled.
 const eraseRaceUndoTimeout = 5 * time.Second
 
 // undoIfErased closes the window middleware.LiveAccount leaves open. That check runs before

@@ -97,7 +97,7 @@ func TestSDKResponseTypesNameExactlyTheFieldsTheServerSends(t *testing.T) {
 		{handlerSrc, "ProfileResponse", "UserProfile"},
 		{handlerSrc, "StatusMessageResponse", "RegisterResult"},
 		{handlerSrc, "blobListWire", "BlobListResult"},
-		// These two are marshalled from a private struct beside the service, which is
+		// These two are marshaled from a private struct beside the service, which is
 		// what the client actually receives. The exported type carries other tags.
 		{loginSrc, "loginResultWire", "LoginResult"},
 		{mfaSrc, "mfaStatusWire", "MFAStatus"},

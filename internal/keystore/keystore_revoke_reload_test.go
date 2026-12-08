@@ -75,8 +75,10 @@ func serveRevokeThenFail(conn net.Conn) {
 			if strings.Contains(m.String, "UPDATE auth.signing_keys SET status = 'revoked'") {
 				be.Send(&pgproto3.CommandComplete{CommandTag: []byte("UPDATE 1")})
 			} else {
-				be.Send(&pgproto3.ErrorResponse{Severity: "ERROR", Code: "57P01",
-					Message: "terminating connection due to administrator command"})
+				be.Send(&pgproto3.ErrorResponse{
+					Severity: "ERROR", Code: "57P01",
+					Message: "terminating connection due to administrator command",
+				})
 			}
 			be.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
 			if err := be.Flush(); err != nil {

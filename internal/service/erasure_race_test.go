@@ -55,7 +55,7 @@ func TestUndoIfErased(t *testing.T) {
 	}
 }
 
-// A client that hung up on its request must not leave the row behind. The check honours
+// A client that hung up on its request must not leave the row behind. The check honors
 // its context the way the real one does through the database driver: one that ignored it
 // let a look on the request's dead context pass here and fail in production, which keeps
 // the write.

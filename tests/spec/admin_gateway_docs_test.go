@@ -58,8 +58,9 @@ func tierPermissions(t *testing.T, src, mapName string, names map[string]string)
 	}
 	body := src[start:]
 	body = body[:strings.Index(body, "\n}")]
-	var out []string
-	for _, m := range regexp.MustCompile(`(?m)^\s*(\w+):\s*true,`).FindAllStringSubmatch(body, -1) {
+	matches := regexp.MustCompile(`(?m)^\s*(\w+):\s*true,`).FindAllStringSubmatch(body, -1)
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
 		perm, ok := names[m[1]]
 		if !ok {
 			t.Fatalf("%s names %s, which is not a Permission constant", mapName, m[1])

@@ -26,7 +26,8 @@ func mfaCallbackFragment(t *testing.T, mfaSvc *service.MFAService, opts ...func(
 	expiry := fmt.Sprintf("%d", time.Now().Add(10*time.Minute).Unix())
 	state := signedOAuthState("google", "mfa-methods-nonce", expiry, hmacSecret)
 
-	setup := []func(*oauthSetup){
+	setup := make([]func(*oauthSetup), 0, 3+len(opts))
+	setup = append(setup,
 		withCache(&mocks.MockCache{
 			GetAndDeleteFn: func(context.Context, string) (string, error) { return "test-verifier", nil },
 		}),
@@ -36,7 +37,7 @@ func mfaCallbackFragment(t *testing.T, mfaSvc *service.MFAService, opts ...func(
 			},
 		}),
 		withMFA(mfaSvc),
-	}
+	)
 	h := newTestOAuthHandler(t, providers, append(setup, opts...)...)
 
 	req := httptest.NewRequest(http.MethodGet, "/auth/oauth2/callback/google?state="+state+"&code=test-code", nil)

@@ -8,11 +8,11 @@ import (
 	"github.com/42-v/vault42/tests/mocks"
 )
 
-// A job's context is cancelled when the pool is told to stop. Work on its own background
+// A job's context is canceled when the pool is told to stop. Work on its own background
 // context ignored that, so a stuck database or mail server held the shutdown until its
 // drain deadline ran out and the job was lost anyway.
 func TestRecordingASignInCountryStopsWithItsJob(t *testing.T) {
-	cancelled, cancel := context.WithCancel(context.Background())
+	stopped, cancel := context.WithCancel(context.Background())
 	cancel()
 
 	var seen error
@@ -24,7 +24,7 @@ func TestRecordingASignInCountryStopsWithItsJob(t *testing.T) {
 	}
 	svc, _ := newNotifyService(t, lc, testIPIntel(t))
 
-	svc.notifyNewCountry(cancelled, "user-1", "user@example.com", "192.0.2.50", "")
+	svc.notifyNewCountry(stopped, "user-1", "user@example.com", "192.0.2.50", "")
 
 	if !errors.Is(seen, context.Canceled) {
 		t.Errorf("the store saw ctx.Err() = %v, want the job's cancellation", seen)
@@ -32,7 +32,7 @@ func TestRecordingASignInCountryStopsWithItsJob(t *testing.T) {
 }
 
 func TestSendingAnEmailedCodeStopsWithItsJob(t *testing.T) {
-	cancelled, cancel := context.WithCancel(context.Background())
+	stopped, cancel := context.WithCancel(context.Background())
 	cancel()
 
 	svc, _, mockEmail := newEmailOTPAuthService(t)
@@ -42,7 +42,7 @@ func TestSendingAnEmailedCodeStopsWithItsJob(t *testing.T) {
 		return ctx.Err()
 	}
 
-	svc.sendEmailOTP(cancelled, "user-1", "user@example.com", "")
+	svc.sendEmailOTP(stopped, "user-1", "user@example.com", "")
 
 	if !errors.Is(seen, context.Canceled) {
 		t.Errorf("the sender saw ctx.Err() = %v, want the job's cancellation", seen)

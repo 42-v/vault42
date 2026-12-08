@@ -99,14 +99,22 @@ func TestEraseUserIdentityRecordsItself(t *testing.T) {
 				args []any
 			}{
 				// The pre-046 signature: tombstone only, nothing recorded.
-				{"two-argument function", `SELECT auth.erase_user_identity($1::uuid, $2::text)`,
-					[]any{victim.ID, tombstone}},
-				{"no initiator", `SELECT auth.erase_user_identity($1, $2, '', 'x', NULL, NULL, NULL)`,
-					[]any{victim.ID, tombstone}},
-				{"half an escrow", `SELECT auth.erase_user_identity($1, $2, 'self', 'x', $3::uuid, NULL, NULL)`,
-					[]any{victim.ID, tombstone, randomID()}},
-				{"raw tombstone", `UPDATE auth.users SET deleted=TRUE, deleted_at=NOW() WHERE id=$1`,
-					[]any{victim.ID}},
+				{
+					"two-argument function", `SELECT auth.erase_user_identity($1::uuid, $2::text)`,
+					[]any{victim.ID, tombstone},
+				},
+				{
+					"no initiator", `SELECT auth.erase_user_identity($1, $2, '', 'x', NULL, NULL, NULL)`,
+					[]any{victim.ID, tombstone},
+				},
+				{
+					"half an escrow", `SELECT auth.erase_user_identity($1, $2, 'self', 'x', $3::uuid, NULL, NULL)`,
+					[]any{victim.ID, tombstone, randomID()},
+				},
+				{
+					"raw tombstone", `UPDATE auth.users SET deleted=TRUE, deleted_at=NOW() WHERE id=$1`,
+					[]any{victim.ID},
+				},
 				{"raw delete", `DELETE FROM auth.users WHERE id=$1`, []any{victim.ID}},
 			} {
 				if _, err := role.pool.Exec(ctx, attempt.sql, attempt.args...); err == nil {
