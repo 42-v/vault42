@@ -105,7 +105,7 @@ func overrideGuardDataSets() []TemplateData {
 // guardRender holds the no-exfiltration property for one concrete message: the
 // override as it renders under data's own non-secret fields.
 //
-// validateTemplate judges three renders under fixed sample data, and the
+// validateTemplate judges four renders under fixed sample data, and the
 // document it inspects is the document those samples produce. A template is free
 // to produce a different one for real mail:
 //
@@ -130,39 +130,58 @@ func overrideGuardDataSets() []TemplateData {
 // up to the verbatim substitution of its three secrets.
 //
 // The subject is rendered first and handed to the body as .Subject, exactly as
-// render does, so a secret that reaches the body through the subject line is
-// masked and judged like any other.
+// render does.
+//
+// The subject is held to more than the body is: it may not carry a secret at
+// all (subjectRefusal says why). guardSubject asks that when an override is
+// stored, under sample data, and a subject is as free as a body to render
+// differently for real mail:
+//
+//	{{if eq .AppName "Acme Portal"}}{{.Code}} is your code{{else}}Your code{{end}}
+//
+// So it is asked here too. The two renders differ only in the secrets, and the
+// subjects are compared as rendered, not masked: masking is what lets a body
+// substitute a secret verbatim, which is the one thing a subject may not do.
 func (c *CompiledOverride) guardRender(data TemplateData) error {
-	masked := func(canary guardCanary) (subject, body string, err error) {
+	var subjects, bodies [2]string
+	for i, canary := range [2]guardCanary{guardCanaryA, guardCanaryB} {
 		d := data
 		d.URL, d.Token, d.Code = canary.url, canary.token, canary.code
-		subject, err = executeForGuard(c.subject, d)
+		subject, body, err := c.executePair(d, executeForGuard)
 		if err != nil {
-			return "", "", err
+			return err
 		}
-		d.Subject = strings.TrimSpace(subject)
-		body, err = executeForGuard(c.html, d)
-		if err != nil {
-			return "", "", err
-		}
-		return maskSecrets(subject, canary), maskSecrets(body, canary), nil
+		subjects[i], bodies[i] = subject, maskSecrets(body, canary)
 	}
-	subjectA, bodyA, err := masked(guardCanaryA)
-	if err != nil {
-		return err
+	if subjects[0] != subjects[1] {
+		return subjectRefusal()
 	}
-	subjectB, bodyB, err := masked(guardCanaryB)
-	if err != nil {
-		return err
-	}
-	if subjectA != subjectB || bodyA != bodyB {
+	if bodies[0] != bodies[1] {
 		return guardRefusal("the message this template renders for these recipients changes with the " +
 			"value of the link, token or code. A template may substitute those verbatim and nothing else")
 	}
-	if err := scanEmailDocument(subjectA); err != nil {
+	if err := scanEmailDocument(subjects[0]); err != nil {
 		return err
 	}
-	return scanEmailDocument(bodyA)
+	return scanEmailDocument(bodies[0])
+}
+
+// executePair renders the subject and then the body, which is handed the
+// subject it produced as .Subject. run is how one template is executed: bounded
+// and checked for a validation render, plain for the message itself.
+func (c *CompiledOverride) executePair(data TemplateData, run func(*template.Template, TemplateData) (string, error)) (subject, body string, err error) {
+	if subject, err = run(c.subject, data); err == nil {
+		data.Subject = strings.TrimSpace(subject)
+		body, err = run(c.html, data)
+	}
+	return subject, body, err
+}
+
+// executeLive executes one template for the message being sent.
+func executeLive(t *template.Template, data TemplateData) (string, error) {
+	var buf bytes.Buffer
+	err := t.Execute(&buf, data)
+	return buf.String(), err
 }
 
 // render executes the compiled override. The plain-text part falls back to the
@@ -172,19 +191,17 @@ func (c *CompiledOverride) guardRender(data TemplateData) error {
 // error like any other render failure: the send path falls back to the built-in
 // template, and the preview reports it.
 func (c *CompiledOverride) render(data TemplateData) (subject, html, text string, err error) {
-	if err := c.guardRender(data); err != nil {
+	// One answer for both failures. guardRender has just executed the same two
+	// templates under these non-secret fields, so an execute that fails here
+	// would be one the secrets' own values caused; it is read and returned all
+	// the same, not assumed away.
+	if err = c.guardRender(data); err == nil {
+		subject, html, err = c.executePair(data, executeLive)
+	}
+	if err != nil {
 		return "", "", "", err
 	}
-	var subBuf, htmlBuf bytes.Buffer
-	if err := c.subject.Execute(&subBuf, data); err != nil {
-		return "", "", "", err
-	}
-	subject = strings.TrimSpace(subBuf.String())
-	data.Subject = subject
-	if err := c.html.Execute(&htmlBuf, data); err != nil {
-		return "", "", "", err
-	}
-	html = htmlBuf.String()
+	subject = strings.TrimSpace(subject)
 	text = c.text
 	if strings.TrimSpace(text) == "" {
 		text = stripHTML(html)

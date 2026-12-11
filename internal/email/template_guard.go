@@ -198,10 +198,12 @@ func guardTemplate(src []byte) error {
 		return err
 	}
 	for _, body := range bodies {
-		// Three data sets: two canary sets to compare against each other, and a
-		// third with no branding configured, because a beacon hidden behind
-		// {{if not .LogoURL}} is invisible in a branded render and fires on
-		// every operator who never set a logo.
+		// Four data sets: the two canary sets to compare against each other,
+		// and the same two with no branding configured, because a beacon hidden
+		// behind {{if not .LogoURL}} is invisible in a branded render and fires
+		// on every operator who never set a logo. A subject is compared within
+		// each pair for the same reason: one that carries the code only where
+		// there is no logo renders alike under both branded sets.
 		rendered := make([]string, 0, len(guardDataSets))
 		for _, data := range guardDataSets {
 			out, err := executeForGuard(body, data)
@@ -210,8 +212,8 @@ func guardTemplate(src []byte) error {
 			}
 			rendered = append(rendered, out)
 		}
-		branded, alternate, unbranded := rendered[0], rendered[1], rendered[2]
-		if body.Name() == guardSubjectName && branded != alternate {
+		branded, alternate, unbranded, unbrandedAlternate := rendered[0], rendered[1], rendered[2], rendered[3]
+		if body.Name() == guardSubjectName && (branded != alternate || unbranded != unbrandedAlternate) {
 			return subjectRefusal()
 		}
 		masked := maskSecrets(branded, guardCanaryA)
@@ -505,12 +507,13 @@ func identsUseSecret(idents []string) bool {
 }
 
 // guardDataSets are the data a validation render sees, in the order
-// guardTemplate consumes them: canary A branded, canary B branded, canary A
-// with no branding configured.
+// guardTemplate consumes them: canary A branded, canary B branded, then the
+// same two with no branding configured.
 var guardDataSets = []TemplateData{
 	guardData(guardCanaryA, true),
 	guardData(guardCanaryB, true),
 	guardData(guardCanaryA, false),
+	guardData(guardCanaryB, false),
 }
 
 // guardBodies lists every body the source defines, in a stable order. Both

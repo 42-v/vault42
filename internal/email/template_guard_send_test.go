@@ -177,6 +177,60 @@ func TestCompiledOverride_RenderScansTheSubjectItProduces(t *testing.T) {
 	}
 }
 
+// The link, token and code stay out of the subject line, and that was judged
+// under branded sample data only. A subject that carries the code where no logo
+// is configured is the same subject under other non-secret data: refused when
+// the override is stored, whichever shape it arrives in.
+func TestSubjectRule_HoldsWithoutBrandingToo(t *testing.T) {
+	const subject = `{{if .LogoURL}}Your sign-in code{{else}}{{.Code}} is your sign-in code{{end}}`
+	t.Run("a stored override", func(t *testing.T) {
+		_, err := CompileOverride(TemplateOverride{Subject: subject, HTMLContent: `<p>Your code is {{.Code}}</p>`})
+		if !errors.Is(err, errGuard) || !strings.Contains(err.Error(), "the subject changes with the value") {
+			t.Fatalf("CompileOverride = %v, want the subject refused", err)
+		}
+	})
+	t.Run("a file override", func(t *testing.T) {
+		err := validateTemplate([]byte(`{{define "subject"}}` + subject + `{{end}}{{define "content"}}<p>Your code is {{.Code}}</p>{{end}}`))
+		if !errors.Is(err, errGuard) || !strings.Contains(err.Error(), "the subject changes with the value") {
+			t.Fatalf("validateTemplate = %v, want the subject refused", err)
+		}
+	})
+}
+
+// No sample data can stand for the app a message is really sent for, so the
+// subject rule is asked again for the message itself: a subject that carries
+// the code only for this app's name is refused when it is rendered, and the
+// mail goes out on the built-in template.
+func TestSubjectRule_HoldsForTheMessageBeingSent(t *testing.T) {
+	ov := TemplateOverride{
+		Subject:     `{{if eq .AppName "Acme Portal"}}{{.Code}} is your sign-in code{{else}}Your sign-in code{{end}}`,
+		HTMLContent: `<p>Your code is {{.Code}}</p>`,
+	}
+	c, err := CompileOverride(ov)
+	if err != nil {
+		t.Fatalf("CompileOverride: %v", err)
+	}
+	subject, html, _, err := c.render(liveData())
+	if !errors.Is(err, errGuard) || subject != "" || html != "" {
+		t.Fatalf("render = %q, %q, %v; want the subject refused", subject, html, err)
+	}
+	if !strings.Contains(err.Error(), "the subject changes with the value") {
+		t.Errorf("the refusal does not name the subject: %v", err)
+	}
+
+	capture := &captureSender{}
+	m := testMailer(t, capture, &staticStore{app: "acme", tmpl: ov, tmplOK: true}, Branding{AppName: "Acme Portal"}, nil)
+	if err := m.Send(context.Background(), "acme", TemplateEmailOTP, "user@test.com", liveData()); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if capture.calls != 1 {
+		t.Fatalf("sender calls = %d, want the mail to go out on the built-in template", capture.calls)
+	}
+	if strings.Contains(capture.subject, liveCode) {
+		t.Fatalf("the subject line carries the code: %q", capture.subject)
+	}
+}
+
 // The subject line may carry the code, and the body is handed the rendered
 // subject as .Subject. A body that branches on it, or routes it into a URL, is
 // branching on or routing the code at one remove.
