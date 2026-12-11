@@ -839,13 +839,6 @@ func main() {
 	}
 }
 
-// loadSigningKeyFile reads SIGNING_KEY_FILE. It answers false when no file applies,
-// and exits when one was named and cannot be read: that is a broken mount, and running
-// on through it gave each pod its own ephemeral key, so tokens failed at random under
-// a log line saying no file had been configured.
-//
-// The exception is a file VAULT_SECRET_FILE_CONSUME removed on an earlier boot, whose
-// absence is the expected state.
 // auditOverrideRefusals is the mailer's hook for a per-app override refused at
 // send: the refusal reaches the audit trail as well as the log and the
 // vault_email_override_refused_total counter (R5-PLAT-5). The row names the app
@@ -857,6 +850,13 @@ func auditOverrideRefusals(auditLogger *audit.Logger) func(ctx context.Context, 
 	}
 }
 
+// loadSigningKeyFile reads SIGNING_KEY_FILE. It answers false when no file applies,
+// and exits when one was named and cannot be read: that is a broken mount, and running
+// on through it gave each pod its own ephemeral key, so tokens failed at random under
+// a log line saying no file had been configured.
+//
+// The exception is a file VAULT_SECRET_FILE_CONSUME removed on an earlier boot, whose
+// absence is the expected state.
 func loadSigningKeyFile() (string, bool) {
 	if os.Getenv("SIGNING_KEY_FILE") == "" {
 		return "", false
