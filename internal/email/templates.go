@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,6 +16,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"unicode/utf8"
+
+	"github.com/42-v/vault42/internal/metrics"
 )
 
 // Template name constants identify the available email templates.
@@ -116,7 +119,20 @@ var unsafePattern = regexp.MustCompile(
 // with the shared base layout.
 type TemplateRenderer struct {
 	templates map[string]*template.Template
+	// overrides holds, for each name a file in the override directory replaced,
+	// what Render needs to judge that file for the message being sent.
+	overrides map[string]fileOverride
 	defaults  TemplateData // branding defaults merged into every render call
+}
+
+// fileOverride is one template the override directory replaced.
+type fileOverride struct {
+	// bodies are the file's own bodies, as validateTemplate judged them when the
+	// file was loaded.
+	bodies []*template.Template
+	// embedded is the built-in template the file replaced. It is what is sent
+	// when the file is refused for a message.
+	embedded *template.Template
 }
 
 func safeFuncMap() template.FuncMap {
@@ -143,6 +159,7 @@ func safeFuncMap() template.FuncMap {
 func NewTemplateRenderer(overrideDir string) (*TemplateRenderer, error) {
 	r := &TemplateRenderer{
 		templates: make(map[string]*template.Template),
+		overrides: make(map[string]fileOverride),
 	}
 
 	// Read the base layout
@@ -165,6 +182,12 @@ func NewTemplateRenderer(overrideDir string) (*TemplateRenderer, error) {
 			return nil, fmt.Errorf("email: read template %s: %w", name, err)
 		}
 
+		embedded, err := parseWithBase(name, baseData, contentData)
+		if err != nil {
+			return nil, err
+		}
+		r.templates[name] = embedded
+
 		// Check for override (reject symlinks and path traversal to prevent arbitrary file read).
 		// A tripped guard skips only the override read; the embedded default still registers.
 		if overrideDir != "" {
@@ -178,30 +201,35 @@ func NewTemplateRenderer(overrideDir string) (*TemplateRenderer, error) {
 					data, readErr := io.ReadAll(f)
 					f.Close() // #nosec G104 -- closing read-only file; error is non-actionable
 					if readErr == nil {
-						if err := validateTemplate(data); err != nil {
+						bodies, err := validatedBodies(data)
+						if err != nil {
 							return nil, fmt.Errorf("email: unsafe template %s: %w", overridePath, err)
 						}
-						contentData = data
+						tmpl, err := parseWithBase(name, baseData, data)
+						if err != nil {
+							return nil, err
+						}
+						r.templates[name] = tmpl
+						r.overrides[name] = fileOverride{bodies: bodies, embedded: embedded}
 					}
 				}
 			}
 		}
-
-		// Parse base + content together
-		tmpl := template.New(name).Funcs(safeFuncMap())
-		tmpl, err = tmpl.Parse(string(baseData))
-		if err != nil {
-			return nil, fmt.Errorf("email: parse base for %s: %w", name, err)
-		}
-		tmpl, err = tmpl.Parse(string(contentData))
-		if err != nil {
-			return nil, fmt.Errorf("email: parse content for %s: %w", name, err)
-		}
-
-		r.templates[name] = tmpl
 	}
 
 	return r, nil
+}
+
+// parseWithBase parses the base layout and one template's content together.
+func parseWithBase(name string, base, content []byte) (*template.Template, error) {
+	tmpl, err := template.New(name).Funcs(safeFuncMap()).Parse(string(base))
+	if err != nil {
+		return nil, fmt.Errorf("email: parse base for %s: %w", name, err)
+	}
+	if tmpl, err = tmpl.Parse(string(content)); err != nil {
+		return nil, fmt.Errorf("email: parse content for %s: %w", name, err)
+	}
+	return tmpl, nil
 }
 
 // SetDefaults configures branding defaults (LogoURL, PrimaryColor) that are
@@ -223,6 +251,21 @@ func (r *TemplateRenderer) Render(templateName string, data TemplateData) (strin
 	if !ok {
 		return "Notification", "<p>Notification from " + template.HTMLEscapeString(data.AppName) + "</p>",
 			"Notification from " + data.AppName
+	}
+
+	// A file override passed validateTemplate when it was loaded, under sample
+	// data, and is free to render a different document for this message: a branch
+	// on the app name, the country or any other field the samples never satisfy
+	// was invisible then. So the same questions are asked again with this
+	// message's own non-secret fields, as CompiledOverride.render asks them of a
+	// stored override. A file that fails is not sent; the embedded template is,
+	// and the refusal is logged and counted.
+	if ov, overridden := r.overrides[templateName]; overridden {
+		if err := judgeBodies(ov.bodies, data); err != nil {
+			metrics.RecordEmailOverrideRefused()
+			log.Printf("email: template file override %s refused at send, built-in template used instead: %v", templateName, err)
+			tmpl = ov.embedded
+		}
 	}
 
 	// Render subject
@@ -258,10 +301,17 @@ func (r *TemplateRenderer) Render(templateName string, data TemplateData) (strin
 // would receive, so a construct split across a template action is already
 // reassembled by the time it is judged.
 func validateTemplate(data []byte) error {
+	_, err := validatedBodies(data)
+	return err
+}
+
+// validatedBodies is validateTemplate, returning the bodies it judged for a
+// caller that will judge them again at send.
+func validatedBodies(data []byte) ([]*template.Template, error) {
 	if unsafePattern.Match(data) {
-		return fmt.Errorf("template contains forbidden content (script/iframe/object/embed/meta/base/link/style/svg/form tags, javascript:/data: URIs, css url(), event handlers, or call/js directives)")
+		return nil, fmt.Errorf("template contains forbidden content (script/iframe/object/embed/meta/base/link/style/svg/form tags, javascript:/data: URIs, css url(), event handlers, or call/js directives)")
 	}
-	return guardTemplate(data)
+	return guardedBodies(data)
 }
 
 // stripHTML removes HTML tags and collapses whitespace for plain-text fallback.

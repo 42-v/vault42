@@ -189,44 +189,67 @@ func guardRefusal(format string, args ...any) error {
 // guardTemplate holds the no-exfiltration property over an operator-authored
 // template. See the file comment for the argument; this is the sequence.
 func guardTemplate(src []byte) error {
+	_, err := guardedBodies(src)
+	return err
+}
+
+// guardedBodies is guardTemplate, returning the bodies it judged so that a
+// caller who will send them can ask the same questions again of the message
+// being sent (judgeBodies) without parsing the source a second time.
+func guardedBodies(src []byte) ([]*template.Template, error) {
 	tmpl, err := template.New(guardRootName).Funcs(safeFuncMap()).Parse(string(src))
 	if err != nil {
-		return fmt.Errorf("email: template does not compile: %w", err)
+		return nil, fmt.Errorf("email: template does not compile: %w", err)
 	}
 	bodies := guardBodies(tmpl)
 	if err := refuseSecretControlFlow(bodies); err != nil {
-		return err
+		return nil, err
 	}
+	// Twice: with branding configured and without, because a beacon hidden behind
+	// {{if not .LogoURL}} is invisible in a branded render and fires on every
+	// operator who never set a logo, and a subject that carries the code only
+	// where there is no logo renders alike under both branded canaries.
+	for _, branded := range []bool{true, false} {
+		if err := judgeBodies(bodies, guardData(guardCanaryA, branded)); err != nil {
+			return nil, err
+		}
+	}
+	return bodies, nil
+}
+
+// judgeBodies renders every body twice under data's non-secret fields, once
+// with each canary's link, token and code, and holds what comes out to the
+// guard's rules. The two renders differ only in the secrets, so a difference
+// that survives masking is a secret used some way other than verbatim, and any
+// difference at all in a subject is a secret in the subject.
+//
+// data is sample data when a template is loaded or stored. A template is free
+// to render a different document for real mail by branching on a field the
+// samples never satisfy, so whoever sends the bodies asks again with the
+// non-secret fields of the message being sent.
+func judgeBodies(bodies []*template.Template, data TemplateData) error {
 	for _, body := range bodies {
-		// Four data sets: the two canary sets to compare against each other,
-		// and the same two with no branding configured, because a beacon hidden
-		// behind {{if not .LogoURL}} is invisible in a branded render and fires
-		// on every operator who never set a logo. A subject is compared within
-		// each pair for the same reason: one that carries the code only where
-		// there is no logo renders alike under both branded sets.
-		rendered := make([]string, 0, len(guardDataSets))
-		for _, data := range guardDataSets {
-			out, err := executeForGuard(body, data)
+		var rendered [2]string
+		for i, canary := range [2]guardCanary{guardCanaryA, guardCanaryB} {
+			d := data
+			d.URL, d.Token, d.Code = canary.url, canary.token, canary.code
+			out, err := executeForGuard(body, d)
 			if err != nil {
 				return err
 			}
-			rendered = append(rendered, out)
+			rendered[i] = out
 		}
-		branded, alternate, unbranded, unbrandedAlternate := rendered[0], rendered[1], rendered[2], rendered[3]
-		if body.Name() == guardSubjectName && (branded != alternate || unbranded != unbrandedAlternate) {
+		if body.Name() == guardSubjectName && rendered[0] != rendered[1] {
 			return subjectRefusal()
 		}
-		masked := maskSecrets(branded, guardCanaryA)
-		if masked != maskSecrets(alternate, guardCanaryB) {
+		masked := maskSecrets(rendered[0], guardCanaryA)
+		if masked != maskSecrets(rendered[1], guardCanaryB) {
 			return guardRefusal("the rendered body changes with the value of the link, token or " +
 				"code. A template may substitute those verbatim and nothing else: slicing, " +
 				"re-encoding or branching on a secret is how a secret is exfiltrated a piece " +
 				"at a time")
 		}
 		if err := scanEmailDocument(masked); err != nil {
-			return err
-		}
-		if err := scanEmailDocument(maskSecrets(unbranded, guardCanaryA)); err != nil {
 			return err
 		}
 	}
@@ -251,11 +274,11 @@ func guardSubject(src string) (*template.Template, error) {
 	if err != nil {
 		return nil, fmt.Errorf("email: template does not compile: %w", err)
 	}
-	first, err := executeForGuard(tmpl, guardDataSets[0])
+	first, err := executeForGuard(tmpl, guardData(guardCanaryA, true))
 	if err != nil {
 		return nil, err
 	}
-	second, err := executeForGuard(tmpl, guardDataSets[1])
+	second, err := executeForGuard(tmpl, guardData(guardCanaryB, true))
 	if err != nil {
 		return nil, err
 	}
@@ -504,16 +527,6 @@ func identsUseSecret(idents []string) bool {
 		}
 	}
 	return false
-}
-
-// guardDataSets are the data a validation render sees, in the order
-// guardTemplate consumes them: canary A branded, canary B branded, then the
-// same two with no branding configured.
-var guardDataSets = []TemplateData{
-	guardData(guardCanaryA, true),
-	guardData(guardCanaryB, true),
-	guardData(guardCanaryA, false),
-	guardData(guardCanaryB, false),
 }
 
 // guardBodies lists every body the source defines, in a stable order. Both

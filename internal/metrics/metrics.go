@@ -120,9 +120,10 @@ func RecordBackgroundPanic() { backgroundPanics.Add(1) }
 // one address.
 func RecordUnreadForwardingHeader() { unreadForwarding.Add(1) }
 
-// RecordEmailOverrideRefused counts a message whose per-app template override
-// the send-time guard refused. The recipient got the built-in template; any
-// non-zero rate means an app's branding is not being sent.
+// RecordEmailOverrideRefused counts a message whose template override, per-app
+// or a file from the templates directory, the send-time guard refused. The
+// recipient got the built-in template; any non-zero rate means an override the
+// operator configured is not being sent.
 func RecordEmailOverrideRefused() { overrideRefused.Add(1) }
 
 // EmailOverrideRefusedCount reads the counter behind vault_email_override_refused_total.
@@ -334,7 +335,7 @@ func (c *Collector) Handler() http.HandlerFunc {
 		fmt.Fprintf(w, "# TYPE vault_unread_forwarding_headers_total counter\n")
 		fmt.Fprintf(w, "vault_unread_forwarding_headers_total %d\n", unreadForwarding.Load())
 
-		fmt.Fprintf(w, "# HELP vault_email_override_refused_total Messages whose per-app template override was refused at send; the built-in template was sent instead.\n")
+		fmt.Fprintf(w, "# HELP vault_email_override_refused_total Messages whose template override, per-app or from the templates directory, was refused at send; the built-in template was sent instead.\n")
 		fmt.Fprintf(w, "# TYPE vault_email_override_refused_total counter\n")
 		fmt.Fprintf(w, "vault_email_override_refused_total %d\n", overrideRefused.Load())
 

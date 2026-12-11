@@ -1592,6 +1592,11 @@ point a tenant's mail at a domain the deployment does not control.
 Resolution order for a rendered email: per-app template override, then per-app branding, then the
 filesystem override directory, then the embedded default.
 
+A template override of either kind is validated when it is stored or loaded, and again for every
+message it renders, against that message's own data. One that fails is not used for that message:
+the next template in the order is sent instead, the refusal is logged, and
+`vault_email_override_refused_total` counts it.
+
 Both tables are managed through nine admin gateway routes (section 21.8). `email:write` is not
 app-scoped: an admin who can edit one app's branding can edit every app's.
 

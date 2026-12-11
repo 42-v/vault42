@@ -212,6 +212,10 @@ production profile requires `TRUSTED_PROXIES`). See `docs/UPGRADING.md`.
   runs on every render; a refused override falls back to the built-in template,
   counts in `vault_email_override_refused_total` and writes an
   `email_override_refused` audit row (once per app and template per hour). A
+  file in `VAULT_EMAIL_TEMPLATES_DIR` is judged for every message too, and a
+  refused one is logged and counted (no audit row: there is no app to name).
+  A subject is held to "no link, token or code" for the message being sent,
+  with and without a logo configured. A
   bare host in text (`evil.example/123`, which mail clients autolink) is
   refused like a URL, and a URL-shaped run in text now ends only at whitespace,
   `"`, `<` or `>`, so a secret after brackets in a foreign path
