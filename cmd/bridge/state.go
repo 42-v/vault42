@@ -573,12 +573,12 @@ func (fs *FlagStore) loadFromRedis() error {
 
 	// Oldest first: when more were stored than the table now admits, the
 	// flags that were there first are the ones kept. This is also the order
-	// dropLapsed relies on.
+	// dropLapsed relies on. Two stored keys can name one source (a legacy
+	// spelling and the current one); every entry has the same TTL, so in this
+	// order the later of the two never expires before the earlier and replaces
+	// it. The table is empty here: newFlagStore is the only caller.
 	sort.Slice(entries, func(i, j int) bool { return entries[i].FlaggedAt.Before(entries[j].FlaggedAt) })
 	for _, entry := range entries {
-		if old, ok := fs.flags[entry.IP]; ok && old.ExpiresAt.After(entry.ExpiresAt) {
-			continue
-		}
 		fs.put(entry, false)
 	}
 

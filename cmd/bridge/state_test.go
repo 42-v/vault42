@@ -1533,6 +1533,43 @@ func TestLoadFromRedisSkipsNonAddressesAndCutsLongReasons(t *testing.T) {
 	}
 }
 
+// Two stored keys can name one source: an older full-address key and the /64
+// key that spelling became. The table holds the one flagged later, whichever
+// key carries it and whichever the scan returned first.
+func TestLoadFromRedisKeepsTheLaterOfTwoKeysForOneSource(t *testing.T) {
+	const (
+		fullAddress = "bridge:flag:2001:db8:ee:2::7"
+		network     = "bridge:flag:2001:db8:ee:2::/64"
+	)
+	for name, later := range map[string]string{"the full-address key": fullAddress, "the /64 key": network} {
+		t.Run(name, func(t *testing.T) {
+			redis := newFakeRedis(t)
+			now := time.Now()
+			for _, key := range []string{fullAddress, network} {
+				reason, at := "flagged earlier", now.Add(-10*time.Minute)
+				if key == later {
+					reason, at = "flagged later", now.Add(-time.Minute)
+				}
+				redis.preload(key, encodeFlagValue(reason, 100, at))
+			}
+
+			fs, err := newFlagStore(time.Hour, redis.addr(), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fs.Close()
+
+			list := fs.List()
+			if len(list) != 1 || list[0].IP != "2001:db8:ee:2::/64" {
+				t.Fatalf("loaded %+v, want one flag for 2001:db8:ee:2::/64", list)
+			}
+			if list[0].Reason != "flagged later" {
+				t.Errorf("the table holds %q, want the flag set later", list[0].Reason)
+			}
+		})
+	}
+}
+
 // An older full-address flag is moved to its /64 key at load. When the new key
 // cannot be written the old one is kept, and when the old one cannot be deleted
 // that is logged; either way the flag is in the table.
