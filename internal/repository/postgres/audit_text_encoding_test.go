@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -126,6 +127,71 @@ func TestPGJSONValue_OtherTypes(t *testing.T) {
 	}
 	if got := pgJSONValue(make(chan int)); got != "unencodable chan int" {
 		t.Errorf("an unencodable value = %#v, want its type name", got)
+	}
+}
+
+// pgJSONDepthNode is a pointer-linked metadata value: no map, no slice and no
+// cycle, so pgJSONValue's own cases do not take it apart.
+type pgJSONDepthNode struct {
+	S    string
+	Next *pgJSONDepthNode
+}
+
+// pgJSONRawDeep writes 6000 levels of JSON itself, so nesting can be split
+// between the value's own pointers and a MarshalJSON result.
+type pgJSONRawDeep struct{}
+
+func (pgJSONRawDeep) MarshalJSON() ([]byte, error) {
+	return []byte(strings.Repeat("[", 6000) + `"a\u0000b"` + strings.Repeat("]", 6000)), nil
+}
+
+type pgJSONSplitNode struct {
+	Raw  *pgJSONRawDeep   `json:",omitempty"`
+	Next *pgJSONSplitNode `json:",omitempty"`
+}
+
+// pgJSONValue decodes back only what json.Marshal wrote, so its decode can
+// fail only where the two disagree. They share the depth limit: the deepest
+// value Marshal writes decodes, one level more is refused by Marshal, and
+// nesting that a MarshalJSON result adds is counted with the rest. A value of
+// either kind stands as its type name, from the Marshal error.
+func TestPGJSONValue_MarshalRefusesWhatTheDecodeWould(t *testing.T) {
+	nested := func(levels int) *pgJSONDepthNode {
+		v := &pgJSONDepthNode{S: "a\x00b"}
+		for i := 0; i < levels; i++ {
+			v = &pgJSONDepthNode{Next: v}
+		}
+		return v
+	}
+
+	raw, err := json.Marshal(nested(9999))
+	if err != nil {
+		t.Fatalf("Marshal at 9999 levels: %v", err)
+	}
+	var generic interface{}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&generic); err != nil {
+		t.Errorf("the deepest value Marshal writes does not decode: %v", err)
+	}
+
+	deep := nested(10000)
+	if _, err := json.Marshal(deep); err == nil || !strings.Contains(err.Error(), "exceeded max depth") {
+		t.Errorf("Marshal at 10000 levels: err = %v, want exceeded max depth", err)
+	}
+	if got := pgJSONValue(deep); got != "unencodable *postgres.pgJSONDepthNode" {
+		t.Errorf("a value too deep to write = %.60v, want its type name", got)
+	}
+
+	split := &pgJSONSplitNode{Raw: &pgJSONRawDeep{}}
+	for i := 0; i < 6000; i++ {
+		split = &pgJSONSplitNode{Next: split}
+	}
+	if _, err := json.Marshal(split); err == nil || !strings.Contains(err.Error(), "exceeded max depth") {
+		t.Errorf("Marshal of 6000 + 6000 levels: err = %v, want exceeded max depth", err)
+	}
+	if got := pgJSONValue(split); got != "unencodable *postgres.pgJSONSplitNode" {
+		t.Errorf("a split value too deep to write = %.60v, want its type name", got)
 	}
 }
 
