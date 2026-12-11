@@ -91,6 +91,11 @@ func TestBridgeScoresADecoyGetOnlyWhenNoOtherSiteCausedIt(t *testing.T) {
 // sends when it fetches keys or asks for a token. Scoring those as automation served
 // it the honeypot's JWKS on the fourth request, for a day: it would then reject real
 // tokens and accept honeypot-signed ones.
+//
+// Since R2-BRG-2 those library names are not scored anywhere, so on their own they
+// no longer show the route exemption working. The attack-tool name is scored
+// everywhere else (TestBridgeStillScoresAutomationEverywhereElse), so it is the
+// case that fails if machineRoute stops exempting these routes.
 func TestBridgeDoesNotScoreAMachineClientOnAMachineRoute(t *testing.T) {
 	routes := []struct{ method, path string }{
 		{http.MethodGet, "/.well-known/jwks.json"},
@@ -101,7 +106,7 @@ func TestBridgeDoesNotScoreAMachineClientOnAMachineRoute(t *testing.T) {
 		{http.MethodGet, "/service/documents/alice/profile"},
 	}
 	for _, route := range routes {
-		for _, ua := range []string{"Go-http-client/1.1", "python-requests/2.32.3", "Java/21.0.2", "curl/8.5.0"} {
+		for _, ua := range []string{"Go-http-client/1.1", "python-requests/2.32.3", "Java/21.0.2", "curl/8.5.0", "sqlmap/1.8.2#stable"} {
 			t.Run(fmt.Sprintf("%s %s", route.path, ua), func(t *testing.T) {
 				b, _ := testBridge(t, nil)
 				for range 10 {
