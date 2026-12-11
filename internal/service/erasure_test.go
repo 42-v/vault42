@@ -422,3 +422,22 @@ func TestDeleteAccount_LoginCountryFailureAborts(t *testing.T) {
 		t.Error("account must be tombstoned before the PII cascade, so a mid-cascade failure cannot leave a live account")
 	}
 }
+
+// The second-factor failure count goes with the account. A count that could
+// not be cleared aborts the erasure rather than report it complete.
+func TestDeleteAccount_LockoutClearFailureAborts(t *testing.T) {
+	m := newErasureMocks()
+	totpDeleted := false
+	m.totp.DeleteByUserIDFn = func(context.Context, string) error { totpDeleted = true; return nil }
+	svc := newErasureService(t, nil, m)
+	svc.SetMFALockouts(&mocks.MockMFALockoutRepo{Err: errors.New("db down")})
+
+	err := svc.DeleteAccount(context.Background(), "user-1", "self", "user request")
+
+	if err == nil || !strings.Contains(err.Error(), "erasure: delete second-factor lockout: db down") {
+		t.Fatalf("err = %v, want the lockout failure", err)
+	}
+	if totpDeleted {
+		t.Error("the cascade went on past the failed lockout clear")
+	}
+}
