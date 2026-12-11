@@ -591,6 +591,67 @@ func (f *linkFlow) startedLink(t *testing.T) (string, *http.Cookie) {
 	return token, browser
 }
 
+// linkEntropy fails the nth entropy read of exactly size bytes and serves every
+// other read from the real source. RandomHex(32) reads 32 bytes and RandomUUID
+// 16, so the size picks which kind of draw fails.
+type linkEntropy struct {
+	mu        sync.Mutex
+	size, nth int
+	seen      int
+}
+
+func (e *linkEntropy) Read(p []byte) (int, error) {
+	if len(p) == e.size {
+		e.mu.Lock()
+		e.seen++
+		n := e.seen
+		e.mu.Unlock()
+		if n == e.nth {
+			return 0, errors.New("entropy source exhausted")
+		}
+	}
+	return handlerRandReal.Read(p)
+}
+
+// A link whose token or browser binding cannot be drawn is not offered: no
+// cookie, no mail, the usual answer, and the failure in the log.
+func TestOAuth_Callback_NoLinkIsOfferedWithoutEntropy(t *testing.T) {
+	for name, nth := range map[string]int{"token": 1, "browser binding": 2} {
+		t.Run(name, func(t *testing.T) {
+			f := newLinkFlow(t, &model.User{ID: "victim", Email: "oauth@example.com", EmailVerified: true}, nil)
+			logs := captureLog(t)
+			handlerRandUse(t, &linkEntropy{size: 32, nth: nth})
+
+			rec := f.callback(t, "google")
+
+			assertLinkConfirmationRequired(t, rec)
+			if linkCookieFrom(rec) != nil {
+				t.Error("bound the browser to a link that was never stored")
+			}
+			if n := f.mailbox.settle(); n != 0 {
+				t.Errorf("mailed %d link(s) that cannot be confirmed", n)
+			}
+			if !strings.Contains(logs.String(), "oauth: could not start link confirmation for victim") ||
+				!strings.Contains(logs.String(), "entropy source exhausted") {
+				t.Errorf("the failed start was not logged: %q", logs.String())
+			}
+		})
+	}
+}
+
+// A link row needs an ID. Without one the confirmation is refused and nothing
+// is written.
+func TestOAuth_ConfirmLink_NoLinkIsWrittenWithoutAnID(t *testing.T) {
+	f := newLinkFlow(t, &model.User{ID: "victim", Email: "oauth@example.com", EmailVerified: true}, nil)
+	token, browser := f.startedLink(t)
+	handlerRandUse(t, &linkEntropy{size: 16, nth: 1})
+
+	assertLinkConfirmationInvalid(t, f.confirm(token, browser))
+	if len(f.linked) != 0 {
+		t.Fatalf("wrote a link with no generated ID: %+v", f.linked)
+	}
+}
+
 // A restricted provider admits an address only by the domain after its "@".
 // A string with no "@" is not an address in the domain it spells.
 func TestOAuth_EmailDomainAllowed_NeedsADomainAfterTheAt(t *testing.T) {

@@ -384,6 +384,36 @@ func TestResetConfirm_VerifiesTheAddressAndRetiresWhatTheEarlierHolderLeft(t *te
 	}
 }
 
+// The address verification is not part of the reset: when it fails the reset
+// still answers 200, the failure is logged, and the earlier verification link
+// is retired all the same.
+func TestResetConfirm_AFailedAddressVerificationIsLoggedAndTheResetStands(t *testing.T) {
+	c, store := fixMapCache()
+	users := &mocks.MockUserRepo{
+		GetByIDFn: func(_ context.Context, id string) (*model.User, error) {
+			return &model.User{ID: id, Email: "user@example.com", EmailVerified: false}, nil
+		},
+		VerifyEmailFn: func(context.Context, string) error { return fmt.Errorf("update failed") },
+	}
+	h := fixPasswordHandler(c, users)
+	earlier := vaultcrypto.SHA256Hex("earlier-verify-token")
+	store["verify:"+earlier] = "user-1"
+	store["verify_user:user-1"] = earlier
+	store["reset:"+vaultcrypto.SHA256Hex("tok")] = "user-1"
+	logs := captureLog(t)
+
+	if rec := fixResetConfirm(t, h, "tok", "a-new-long-password-1"); rec.Code != http.StatusOK {
+		t.Fatalf("a failed address verification refused the reset: %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(logs.String(),
+		"password: failed to mark the address verified for user user-1 after password reset: update failed") {
+		t.Errorf("the failed verification was not logged: %q", logs.String())
+	}
+	if _, ok := store["verify:"+earlier]; ok {
+		t.Error("the earlier verification link survived the reset")
+	}
+}
+
 // R2-WAN-4: regeneration was a delete followed by ten inserts with nothing
 // holding the two together, so two regenerations in parallel interleaved and
 // left twenty valid codes. The handler now hands the whole set to the store in
