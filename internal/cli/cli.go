@@ -217,7 +217,7 @@ func (c *CLI) addClient(ctx context.Context, args []string) bool {
 
 	// The role becomes the roles claim of every token this client is issued, so
 	// it comes from a fixed list. Refused here with the list in the message
-	// rather than left to migration 045's trigger, whose error names a rule and
+	// rather than left to migration 047's trigger, whose error names a rule and
 	// not the alternatives.
 	if !seed.IsValidClientRole(role) {
 		return c.fail("ERROR: role %q is not a client role (allowed: %s)\n", role, strings.Join(seed.ClientRoleNames(), ", "))
@@ -338,18 +338,18 @@ func (c *CLI) revokeAllSessions(ctx context.Context) bool {
 	} else {
 		fmt.Printf("Cleaned %d expired tokens.\n", deleted)
 	}
-	// End every access token first (one row, migration 049), then revoke
+	// End every access token first (one row, migration 051), then revoke
 	// every refresh token. Revoking only the refresh tokens left each access
 	// token working for the rest of its lifetime after "All sessions revoked".
 	// The refresh half runs even when the stamp fails: it does not depend on
-	// it, and skipping it made a missing 049 or grant revoke nothing (R6 V2-5).
+	// it, and skipping it made a missing 051 or grant revoke nothing (R6 V2-5).
 	accessErr := c.users.InvalidateAllSessions(ctx)
 	refreshErr := c.tokens.RevokeAll(ctx)
 	switch {
 	case accessErr != nil && refreshErr != nil:
 		return c.fail("ERROR: access tokens NOT ended (%v) and refresh tokens NOT revoked (%v)\n", accessErr, refreshErr)
 	case accessErr != nil:
-		return c.fail("ERROR: refresh tokens revoked, access tokens NOT ended: %v\nEvery session ends when its current access token expires; apply migration 049 and run this again to end them now.\n", accessErr)
+		return c.fail("ERROR: refresh tokens revoked, access tokens NOT ended: %v\nEvery session ends when its current access token expires; apply migration 051 and run this again to end them now.\n", accessErr)
 	case refreshErr != nil:
 		return c.fail("ERROR: access tokens ended, refresh tokens NOT revoked: %v\n", refreshErr)
 	}

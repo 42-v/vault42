@@ -120,7 +120,7 @@ type User struct {
 	// login:status scope is told why.
 	MustResetPassword bool `json:"must_reset_password"`
 	// SessionsValidAfter is the instant before which no access or
-	// 2fa_challenge token issued to this account is honoured (migration 046).
+	// 2fa_challenge token issued to this account is honoured (migration 048).
 	// Logout, sign-out-everywhere, a password change or reset and the
 	// operator's lock, ban and forced reset each move it to the database's
 	// clock; internal/revocation compares it with a token's iat on every
@@ -369,7 +369,7 @@ type Device struct {
 }
 
 // MFALockout is one account's durable second-factor failure state
-// (auth.mfa_lockouts, migration 047).
+// (auth.mfa_lockouts, migration 049).
 type MFALockout struct {
 	// UserID is the account the row belongs to.
 	UserID string `json:"user_id"`

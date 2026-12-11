@@ -11,7 +11,7 @@ import (
 )
 
 // R6 V2-5. v2 skipped the refresh revocation when the access-token stamp
-// failed, so a missing migration 049, a missing grant or one failed statement
+// failed, so a missing migration 051, a missing grant or one failed statement
 // turned revoke-all into a no-op. Both halves now run, and each is reported.
 func TestRevokeAllSessions_RevokesRefreshTokensWhenTheStampFails(t *testing.T) {
 	var order []string

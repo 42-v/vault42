@@ -756,7 +756,7 @@ A mailed code completes a login in two cases, both only for an account with no e
 
 ### 4.6 Second-Factor Lock
 
-Failed second-factor attempts are counted per account in PostgreSQL (`auth.mfa_lockouts`, migration 047), not in the cache, so the count survives a restart, a cache flush and a change of source address.
+Failed second-factor attempts are counted per account in PostgreSQL (`auth.mfa_lockouts`, migration 049), not in the cache, so the count survives a restart, a cache flush and a change of source address.
 
 | Failed attempts since the last success | Effect |
 |---|---|
@@ -855,7 +855,7 @@ Seed files define clients and users declaratively. Seeding is idempotent -- exis
 - Returns an access token with `token_type: client`, `sub` = `client_id` = the client id, the
   client's role and the granted scopes. No refresh token, no fingerprint. User routes refuse it
 - The role is one of `seed.ClientRoles` (`service`, `frontend`), checked by every writer and by
-  migration 045; an admin-tier name on a legacy row is not signed
+  migration 047; an admin-tier name on a legacy row is not signed
 
 **Source:** `internal/handler/client.go`
 
@@ -1164,9 +1164,9 @@ refuses them; once the retention horizon has aged the last of them out, that rea
 **Attribution (M-15).** The binding is not origin authentication: the sealing key is public and every
 vault pod holds it, so anything able to INSERT into the table can seal a `bound` record naming any user id
 with any email and roles. Each output line therefore also carries `attribution`: `verified` only when
-`auth.erasure_escrow_claims` (migration 050) shows the row was spent on the erasure of the user id the
+`auth.erasure_escrow_claims` (migration 052) shows the row was written by the erasure of the user id the
 payload names and that account is tombstoned, `unverified` otherwise with `attribution_note` giving the
-reason (every legacy record and every record written before 050 is unverified). `--require-verified` drops
+reason (every legacy record and every record written before 052 is unverified). `--require-verified` drops
 unverified records. A holder of `vault_app` at erasure time can still seal false contents for the account
 it erases; the tool cannot detect that, and says so. `cmd/recover` now needs SELECT on
 `auth.erasure_escrow_claims` and `auth.users` as well as the escrow table (the migration role has all three).

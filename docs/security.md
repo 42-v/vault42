@@ -117,7 +117,7 @@ Two consequences are accepted:
   all is no longer part of this risk: `middleware.ActiveAccount` (`internal/middleware/revocation.go`)
   runs in front of every user route and refuses a token whose subject is erased, banned,
   disabled or locked, or that was issued before the account's `sessions_valid_after` (migration
-  046), which logout, sign-out-everywhere, a password change or reset, and the admin lock, ban,
+  048), which logout, sign-out-everywhere, a password change or reset, and the admin lock, ban,
   forced reset and revoke-all all stamp. The read is cached for 10 seconds
   (`revocation.CacheTTL`); the web server's own events delete the entry, and write, step-up and
   second-factor routes read the row uncached, so the residual exposure after an admin-plane
@@ -469,7 +469,7 @@ constrained either. A row with ordinary scopes, the `id` of an existing user and
 for a ban. That was "a bearer credential usable from outside the database" by a path this
 section said was closed. It is closed in two places now. The token itself is a different kind:
 client-credentials tokens are `token_type: client` and the user routes refuse them, so a
-colliding id yields nothing. And migration 045 adds `clients_identity_guard` and
+colliding id yields nothing. And migration 047 adds `clients_identity_guard` and
 `users_identity_guard`: no writer may give a client the id of a user or a user the id of a
 client, no writer may give a client an admin-tier role name, and a writer without `vault_admin`
 may give a client only a role in `auth.client_roles()` and may create a user only with no
@@ -481,7 +481,7 @@ roles or exactly `user` (it never could UPDATE that column; it could INSERT it).
   both tables concurrently can both pass. The case the guard exists for is the id of an
   existing user, where the lookup is exact, and the token-type separation does not depend on
   it.
-- **Rows written before 045 are not rewritten.** A client that already holds a role outside the
+- **Rows written before 047 are not rewritten.** A client that already holds a role outside the
   list keeps it; the migration reports it as a WARNING and the issuer drops an admin-tier
   name from the token. Review the migration log.
 - **Seeding lost a second convenience.** A `VAULT_SEED_FILE` whose client role is not `service`
@@ -517,7 +517,7 @@ roles or exactly `user` (it never could UPDATE that column; it could INSERT it).
   seeding still works, each capability scope is refused, a capability scope hidden in a mixed list
   is refused, the admin plane can still create a privileged client, and UPDATE stays denied.
   `TestAClientRowCannotTakeAUsersIDOrAPrivilegedRole` and
-  `TestTheApplicationRoleCannotCreateAUserHoldingRoles` do the same for 045, and
+  `TestTheApplicationRoleCannotCreateAUserHoldingRoles` do the same for 047, and
   `TestUserRoutesAndServiceRoutesDoNotAcceptEachOthersTokens` pins the token-type separation
   through the assembled server.
 

@@ -421,7 +421,7 @@ type BackupCodeRepository interface {
 }
 
 // MFALockoutRepository persists the per-account count of consecutive failed
-// second-factor attempts (auth.mfa_lockouts, migration 047). It is durable on
+// second-factor attempts (auth.mfa_lockouts, migration 049). It is durable on
 // purpose: every other bound on second-factor guessing is a cache key that
 // expires, and a counter that forgets cannot stop anything permanently.
 type MFALockoutRepository interface {

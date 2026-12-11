@@ -1,6 +1,6 @@
 package integration_test
 
-// Migration 045, under the roles the services connect as.
+// Migration 047, under the roles the services connect as.
 //
 // 023 guards the scopes of a client row. Two other columns carried authority
 // and nothing looked at them. POST /client/token signs sub = auth.clients.id and
@@ -105,7 +105,7 @@ func TestAClientRowCannotTakeAUsersIDOrAPrivilegedRole(t *testing.T) {
 	t.Run("a legacy row with an unlisted role can still be rotated and revoked", func(t *testing.T) {
 		c := clientWithScopes("legacy-role", []string{"user:read"})
 		if _, err := adminPool.Exec(ctx, `ALTER TABLE auth.clients DISABLE TRIGGER clients_identity_guard`); err != nil {
-			t.Fatalf("disable trigger to plant a pre-045 row: %v", err)
+			t.Fatalf("disable trigger to plant a pre-047 row: %v", err)
 		}
 		c.Role = "super_admin"
 		err := gateway.Create(ctx, c)

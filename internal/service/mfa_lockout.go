@@ -22,7 +22,7 @@ import (
 // 3.2.2 limits CONSECUTIVE failures, and a counter that expires cannot count
 // those.
 //
-// How it works. auth.mfa_lockouts (migration 047) holds one count per account
+// How it works. auth.mfa_lockouts (migration 049) holds one count per account
 // of consecutive failed TOTP, backup-code and email-code verifications. A
 // successful one of those clears it; time does not. Every mfaLockStep failures
 // the account's guessable second factors are locked for the next duration in
@@ -110,7 +110,7 @@ type SecondFactorLockState struct {
 
 // SetMFALockouts attaches the durable second-factor lockout store. Without one
 // the lock is off and only the expiring cache counters bound guessing, which is
-// the pre-047 behaviour; production wiring always passes one.
+// the pre-049 behaviour; production wiring always passes one.
 func (s *AuthService) SetMFALockouts(r repository.MFALockoutRepository) {
 	s.mfaLockouts = r
 }

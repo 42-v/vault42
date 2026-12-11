@@ -1,5 +1,5 @@
 -- ============================================================================
--- 045: a client row cannot stand in for a user, and vault_app cannot write roles
+-- 047: a client row cannot stand in for a user, and vault_app cannot write roles
 -- ============================================================================
 --
 -- 023 closed "vault_app writes itself a capability scope". It looked at
@@ -204,7 +204,7 @@ BEGIN
     FOR r IN
         SELECT c.id, c.name FROM auth.clients c JOIN auth.users u ON u.id = c.id
     LOOP
-        RAISE WARNING '045: client % (%) has the id of a user. Revoke it and review audit rows carrying that client_id.',
+        RAISE WARNING '047: client % (%) has the id of a user. Revoke it and review audit rows carrying that client_id.',
             r.id, r.name;
     END LOOP;
 
@@ -212,7 +212,7 @@ BEGIN
         SELECT c.id, c.name, c.role FROM auth.clients c
          WHERE NOT (c.role = ANY (auth.client_roles()))
     LOOP
-        RAISE WARNING '045: client % (%) has role %, which is outside auth.client_roles(). It is left as it is.',
+        RAISE WARNING '047: client % (%) has role %, which is outside auth.client_roles(). It is left as it is.',
             r.id, r.name, r.role;
     END LOOP;
 END $$;

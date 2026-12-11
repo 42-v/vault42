@@ -10,7 +10,7 @@ import (
 	"github.com/42-v/vault42/internal/revocation"
 )
 
-// Migration 046 against the real privilege model: both planes can stamp
+// Migration 048 against the real privilege model: both planes can stamp
 // sessions_valid_after, neither can choose what is stamped, and the value the
 // repository reads back refuses a token issued before it.
 func TestSessionsValidAfterIsStampedByBothPlanesAndChosenByNeither(t *testing.T) {

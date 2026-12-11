@@ -58,7 +58,7 @@ type ErasureService struct {
 	// every production call site to setting it.
 	loginCountries repository.LoginCountryRepository
 
-	// mfaLockouts is the durable second-factor failure count (migration 047),
+	// mfaLockouts is the durable second-factor failure count (migration 049),
 	// attached the same way. Nil skips the step.
 	mfaLockouts repository.MFALockoutRepository
 }

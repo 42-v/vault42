@@ -1,5 +1,5 @@
 -- ============================================================================
--- 048: vault_app cannot rewrite the boot-critical rows of auth.admin_config
+-- 050: vault_app cannot rewrite the boot-critical rows of auth.admin_config
 -- ============================================================================
 --
 -- auth.admin_config is one key/value table doing two jobs. It holds whatever an

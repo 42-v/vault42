@@ -1,6 +1,6 @@
 package integration_test
 
-// Migration 048, under the roles the services connect as.
+// Migration 050, under the roles the services connect as.
 //
 // 001 grants vault_app INSERT and UPDATE on the whole of auth.admin_config,
 // because the main binary writes admin_token_hash and claims the cross-plane
@@ -10,7 +10,7 @@ package integration_test
 // then exits on a fingerprint mismatch) or plant or blank
 // first_admin_bootstrapped_at (EnsureFirstAdmin's once-only marker).
 //
-// Like the 023 and 045 tests, these run against the real roles with the real
+// Like the 023 and 047 tests, these run against the real roles with the real
 // grants.
 
 import (

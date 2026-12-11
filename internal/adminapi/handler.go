@@ -657,7 +657,7 @@ func (h *Handler) RevokeAllSessions(w http.ResponseWriter, r *http.Request) {
 	// "All sessions" has to include the access tokens already issued, or the
 	// control ends every session's future and none of its present: each token
 	// kept working for the rest of its lifetime. That is one row now (migration
-	// 049), so it goes first: it cannot time out, and once it is written every
+	// 051), so it goes first: it cannot time out, and once it is written every
 	// access token is refused whatever happens to the refresh revocation.
 	// Each half's outcome is reported as it is, never as success it did not
 	// deliver, for the reason the nil check above gives (R5-AUTH-5).
@@ -665,7 +665,7 @@ func (h *Handler) RevokeAllSessions(w http.ResponseWriter, r *http.Request) {
 	// The refresh revocation runs whatever happened to the stamp. It does not
 	// depend on it, and it alone ends every session within one access-token
 	// lifetime. v2 skipped it when the stamp failed, so anything that broke
-	// only the new table (049 not yet applied, a missing grant, one failed
+	// only the new table (051 not yet applied, a missing grant, one failed
 	// statement) turned the kill switch into a no-op (R6 V2-5).
 	admin := GetAdmin(r.Context())
 	accessErr := h.users.InvalidateAllSessions(r.Context())
@@ -1124,7 +1124,7 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 // PUT and DELETE /admin/config/{key} used to accept any key that matched a
 // shape (PUT) or any string at all (DELETE), so a config:write session could do
 // all three. They are refused here before the allowlist is consulted, so an
-// operator-supplied allowlist cannot name them back in. Migration 048 holds the
+// operator-supplied allowlist cannot name them back in. Migration 050 holds the
 // same line against a direct write by vault_app.
 var internalConfigKeys = map[string]bool{
 	"admin_token_hash":        true,

@@ -78,7 +78,7 @@ func TestAdmitsRefusesEveryStateThatEndsAToken(t *testing.T) {
 }
 
 // The comparison is in whole seconds because iat is, and the revocation's own
-// second is refused whole: 046 stamps the start of the NEXT second, so a token
+// second is refused whole: 048 stamps the start of the NEXT second, so a token
 // minted at any point in the second of the sign-out predates the stamp. A
 // session that is refreshed on a timer must not be able to straddle it.
 func TestSessionEndedRefusesTheWholeSecondOfTheRevocation(t *testing.T) {

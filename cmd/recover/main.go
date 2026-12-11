@@ -125,7 +125,7 @@ type escrowedPayload struct {
 // because the sealing key is public (M-15). "legacy" means it was not bound.
 //
 // Attribution is the answer to "is this the erasure it claims to be":
-// "verified" only when the database records this escrow row as spent on the
+// "verified" only when the database records this escrow row as written by the
 // erasure of the user id inside it and that account is tombstoned;
 // "unverified" otherwise, with AttributionNote saying why. A restore driven off
 // this output has to be able to tell these apart without reading stderr, which
@@ -231,7 +231,7 @@ func run(args []string, stdout, stderr io.Writer, open escrowOpener) (code int) 
 	allowLegacy := fs.Bool("allow-legacy", true,
 		"read pre-binding escrow records, whose payload is not bound to its row (set false once none remain)")
 	requireVerified := fs.Bool("require-verified", false,
-		"drop records the database does not show as spent on the erasure of the account they name (attribution=unverified)")
+		"drop records the database does not show as written by the erasure of the account they name (attribution=unverified)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -573,7 +573,7 @@ type escrowLogRow struct {
 	reason    *string
 
 	// The M-15 cross-check, NULL when no claim names this row: the user id whose
-	// erasure spent it, and that account's deleted flag and email.
+	// erasure wrote it, and that account's deleted flag and email.
 	claimedFor     *string
 	subjectDeleted *bool
 	subjectEmail   *string
@@ -590,11 +590,11 @@ const (
 func attribute(row escrowLogRow, format vaultcrypto.RecoveryFormat, userID string) string {
 	switch {
 	case format != vaultcrypto.RecoveryFormatBound:
-		return "legacy record: not bound to its row and predates the erasure claim (migration 050)"
+		return "legacy record: not bound to its row and predates the erasure claim (migration 052)"
 	case row.claimedFor == nil:
-		return "no erasure spent this escrow row (written before migration 050, or inserted without an erasure)"
+		return "no erasure wrote this escrow row (written before migration 052, or inserted without an erasure)"
 	case !strings.EqualFold(*row.claimedFor, userID):
-		return "this escrow row was spent on the erasure of a different account than the one it names"
+		return "this escrow row was written by the erasure of a different account than the one it names"
 	case row.subjectDeleted == nil || !*row.subjectDeleted:
 		return "the account it names is not tombstoned"
 	case row.subjectEmail == nil || !strings.HasPrefix(strings.ToLower(*row.subjectEmail), "deleted-"+strings.ToLower(userID)+"@"):

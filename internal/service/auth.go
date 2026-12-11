@@ -217,7 +217,7 @@ type AuthService struct {
 	hibpEnabled        bool
 	hmacSecret         []byte
 	strictSessionLimit bool
-	// mfaLockouts is the durable second-factor failure count (migration 047).
+	// mfaLockouts is the durable second-factor failure count (migration 049).
 	// Nil leaves the durable lock off; see SetMFALockouts.
 	mfaLockouts repository.MFALockoutRepository
 

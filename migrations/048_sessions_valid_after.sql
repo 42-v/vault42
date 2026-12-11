@@ -1,5 +1,5 @@
 -- ============================================================================
--- 046: an account can say when its outstanding tokens stopped counting
+-- 048: an account can say when its outstanding tokens stopped counting
 -- ============================================================================
 --
 -- Every containment action this schema knows -- logout, sign out everywhere, a

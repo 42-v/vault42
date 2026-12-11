@@ -65,7 +65,7 @@ type Deps struct {
 	// directly from main; erasure needs it here.
 	LoginCountries repository.LoginCountryRepository
 
-	// MFALockouts is the durable second-factor failure count (migration 047).
+	// MFALockouts is the durable second-factor failure count (migration 049).
 	// As with LoginCountries, the auth service takes it directly from main and
 	// the erasure cascade needs it here.
 	MFALockouts repository.MFALockoutRepository

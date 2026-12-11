@@ -138,7 +138,7 @@ var erasureRegister = map[string]erasureEntry{
 		source:   "internal/repository/postgres/mfa_lockout.go",
 		proof:    "DELETE FROM auth.mfa_lockouts",
 		note: "the count of consecutive failed second-factor attempts and the lock derived " +
-			"from it (migration 047). No personal data beyond the user id it is keyed by",
+			"from it (migration 049). No personal data beyond the user id it is keyed by",
 	},
 	"auth.login_countries": {
 		erasedBy: "loginCountries.DeleteAllForUser",
@@ -192,12 +192,12 @@ var erasureRegister = map[string]erasureEntry{
 		note: "pseudonym, encrypted profile payload, deleted_at/deleted_by/reason (migration 007)",
 	},
 	"auth.erasure_escrow_claims": {
-		retained: "Written BY the erasure (migration 050): it records which escrow row was spent " +
-			"on the erasure of which account, so cmd/recover can tell a genuine record from a " +
+		retained: "Written BY the erasure (migration 052): it records which escrow row was written " +
+			"by the erasure of which account, so cmd/recover can tell a genuine record from a " +
 			"forged one (M-15). It holds two random UUIDs and a timestamp; the user id is the " +
 			"one the tombstoned auth.users row keeps on purpose, and nothing else about the " +
 			"person. Neither app role can write it except through the erasure function.",
-		note: "escrow_id, user_id, claimed_at (migration 050)",
+		note: "escrow_id, user_id, claimed_at (migration 052)",
 	},
 	"audit.audit_log": {
 		retained: "Art. 17(3): the security and abuse record a controller must keep, and the " +

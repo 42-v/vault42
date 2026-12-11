@@ -167,7 +167,7 @@ func FilterUserRoles(roles []string) []string {
 // vault-signed token: super_admin included. The user table has had
 // ReservedAdminRoles and the app_roles catalog for this; the client table had
 // nothing. Every writer in Go (the seed file, `vault add-client`,
-// POST /admin/clients) now checks this list, and migration 045 holds the same
+// POST /admin/clients) now checks this list, and migration 047 holds the same
 // one as auth.client_roles() for a writer that is not Go.
 // tests/spec/client_role_parity_test.go fails the build when the two differ.
 //

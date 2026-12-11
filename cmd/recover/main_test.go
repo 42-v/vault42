@@ -108,7 +108,7 @@ type escrowRow struct {
 	reason    *string
 
 	// The M-15 cross-check columns (LEFT JOINs, so NULL when no erasure claim
-	// names this row): the user id whose erasure spent it, and that account's
+	// names this row): the user id whose erasure wrote it, and that account's
 	// deleted flag and email.
 	claimedFor     *string
 	subjectDeleted *bool
@@ -326,7 +326,7 @@ func sealLegacy(t *testing.T, pub *rsa.PublicKey, plaintext []byte) []byte {
 // bound blob would be sealed to, plus the audit columns.
 func bareRow(email string) escrowRow {
 	by, reason := "admin:00000000-0000-0000-0000-000000000001", "user_request"
-	// A genuine erasure since migration 050: the escrow row was spent on the
+	// A genuine erasure since migration 052: the escrow row was written by the
 	// erasure of the account it names, and that account holds its tombstone.
 	uid, deleted := userIDFor(email), true
 	tomb := "deleted-" + uid + "@deleted.invalid"

@@ -9,7 +9,7 @@ import (
 	"github.com/42-v/vault42/internal/revocation"
 )
 
-// R5-AUTH-5 / migration 049: revoke-all is one row, not a lock on every
+// R5-AUTH-5 / migration 051: revoke-all is one row, not a lock on every
 // account. It must reach every account's lookup, must not wait for a row lock
 // a login holds on auth.users, and must leave a later per-account stamp alone.
 func TestRevokeAllIsOneRowAndReachesEveryAccount(t *testing.T) {

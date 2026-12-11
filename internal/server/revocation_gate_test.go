@@ -304,7 +304,7 @@ func TestSignOutEverywhereEndsTheTokenThatAskedForIt(t *testing.T) {
 			if id != claims.Subject {
 				t.Errorf("InvalidateSessions(%q), want %q", id, claims.Subject)
 			}
-			// What 046's trigger stores: the start of the next second.
+			// What 048's trigger stores: the start of the next second.
 			stamp := time.Now().Truncate(time.Second).Add(time.Second)
 			user.SessionsValidAfter = &stamp
 			return stamp, nil

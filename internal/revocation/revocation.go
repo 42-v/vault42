@@ -11,7 +11,7 @@
 // and the step-up window working for as long as their signatures did.
 //
 // The record is the row: auth.users carries deleted, banned, disabled,
-// locked_until and sessions_valid_after (migration 046), and auth.clients
+// locked_until and sessions_valid_after (migration 048), and auth.clients
 // carries active. This package reads them on behalf of the middleware, puts a
 // short-lived cache entry in front of the read so that the cost is one cache
 // GET per request rather than one query, and removes that entry when the web
@@ -106,7 +106,7 @@ func StateOf(u *model.User) AccountState {
 // It goes to the refused side. Anything holding a session can mint a fresh
 // access token whenever it likes, so "the tokens of that second survive" is not
 // a rounding error, it is a token that outlives the sign-out for whoever
-// refreshes on a timer. Migration 046 therefore stamps the START OF THE NEXT
+// refreshes on a timer. Migration 048 therefore stamps the START OF THE NEXT
 // second, and a token is refused when its iat is earlier: every token minted in
 // the revocation's own second, before it or after it.
 //
@@ -144,7 +144,7 @@ func (s AccountState) Admits(issuedAt, now time.Time) error {
 // encode renders a state as a cache value: a version, a flag per boolean, and
 // the two instants in Unix seconds, both rounded up so that a cached lock never
 // ends earlier than the stored one and a cached revocation never admits a token
-// the stored one refuses. (046 stores whole seconds, so for the revocation the
+// the stored one refuses. (048 stores whole seconds, so for the revocation the
 // rounding changes nothing unless a row was written some other way.)
 func (s AccountState) encode() string {
 	flag := func(b bool) byte {

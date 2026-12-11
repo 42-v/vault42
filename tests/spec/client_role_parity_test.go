@@ -5,7 +5,7 @@
 //
 //   - seed.ClientRoles (internal/seed/seed.go) is what the seed loader,
 //     `vault add-client` and POST /admin/clients check before writing a row.
-//   - auth.client_roles() (migration 045) is what the database checks when the
+//   - auth.client_roles() (migration 047) is what the database checks when the
 //     application role writes one without going through any of them.
 //
 // A name added to the Go list alone is refused by the trigger the first time a

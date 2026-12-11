@@ -1,5 +1,5 @@
 -- ============================================================================
--- 047: a durable count of consecutive failed second-factor attempts
+-- 049: a durable count of consecutive failed second-factor attempts
 -- ============================================================================
 --
 -- Every bound on second-factor guessing used to be a cache key with a TTL: five

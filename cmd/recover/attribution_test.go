@@ -25,7 +25,7 @@ func TestM15ForgedEscrowIsReportedUnverified(t *testing.T) {
 	unclaimed := forged
 	unclaimed.claimedFor, unclaimed.subjectDeleted, unclaimed.subjectEmail = nil, nil, nil
 
-	// Spent on somebody else's erasure: the attacker erased an account of its own
+	// Written by somebody else's erasure: the attacker erased an account of its own
 	// with this escrow row, which names the victim.
 	other := forged
 	otherID := userIDFor("attacker@evil.example")
@@ -41,8 +41,8 @@ func TestM15ForgedEscrowIsReportedUnverified(t *testing.T) {
 		row  escrowRow
 		note string
 	}{
-		{"no erasure spent it", unclaimed, "no erasure spent this escrow row"},
-		{"spent on another account", other, "different account"},
+		{"no erasure wrote it", unclaimed, "no erasure wrote this escrow row"},
+		{"written for another account", other, "different account"},
 		{"subject not tombstoned", live, "not tombstoned"},
 	}
 	for _, tc := range cases {

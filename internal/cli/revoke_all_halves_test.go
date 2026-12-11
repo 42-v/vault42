@@ -8,7 +8,7 @@ import (
 )
 
 // R6 V2-5. The CLI returned before RevokeAll when the access-token stamp
-// failed, so a missing migration 049 revoked nothing. Both halves now run and
+// failed, so a missing migration 051 revoked nothing. Both halves now run and
 // the error names which one failed.
 func TestRevokeAllSessions_RevokesRefreshTokensWhenTheStampFails(t *testing.T) {
 	c, _, users, tokens, _, token := setupAuthenticatedCLI(t)

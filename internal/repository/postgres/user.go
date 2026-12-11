@@ -415,13 +415,13 @@ func (r *UserRepo) VerifyEmailForPassword(ctx context.Context, id, passwordDiges
 }
 
 // effectiveSessionsValidAfter is the instant before which no token issued to
-// the account is honoured: its own stamp or the fleet-wide one (migration 049),
+// the account is honoured: its own stamp or the fleet-wide one (migration 051),
 // whichever is later. GREATEST ignores a NULL.
 const effectiveSessionsValidAfter = `GREATEST(sessions_valid_after, (SELECT valid_after FROM auth.global_session_epoch WHERE singleton))`
 
 // InvalidateSessions stamps sessions_valid_after, the instant before which no
 // access or 2fa_challenge token issued to the account is honoured (migration
-// 046). Logout, sign-out-everywhere, a password change or reset and the
+// 048). Logout, sign-out-everywhere, a password change or reset and the
 // operator's lock, ban and forced reset all call it, next to the refresh-token
 // revocation each of them already performed: that revocation ends the rows the
 // database holds, this ends the signed tokens it never saw.
@@ -431,7 +431,7 @@ const effectiveSessionsValidAfter = `GREATEST(sessions_valid_after, (SELECT vali
 // table and PostgreSQL checks the privilege against every target an UPDATE
 // names, so stamping updated_at here would fail the operator's ban with 42501.
 //
-// The value written is not what is stored. 046's trigger replaces it with the
+// The value written is not what is stored. 048's trigger replaces it with the
 // start of the database clock's next second, so the instant comes from one
 // clock whichever plane and whichever replica asked, and no caller of this role
 // can move it backwards. What was stored is returned: every token whose iat is
@@ -458,7 +458,7 @@ func (r *UserRepo) InvalidateSessions(ctx context.Context, id string) (time.Time
 // control, which revoked every refresh token and left every access token
 // working for the rest of its lifetime.
 //
-// It writes one row, auth.global_session_epoch (migration 049), which the
+// It writes one row, auth.global_session_epoch (migration 051), which the
 // account lookups fold into sessions_valid_after. It used to stamp every row
 // of auth.users in one statement, which at half a million accounts held a lock
 // on all of them for longer than the gateway's statement timeout and was then
@@ -469,7 +469,7 @@ func (r *UserRepo) InvalidateAllSessions(ctx context.Context) error {
 		return fmt.Errorf("invalidate all sessions: %w", err)
 	}
 	if tag.RowsAffected() != 1 {
-		return fmt.Errorf("invalidate all sessions: auth.global_session_epoch has no row (migration 049 not applied?)")
+		return fmt.Errorf("invalidate all sessions: auth.global_session_epoch has no row (migration 051 not applied?)")
 	}
 	return nil
 }

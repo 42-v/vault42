@@ -108,7 +108,7 @@ internal/
     revocation.go            ActiveAccount: refuses a token whose account is erased,
                              banned, disabled, locked, or signed out since the
                              token was issued (sessions_valid_after, migration
-                             046), and any subject that is not a user. On every
+                             048), and any subject that is not a user. On every
                              user route, through a 10-second cache entry.
                              ActiveClient: the same for a revoked client on
                              /mint, /kms/unwrap and /service/documents. State

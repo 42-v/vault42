@@ -132,7 +132,7 @@ func (h *ClientHandler) Token(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The role is checked again here although every writer validates it and
-	// migration 045 refuses the reserved names in the table: rows written before
+	// migration 047 refuses the reserved names in the table: rows written before
 	// that migration are not re-examined by it, and this is the point at which
 	// the string becomes a signed claim. A reserved admin-tier name is dropped,
 	// as FilterUserRoles drops it from a user token, rather than refusing the

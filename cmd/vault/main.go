@@ -487,7 +487,7 @@ func main() {
 	authSvc.SetMailer(mailer)
 
 	authSvc.SetRateLimitRepo(rateLimitRepo)
-	// The durable count of consecutive second-factor failures (migration 047).
+	// The durable count of consecutive second-factor failures (migration 049).
 	mfaLockoutRepo := postgres.NewMFALockoutRepo(db)
 	authSvc.SetMFALockouts(mfaLockoutRepo)
 	authSvc.SetMaxSessionsPerUser(cfg.MaxSessionsPerUser)
