@@ -14,7 +14,7 @@
   "directDeps": 3,
   "transitiveDeps": 15,
   "totalTests": 6890,
-  "totalDeps": 129,
+  "totalDeps": 130,
   "languages": {
     "go": {
       "tests": 5192,
@@ -37,7 +37,7 @@
       "coverage": "100.00%",
       "coverageNum": 100.00,
       "lines": 2463,
-      "deps": 6,
+      "deps": 7,
       "transitiveDeps": 26
     }
   }

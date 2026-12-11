@@ -189,8 +189,15 @@ See `docs/UPGRADING.md` for what an operator, a client or an integrator can see.
   golangci-lint 2.15.0.
 * **`local-ci.sh --at-tag` wrote its scratch tag to the real repository** when
   run from a linked worktree, because `.git` is a file there. Fixed, with a test.
-* **Dependencies:** the golang builder image digest; cdproto 0.158.4 (browser
-  suite); the npm-dev group.
+* **Dependencies:** Go 1.27.5, for the seven standard-library advisories
+  govulncheck reports against 1.27.3 (GO-2026-6859, 7037, 7038, 7039, 7049,
+  7051, 7052: net/http, encoding/json, mime/multipart);
+  klauspost/compress 1.20.2 (CVE-2026-116591, an indirect module); cdproto
+  0.158.4 (browser suite); the npm-dev group, with cross-spawn, minimatch and ws
+  raised past their advisories. .NET: the Blazor package's ASP.NET Core
+  references move to 10.0.16 and IdentityModel to 8.25.0, and
+  `Vault42.AspNetCore` now names Microsoft.Bcl.Cryptography 10.0.16 itself,
+  because IdentityModel still resolves 10.0.2 (GHSA-jhxf-6qff-p2jg).
 * **`docs/admin-gateway.md`** matches the code's RBAC tiers, routes and
   allowlist, and a spec test holds it there.
 * **Tests that could not fail now can.** A mutation sweep found the TOTP seed could be stored in the

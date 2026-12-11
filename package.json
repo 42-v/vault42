@@ -9,7 +9,9 @@
   },
   "pnpm": {
     "overrides": {
-      "minimatch": ">=11.0.1 <12",
+      "minimatch": ">=11.0.7 <12",
+      "cross-spawn": ">=7.1.1 <8",
+      "ws": ">=8.23.0 <9",
       "ajv": ">=8.18.0",
       "eslint>ajv": "^6.12.6",
       "@eslint/eslintrc>ajv": "^6.12.6",

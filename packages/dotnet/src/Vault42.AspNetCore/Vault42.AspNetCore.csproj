@@ -42,8 +42,13 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.IdentityModel.Tokens" Version="8.23.0" />
-    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.23.0" />
+    <PackageReference Include="Microsoft.IdentityModel.Tokens" Version="8.25.0" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.25.0" />
+    <!-- Not used directly. Microsoft.IdentityModel.Tokens 8.25.0 still resolves
+         Microsoft.Bcl.Cryptography 10.0.2, which carries GHSA-jhxf-6qff-p2jg, and
+         the package would hand that floor to every application that installs it.
+         Drop this line once IdentityModel depends on a patched version itself. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 
 </Project>
