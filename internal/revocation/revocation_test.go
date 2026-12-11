@@ -314,4 +314,16 @@ func TestClientLookups(t *testing.T) {
 	if _, err := CachedClient(newCache(t), FreshClient(&stubClients{err: errors.New("db down")}))(ctx, "c"); err == nil {
 		t.Error("a database error was reported as a verdict")
 	}
+
+	// With no cache every lookup reads the row.
+	uncached := &stubClients{client: &model.Client{ID: "c", Active: true}}
+	lookup := CachedClient(nil, FreshClient(uncached))
+	for i := 0; i < 2; i++ {
+		if got, err := lookup(ctx, "c"); err != nil || !got {
+			t.Fatalf("uncached lookup = %v, %v; want the row's answer", got, err)
+		}
+	}
+	if uncached.reads != 2 {
+		t.Errorf("two uncached lookups read the row %d times, want 2", uncached.reads)
+	}
 }
