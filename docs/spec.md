@@ -324,9 +324,10 @@ The product is two binaries. `cmd/vault` serves the 62-route public API. `cmd/ad
 2. Server validates email format, enforces minimum password length (15 characters, NIST SP 800-63B Rev 4)
 3. If HIBP check is enabled (`VAULT_HIBP_CHECK=true`, default), password is checked against Have I Been Pwned via k-anonymity (only SHA-1 prefix sent)
 4. If email already exists, a `201 Created` response with `{"status": "verification_email_sent"}` is returned -- identical to the real success case, preventing user enumeration
+4b. If the existing account is still **pending** (address never verified, never signed in, not deleted, banned, disabled, imported or under a forced reset), the new registration replaces it: the earlier registrant's password, display name and locale are overwritten, its password history is cleared, its verification link is retired and a new one is mailed. Credentials set by someone who never proved the mailbox are never kept. The response is the same `201`
 5. Password is hashed with Argon2id (46 MiB, 1 iteration, 1 parallelism)
 6. User record created; password hash stored in password history
-7. Verification email sent asynchronously (token stored hashed in cache, 24h TTL)
+7. Verification email sent asynchronously (token stored hashed in cache, 24h TTL). Only the most recently mailed link for an account is honoured; issuing a new one retires the previous
 8. Response: `201 Created` with `{"status": "verification_email_sent", "message": "If this email is not already registered, a verification email has been sent."}`
 
 **Source:** `internal/service/auth.go` (Register), `internal/handler/auth.go` (Register)
@@ -345,7 +346,7 @@ The product is two binaries. `cmd/vault` serves the 62-route public API. `cmd/ad
 5. Email verification check -- unverified emails cannot log in (masked as `invalid_credentials`)
 6. Failed login counter reset on success
 7. Device fingerprint computed: `SHA256(len‖IP ‖ len‖User-Agent ‖ len‖Accept-Language ‖ len‖TLS-fingerprint)` -- length-prefixed (4-byte big-endian) to prevent separator collision attacks
-8. MFA check: if user has any verified 2FA methods (TOTP, WebAuthn, backup codes, email OTP):
+8. MFA check: if user has any verified 2FA methods (TOTP, WebAuthn, backup codes), or a mailed code is owed (section 4.5: MFA required, or the account's first login):
    - A `2fa_challenge` JWT (5-minute TTL) is issued instead of real tokens
    - Response includes `requires_2fa: true`, `challenge_token`, and `available_methods` (section 4.4 on naming)
 9. If no MFA: device record created/updated, access + refresh token pair issued
@@ -375,7 +376,7 @@ The product is two binaries. `cmd/vault` serves the 62-route public API. `cmd/ad
 2. Expiry checked (10-minute window)
 3. PKCE verifier retrieved atomically (`GetAndDelete` -- single-use, prevents race conditions)
 4. Authorization code exchanged for tokens with the verifier
-5. User info fetched from provider API
+5. User info: for a generic OIDC provider, from the `id_token` only (signature, `iss`, `aud`, `exp`, nonce, `iat` present and at most 2 minutes ahead, `azp` equal to this client when present and required when `aud` has several entries); a response without an `id_token` is `502 provider_error` (L-30). Other providers: fetched from the provider API
 6. Account linking:
    - Existing social account link found: use that user
    - Provider does not prove address ownership (no per-address signal, e.g. Facebook, or `email_verified:false`): a first-time sign-in is refused with a neutral `{origin}/oauth/callback#error=verification_required` redirect **before** any directory lookup -- no account created, no mail, and identical whether or not the address is registered (prevents mailbox squatting and directory enumeration)
@@ -428,13 +429,18 @@ The product is two binaries. `cmd/vault` serves the 62-route public API. `cmd/ad
 - Always returns `200 OK` with `"If that email exists, a reset link has been sent."` (prevents enumeration)
 - If user not found, a dummy Argon2id verification runs for constant timing
 - Token stored hashed in cache (1-hour TTL), email sent with reset link
+- An account has one live reset link: redemption honours only the token the account's reverse key (`pwreset_user:<id>`) names, so a link superseded by a later request, including one that raced it, is refused
 
 **Confirm:** `POST /auth/password/reset/confirm`
 
 - Token atomically retrieved and deleted (`GetAndDelete`) -- single-use
 - Password length validated
-- Password history checked (last 5 hashes)
+- Password history checked (last 5 hashes) and the new password must differ from the current one (`password_recently_used`)
 - New password hashed and stored; all refresh tokens revoked
+- Every reset link outstanding for the account stops working for the rest of its hour
+- The address is marked verified (following the link proves the mailbox), any outstanding verification link is retired and an unconfirmed TOTP setup is discarded
+- A second-factor lock is lifted, at most twice between successful second-factor verifications (section 4.6)
+- Rate limited on its own bucket (3 / hour / IP), separate from the request route
 
 **Source:** `internal/handler/password.go`
 
@@ -444,7 +450,8 @@ The product is two binaries. `cmd/vault` serves the 62-route public API. `cmd/ad
 
 - Requires `current_password` and `new_password`
 - Current password verified
-- New password checked against last 5 password history entries
+- New password checked against last 5 password history entries and against the current password
+- An unconfirmed TOTP setup is discarded
 - All refresh tokens revoked on success (forces re-login on all devices)
 
 **Source:** `internal/handler/password.go` (ChangePassword)
@@ -489,7 +496,7 @@ The response is built once at startup and is byte-identical for every caller: it
 configuration only, never on the requester. New capability fields are additive under section 0.3, so
 clients MUST ignore keys they do not know.
 
-**Source:** `internal/handler/capabilities.go`, `internal/server/server.go:320`
+**Source:** `internal/handler/capabilities.go`, `internal/server/server.go:326`
 
 ### 2.11 Generic OpenID Connect Providers
 
@@ -530,9 +537,13 @@ and are addressed by their key on `GET /auth/oauth2/callback/{provider}`.
   - `jti` -- unique token ID (UUID)
   - `roles` -- user roles array (e.g., `["user"]`)
   - `scopes` -- granted scopes (e.g., `["read", "write"]`)
-  - `client_id` -- requesting client (if applicable)
+  - `client_id` -- on a client-credentials token, the caller. On a user token, the client the
+    login request authenticated as, if it authenticated as one; never the request body's
+    `client_id` field on its own
   - `fingerprint` -- SHA256 hash of device fingerprint
-  - `token_type` -- `"Bearer"` or `"2fa_challenge"`
+  - `token_type` -- `"Bearer"` (user access token), `"2fa_challenge"`, `"client"`
+    (client-credentials token; `sub` is the client id) or `"mint"`. Every verifier, vault42's
+    own middleware included, accepts a named set and refuses a token with no `token_type`
   - `cnf.jkt` -- RFC 9449 confirmation thumbprint. Set on an access or challenge token when
     the issuing request presented a valid DPoP proof (`internal/service/token.go`). Absent on
     a token issued without a proof, on every refresh token, and on every token from
@@ -551,7 +562,7 @@ and are addressed by their key on `GET /auth/oauth2/callback/{provider}`.
 - **Single-use:** each use issues a new pair, old token marked `used = true`
 - **Family tracking:** each token belongs to a `family_id` (UUID). Replay of a used token revokes the entire family.
 - **Session limit:** new family creation is blocked when a user has `VAULT_MAX_SESSIONS_PER_USER` (default 10) active families. Returns `429 too_many_sessions`.
-  - **On a count-query error the behaviour is configurable and defaults to fail-open:** the login is allowed. `VAULT_STRICT_SESSION_LIMIT=true` (`internal/config/config.go:482`, `internal/service/auth.go:2460-2468`) makes it fail closed instead, rejecting the login and writing an audit event. Operators who treat the session cap as a control rather than a courtesy SHOULD set it; the default is the compatible one, because flipping it would turn a database blip into a service outage for an operator who set nothing.
+  - **On a count-query error the behaviour is configurable and defaults to fail-open:** the login is allowed. `VAULT_STRICT_SESSION_LIMIT=true` (`internal/config/config.go:489`, `internal/service/auth.go:2825-2833`) makes it fail closed instead, rejecting the login and writing an audit event. Operators who treat the session cap as a control rather than a courtesy SHOULD set it; the default is the compatible one, because flipping it would turn a database blip into a service outage for an operator who set nothing.
 - **Bound to device:** fingerprint hash stored alongside the token
 - **Cookie attributes:** `__Host-refresh_token`; `HttpOnly; Secure; SameSite=Strict; Path=/`
 - **Secure flag:** derived from `TLSEnabled` config, not profile name
@@ -720,13 +731,19 @@ rather than null on a non-MFA login. See section 16.1.
 
 ### 4.5 Email OTP (Fallback)
 
-When `VAULT_MFA_REQUIRED=true` but a user has no configured 2FA methods (no TOTP, no WebAuthn, no backup codes), the system falls back to email OTP:
+A mailed code completes a login in two cases, both only for an account with no enrolled factor (no TOTP, no WebAuthn, no backup codes):
+
+- `VAULT_MFA_REQUIRED=true`: every login.
+- `VAULT_MFA_REQUIRED=false`: the account's **first** login only (`last_login_at IS NULL`). Registration takes a password from whoever asks first, so until the mailbox has been proven at a login the password alone does not show that the person signing in is the one who followed the verification link (section 2.1).
 
 **Verify:** `POST /auth/2fa/email-otp/verify` (authenticated or challenge)
 
 - 6-digit numeric code sent to user's verified email address
 - Code cached with 5-minute TTL, single-use (`GetAndDelete`)
-- Shares the TOTP rate limiter (5 attempts / 5 min / IP)
+- The code is bound to the challenge that requested it (cache key `email_otp:<user>:<challenge jti>`). A code mailed for one login is refused on any other challenge token of the same account; each `resend` replaces the code for its own challenge only.
+- Shares the TOTP rate limiter (5 attempts / 5 min / IP) and the durable second-factor lock (section 4.6)
+
+**Assurance level.** A mailed code proves control of the mailbox, which is also what resets the password, so it is not an independent second factor. A login completed with a password (or a federated identity) and a mailed code is issued `acr: urn:vault42:aal:1` with `amr: ["pwd","otp"]` and no `mfa` entry. Only TOTP, WebAuthn or a backup code yields `urn:vault42:aal:2`. A relying party that requires `aal:2` therefore refuses users who have enrolled no factor, even when `VAULT_MFA_REQUIRED=true`.
 
 **Resend:** `POST /auth/2fa/email-otp/resend` (authenticated or challenge)
 
@@ -736,6 +753,25 @@ When `VAULT_MFA_REQUIRED=true` but a user has no configured 2FA methods (no TOTP
 **Template:** `email_otp` -- renders the 6-digit code with app branding.
 
 **Source:** `internal/handler/email_otp.go`
+
+### 4.6 Second-Factor Lock
+
+Failed second-factor attempts are counted per account in PostgreSQL (`auth.mfa_lockouts`, migration 047), not in the cache, so the count survives a restart, a cache flush and a change of source address.
+
+| Failed attempts since the last success | Effect |
+|---|---|
+| 10, 20, 30, 40 | Second factor refused for 15 min, 1 h, 4 h, 24 h: `429 second_factor_locked` with `Retry-After` |
+| 50 | Terminal: `403 second_factor_locked` until cleared |
+
+- **What counts:** a wrong TOTP code, backup code or mailed code, and a TOTP code presented on a login challenge for a secret that was never confirmed. Each of these needs a challenge token, which is issued only after the password has verified. A wrong password never advances the count, so knowing an address is not enough to lock its owner out of their second factor.
+- **What clears it:** a successful TOTP, backup-code or mailed-code verification; `POST /admin/users/{id}/unlock`; `POST /admin/users/{id}/reset-mfa`. A completed password reset lifts a lock at most twice between successful verifications, leaving 10 attempts before the terminal lock returns; after that only an operator clears it.
+- **WebAuthn** is exempt in both directions: an assertion cannot be guessed, so a passkey login is not refused by the lock and does not clear it.
+- The owner is mailed (`account_locked` template) when the count reaches 10 and 50, and a `login_failure` audit row with `reason: mfa_locked` is written at every step.
+- A lockout store that cannot be read is treated as a temporary lock.
+
+**TOTP enrolment.** `POST /auth/2fa/totp/setup` writes an unconfirmed secret and a `2fa_setup` audit row (`action: setup_started`). An unconfirmed secret is never accepted on a login challenge (`404 totp_not_setup`, counted as a failed attempt), expires 15 minutes after setup, is replaced by a new setup, and is discarded on logout, `DELETE /user/sessions`, a password change and a password reset.
+
+**Source:** `internal/service/mfa_lockout.go`, `internal/handler/mfa_helper.go`, `internal/handler/totp.go`
 
 ---
 
@@ -816,7 +852,10 @@ Seed files define clients and users declaratively. Seeding is idempotent -- exis
 - If client not found, a dummy hash computation runs (timing attack prevention)
 - If client found but inactive, password still verified before returning error (prevents timing-based enumeration of revoked clients)
 - Requested scopes intersected with client's allowed scopes
-- Returns access token with client's role and granted scopes
+- Returns an access token with `token_type: client`, `sub` = `client_id` = the client id, the
+  client's role and the granted scopes. No refresh token, no fingerprint. User routes refuse it
+- The role is one of `seed.ClientRoles` (`service`, `frontend`), checked by every writer and by
+  migration 045; an admin-tier name on a legacy row is not signed
 
 **Source:** `internal/handler/client.go`
 
@@ -892,9 +931,11 @@ trusts vault42's JWKS. The controls are:
   the wrong configuration gets copied.
 - **Its own scope.** `mint:token`, never `kms:unwrap`: a client authorized to unwrap an envelope
   must not thereby be authorized to forge a subject.
-- **A client-credential assertion in the handler.** `RequireScope` checks only the scopes array;
-  the handler additionally requires a non-empty `client_id` claim, because user tokens cannot carry
-  `mint:token` today only by accident of the issuance sites hardcoding their scopes.
+- **A client-credentials token, required at the route and again in the handler.** The route's
+  auth middleware (`middleware.AuthClient`) admits only `token_type: client`, ahead of the
+  client-keyed rate limiter and the scope gate; the handler repeats the test. `RequireScope`
+  checks only the scopes array, and a non-empty `client_id` is not the test either: a user
+  token can carry one.
 - **Structural rejection by vault42 itself.** The `token_type` claim is `mint`, which is outside the
   allow-list vault42's auth middleware accepts, and the audience is not vault42's. Either check
   alone stops a minted token at vault42's door; both are enforced. Without them a mint credential
@@ -1064,19 +1105,22 @@ Blob audit metadata records the blob id and a `named` flag, never the reference 
 
 ### 7.6 Account Erasure and Recovery Escrow
 
-**Endpoint:** `DELETE /user/account` (authenticated + password in body; mounted only when an
+**Endpoint:** `DELETE /user/account` (authenticated + step-up + password in body; mounted only when an
 account-recovery repository is wired)
 
 Self-service erasure under GDPR Article 17. This is the most destructive endpoint in the product: it
 is irreversible from the service's own side, and the only route back is an offline key the server
 does not hold.
 
-**Authorization.** Bearer token **and** the current password re-submitted in the request body. A
-stolen access token alone cannot erase an account. The password is verified with Argon2id and an
+**Authorization.** Bearer token, an open step-up window (`POST /auth/confirm`, as on every other
+destructive route) **and** the current password re-submitted in the request body. A
+stolen access token alone cannot erase an account. Wrong passwords are counted against the same
+per-account lockout as `POST /auth/confirm` (5 in 15 minutes), so the route is not a second
+guessing budget. The password is verified with Argon2id and an
 overloaded semaphore surfaces as `503 server_busy` rather than a wrong-password error, so the
 failure modes stay indistinguishable from the ordinary login paths.
 
-**Rate limit:** 3 per hour per IP, **fail closed** -- a cache outage rejects with 503 rather than
+**Rate limit:** 3 per hour per IP and 5 per 15 minutes per user (`pwconfirm`), both **fail closed** -- a cache outage rejects with 503 rather than
 degrading to a per-pod counter that would multiply the effective limit across replicas.
 
 **Order of operations** (`internal/service/erasure.go`). The cascade spans nine stores against a
@@ -1116,6 +1160,16 @@ is why it needs no HMAC secret to do so.
 Records written before the binding existed remain readable, are labelled `escrow_format: "legacy"` in the
 recovery output, and are reported on stderr as unverified attributions. `cmd/recover --allow-legacy=false`
 refuses them; once the retention horizon has aged the last of them out, that read path can be removed.
+
+**Attribution (M-15).** The binding is not origin authentication: the sealing key is public and every
+vault pod holds it, so anything able to INSERT into the table can seal a `bound` record naming any user id
+with any email and roles. Each output line therefore also carries `attribution`: `verified` only when
+`auth.erasure_escrow_claims` (migration 050) shows the row was spent on the erasure of the user id the
+payload names and that account is tombstoned, `unverified` otherwise with `attribution_note` giving the
+reason (every legacy record and every record written before 050 is unverified). `--require-verified` drops
+unverified records. A holder of `vault_app` at erasure time can still seal false contents for the account
+it erases; the tool cannot detect that, and says so. `cmd/recover` now needs SELECT on
+`auth.erasure_escrow_claims` and `auth.users` as well as the escrow table (the migration role has all three).
 
 **Retention.** The escrow log is exempt from the erasure cascade by construction, so it is bounded
 by time instead (Article 5(1)(e)). `VAULT_RECOVERY_RETENTION_DAYS` sets the horizon and
@@ -1227,12 +1281,11 @@ not consume a document slot it already holds.
 **Access control:**
 
 - `svcdoc:write` on `PUT` and `DELETE`, `svcdoc:read` on both `GET`s, via `middleware.RequireScope`
-- Every handler additionally asserts a non-empty `client_id` claim. `RequireScope` checks only the
-  scopes array, and a user token can never carry a `svcdoc` scope today only because every
-  user-token issuance site hardcodes `["read","write"]`. That is an accident of the current code and
-  not an invariant: a change to user-scope issuance would otherwise silently open a service-owned
-  store to end-user tokens. The ownership axis of this store is the client id, so the handler
-  asserts it directly. It is also why a minted token (section 6.5) carries no `client_id`
+- The routes take a client-credentials token (`token_type: client`) and no other kind: the auth
+  middleware refuses anything else before the client-keyed limiter runs, and every handler
+  repeats the test. `RequireScope` checks only the scopes array, and a `client_id` claim alone
+  proves nothing, since a user token can carry one. The ownership axis of this store is the
+  client id of a client-credentials token. It is also why a minted token (section 6.5) carries no `client_id`
 - A document owned by another client that is not shared is reported as **absent, never forbidden**.
   The alternative turns the store into an oracle for "does service X hold a record at key K about
   user U", which is exactly the question the pseudonymised subject exists to make unanswerable. An
@@ -1283,7 +1336,7 @@ material.
 | `GET /auth/oauth2/callback/{provider}` | 10 | 1 min | IP | In-memory fallback |
 | `POST /auth/register` | 3 | 1 hour | IP | Closed |
 | `POST /auth/password/reset` | 3 | 1 hour | IP | Closed |
-| `POST /auth/password/reset/confirm` | 3 | 1 hour | IP | Closed |
+| `POST /auth/password/reset/confirm` | 3 | 1 hour | IP (its own bucket, not shared with the request route) | Closed |
 | `DELETE /user/account` | 3 | 1 hour | IP | Closed |
 | `POST /auth/2fa/totp/verify` | 5 | 5 min | IP | Closed |
 | `POST /auth/2fa/backup-code/verify` | 5 | 5 min | IP | Closed |
@@ -1323,7 +1376,7 @@ state, `__Host-oauth_state`, single-use PKCE), so it no longer shares `loginRL`.
 sizing 429s or treating Redis down as "callbacks reject" is looking at the old limiter.
 
 `loginRL`, `registerRL` and `passwordResetRL` also carry a VPN/hosting/Tor weight of 3
-(`middleware.IPIntelWeight`, `internal/server/server.go:476`). A flagged address increments
+(`middleware.IPIntelWeight`, `internal/server/server.go:527`). A flagged address increments
 the shared bucket once but is compared at triple weight, so it meets the ordinary 429 sooner.
 It is never answered 403: this is scrutiny, not a VPN block. The OAuth callback is not weighted.
 The table is compiled into the binary (`VAULT_IPINTEL_DATA` can replace it). An unreadable
@@ -1332,7 +1385,7 @@ override or a failed load leaves an empty table and every address weighs 1.
 **"client_id (see below)"** marks the five routes configured with `handler.ClientRateLimitKey`,
 which buckets by the authenticated `client_id` and falls back to the source address only when the
 request carries no claims. Every one of those limiters is mounted **inside** `authMw`
-(`internal/server/server.go:697-706` for the document routes, `:768` for `/mint`), so the validated claims are in context when the key
+(`internal/server/server.go:799-808` for the document routes, `:847` for `/mint`), so the validated claims are in context when the key
 is computed and the client bucket is the one taken. The source-address fallback is therefore
 unreachable in practice: a claimless request is rejected by `authMw` before it reaches the limiter. A
 caller behind a single in-cluster pod thus gets its own budget per `client_id` rather than sharing
@@ -1368,7 +1421,16 @@ A limiter marked `FailClosed` does not take that fallback. It rejects with
 tradeoff is deliberate and asymmetric: an outage that degrades a read endpoint is a nuisance, while
 an outage that multiplies the brute-force budget by the replica count is a security regression.
 
-**Source:** `internal/middleware/ratelimit.go`
+**Cache unreachable at startup (M-22).** In the production profile a pod that cannot reach the
+shared cache at boot does not fall back to a per-process memory cache (which made every cache call
+succeed locally, so the fail-closed limiters counted per pod and never answered 503 while `/readyz`
+said ready). It runs on `cache.Pending`: every cache call fails until the cache is first reached
+(dialled again every 5 seconds), so the fail-closed limiters answer 503, and `/readyz` answers
+`503 {"status":"not_ready","cache":"unavailable"}`. Once reached, behaviour is as for any running
+pod: a later outage degrades (`cache=degraded`, still 200) and the fail-closed limiters answer 503.
+The dev, embedded and honeypot profiles keep the memory fallback, reported as `cache=degraded`.
+
+**Source:** `internal/middleware/ratelimit.go`, `internal/cache/pending.go`, `cmd/vault/main.go`
 
 ---
 
@@ -1396,6 +1458,7 @@ an outage that multiplies the brute-force budget by the replica count is a secur
 | `svcdoc_put` | `handler.AuditSvcDocPut` | Service document created or replaced (section 7.8) |
 | `svcdoc_get` | `handler.AuditSvcDocGet` | Service document read |
 | `svcdoc_delete` | `handler.AuditSvcDocDelete` | Service document deleted |
+| `email_override_refused` | `audit.EmailOverrideRefused` | Per-app email template override refused at send; built-in template sent (client_id is the app) |
 | `rate_limit` | `RateLimit` | Rate limit triggered |
 | `fingerprint_anomaly` | `FingerprintAnomaly` | Fingerprint mismatch on refresh |
 | `oauth2_authorize` | `OAuth2Authorize` | OAuth2 redirect initiated |
@@ -1410,6 +1473,7 @@ an outage that multiplies the brute-force budget by the replica count is a secur
 | `admin_session_revoke` | `AdminSessionRevoke` | Admin session revoked |
 | `admin_user_lock` | `AdminUserLock` | User locked by admin |
 | `admin_user_unlock` | `AdminUserUnlock` | User unlocked by admin |
+| `admin_user_mfa_reset` | `AdminUserMFAReset` | Every second factor of a user removed by admin (`POST /admin/users/{id}/reset-mfa`) |
 | `admin_user_delete` | `AdminUserDelete` | User deleted by admin |
 | `admin_user_ban` | `AdminUserBan` | User banned by admin, with the reason and whether live sessions were revoked |
 | `admin_user_unban` | `AdminUserUnban` | Ban lifted by admin, with the reason it was lifted |
@@ -2083,7 +2147,7 @@ Threat observation deployment. Extends production with auto-migration, embedded 
 
 ## 16. Endpoint Inventory
 
-**108 API routes: 62 on the main binary, 46 on the admin gateway.** This inventory is the complete
+**111 API routes: 63 on the main binary, 48 on the admin gateway.** This inventory is the complete
 set. `tests/spec/route_drift_test.go` parses `internal/server/server.go` and
 `internal/adminapi/router.go` with `go/ast` and fails the build if a route here does not exist, or
 if a route exists that is not here. Adding an endpoint without a row is not possible.
@@ -2104,7 +2168,7 @@ Normative for every endpoint in this inventory.
 - **List responses carry `{<collection>, total, limit, offset}`.** `total` is present even on an
   empty result, so a client never has to distinguish "no matches" from "this endpoint does not
   report a total". On the admin gateway `limit` defaults to 50 and is clamped to 100
-  (`internal/adminapi/handler.go:391-392`); an out-of-range or unparsable value falls back to the
+  (`internal/adminapi/handler.go:417-418`); an out-of-range or unparsable value falls back to the
   default rather than erroring. Unpaged collections on the main binary return the collection key
   alone; adding paging to them later is additive under section 0.3, precisely because the envelope
   key never changes.
@@ -2145,6 +2209,7 @@ probing.
 | `GET` | `/.well-known/openid-configuration` | None | -- | Always | Issuer metadata (20) |
 | `GET` | `/auth/oauth2/authorize` | None | 10/m IP | >= 1 OAuth or OIDC provider configured | Start a social login |
 | `GET` | `/auth/oauth2/callback/{provider}` | None | 10/m IP | >= 1 OAuth or OIDC provider configured | Provider redirect target |
+| `GET` | `/auth/oauth2/link/confirm` | None | 10/m IP (callback bucket) | >= 1 OAuth or OIDC provider configured | Confirm a mailed provider link to an existing account |
 | `POST` | `/auth/oauth2/exchange` | None | 10/m IP | >= 1 OAuth or OIDC provider configured | Exchange the one-time code for tokens |
 
 #### Main binary -- authenticated
@@ -2176,7 +2241,7 @@ probing.
 | `PATCH` | `/user/devices/{id}` | Bearer | -- | Always | Rename a device |
 | `DELETE` | `/user/devices/{id}` | Bearer | -- | Always | Remove a device and its tokens |
 | `POST` | `/user/password` | Bearer | 5/15m user | Always | Change the password |
-| `DELETE` | `/user/account` | Bearer + password in body | 3/h IP, fail-closed | Account-recovery repository wired | Self-service erasure with escrow (7.6) |
+| `DELETE` | `/user/account` | Bearer + step-up + password in body | 3/h IP, 5/15 min user, fail-closed | Account-recovery repository wired | Self-service erasure with escrow (7.6) |
 | `GET` | `/user/data-export` | Bearer | 5/m IP | Always | GDPR Art. 15/20 export (7.7) |
 | `GET` | `/user/social` | Bearer | -- | Always | List linked federated identities |
 | `DELETE` | `/user/social/{id}` | Bearer | 5/15m user | Always | Unlink a provider and its stored tokens |
@@ -2219,6 +2284,7 @@ role must hold. Section 21 describes the behaviour.
 | `POST` | `/admin/users/import` | Session | `users:import` | Always | Batch import, passwordless + `import_pending` |
 | `POST` | `/admin/users/{id}/lock` | Session | `users:lock` | Always | Lock an account |
 | `POST` | `/admin/users/{id}/unlock` | Session | `users:unlock` | Always | Unlock an account |
+| `POST` | `/admin/users/{id}/reset-mfa` | Session | `users:unenroll` | Always | Remove every second factor and the second-factor lock, revoking live sessions |
 | `PUT` | `/admin/users/{id}/roles` | Session | `users:roles` | Always | Replace a user's role set; refuses names outside the catalog |
 | `POST` | `/admin/users/{id}/require-password-reset` | Session | `users:reset` | Always | Force a password reset, revoking live sessions |
 | `POST` | `/admin/users/{id}/clear-password-reset` | Session | `users:reset` | Always | Withdraw a forced password reset |
@@ -2252,6 +2318,7 @@ role must hold. Section 21 describes the behaviour.
 | `GET` | `/admin/admins` | Session | `admins:manage` | Always | List admin accounts |
 | `POST` | `/admin/admins` | Session | `admins:create` | Always | Create an admin (20-char minimum password) |
 | `POST` | `/admin/admins/{id}/revoke` | Session | `admins:revoke` | Always | Revoke an admin; self-revocation refused |
+| `POST` | `/admin/admins/{id}/unlock` | Session | `admins:create` | Always | Clear an admin's login lock and failed-login count |
 
 <!-- END ROUTE INVENTORY -->
 
@@ -2603,7 +2670,7 @@ The following features match the original planning specification:
 | Fingerprint separator collision prevention not specified | Length-prefixed fields (4-byte big-endian length + data) | Prevents crafted field values from producing identical hashes |
 | Password confirmation for sensitive ops not in spec | `POST /auth/confirm` + `Confirmed` middleware with 5-minute window | Added for TOTP setup/disable, WebAuthn register/delete, backup code generation |
 | MFA challenge flow not detailed in spec | 2FA challenge token (5-min JWT with `token_type: "2fa_challenge"`) | Implemented as a distinct token type with separate middleware |
-| `rotate-jwks` listed as CLI command | `vault rotate-jwks --admin-token <token> --output <path>` writes a PKCS#1 RSA-2048 PEM (`BEGIN RSA PRIVATE KEY`, mode 0600, `O_EXCL`) and prints a random UUID. That UUID is not the kid JWKS will advertise (`KIDFromPublicKey` over PKIX DER). The file cannot be mounted as `SIGNING_KEY_FILE` (`LoadSigningKeyPEM` is PKCS#8 only). File-based keys come from `scripts/generate-secrets.sh`. Live rotation is `POST /admin/keys/rotate` or `VAULT_KEY_ROTATION_INTERVAL`. | SpecV0 implied an in-process rotate; the verb is offline PKCS#1 generation (`internal/cli/cli.go:363-400`). |
+| `rotate-jwks` listed as CLI command | `vault rotate-jwks --admin-token <token> --output <path>` writes a PKCS#1 RSA-2048 PEM (`BEGIN RSA PRIVATE KEY`, mode 0600, `O_EXCL`) and prints a random UUID. That UUID is not the kid JWKS will advertise (`KIDFromPublicKey` over PKIX DER). The file cannot be mounted as `SIGNING_KEY_FILE` (`LoadSigningKeyPEM` is PKCS#8 only). File-based keys come from `scripts/generate-secrets.sh`. Live rotation is `POST /admin/keys/rotate` or `VAULT_KEY_ROTATION_INTERVAL`. | SpecV0 implied an in-process rotate; the verb is offline PKCS#1 generation (`internal/cli/cli.go:382-419`). |
 | DPoP middleware listed in SpecV0 | Validator, wiring and issuance exist behind `VAULT_DPOP_ENABLED`. Access and challenge tokens issued with a proof carry `cnf.jkt`. Refresh tokens stay unbound; there is no `DPoP-Nonce` | Shipped control; the two remaining limits are excluded from the stability contract (section 0.6.2) |
 | Argon2id parameter bounds checking not specified | Parser rejects iterations > 10, parallelism > 4, memory > 128 MiB | Prevents DoS via crafted hashes |
 

@@ -31,6 +31,7 @@ import (
 	"github.com/42-v/vault42/internal/metrics"
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/repository"
+	"github.com/42-v/vault42/internal/revocation"
 	"github.com/42-v/vault42/internal/sanitize"
 	"github.com/42-v/vault42/internal/seed"
 	"github.com/42-v/vault42/internal/useragent"
@@ -216,6 +217,9 @@ type AuthService struct {
 	hibpEnabled        bool
 	hmacSecret         []byte
 	strictSessionLimit bool
+	// mfaLockouts is the durable second-factor failure count (migration 047).
+	// Nil leaves the durable lock off; see SetMFALockouts.
+	mfaLockouts repository.MFALockoutRepository
 
 	// lockoutCounterRefusedAt is the last instant a lockout counter could not be
 	// written, in Unix nanoseconds. Zero means never.
@@ -433,6 +437,16 @@ func (s *AuthService) effectiveRoles(ctx context.Context, roles []string) []stri
 	return out
 }
 
+// EffectiveRoles is effectiveRoles for an issuance path that lives outside this
+// package. The federated callback (internal/handler/oauth.go) signs its own
+// token pair and passed the literal ["user"] instead, so a role an admin had
+// taken away came back at every provider sign-in and one an admin had granted
+// went missing. Every path that signs a roles claim for a user computes it
+// here, from the row.
+func (s *AuthService) EffectiveRoles(ctx context.Context, roles []string) []string {
+	return s.effectiveRoles(ctx, roles)
+}
+
 // RegisterInput is the registration request payload.
 type RegisterInput struct {
 	Email       string `json:"email"`
@@ -467,6 +481,9 @@ func (s *AuthService) Register(ctx context.Context, input RegisterInput, ip stri
 	existing, err := s.users.GetByEmail(ctx, email)
 	if err != nil {
 		return nil, err
+	}
+	if pendingRegistration(existing) {
+		return s.replacePendingRegistration(ctx, existing, input, ip)
 	}
 	if existing != nil {
 		// Burn constant-time Argon2id to prevent timing-based user enumeration:
@@ -519,9 +536,156 @@ func (s *AuthService) Register(ctx context.Context, input RegisterInput, ip stri
 	s.auditLog.Log(ctx, audit.Registration, userID, "", ip, "", "", "", // #nosec G104 -- audit is best-effort, never blocks auth flow
 		map[string]interface{}{"email": maskEmail(email)})
 
-	s.SendSignupVerification(ctx, email, userID, sanitize.RedirectPath(input.RedirectTo))
+	s.sendPasswordSignupVerification(ctx, email, userID, hash, sanitize.RedirectPath(input.RedirectTo))
 
 	return &RegisterResult{UserID: userID, Email: email}, nil
+}
+
+// pendingRegistration reports whether a row is a signup nobody has completed:
+// the address was never verified and the account has never been signed in to.
+//
+// Such a row proves nothing about who created it. POST /auth/register takes
+// any address, so the password on it was chosen by whoever asked first, and
+// that need not be the person who reads the mailbox.
+//
+// The other states are excluded because each has an owner already. An import
+// is the operator's and is claimed through its own link; a forced reset, a
+// ban, a disable and an erasure are account states an unauthenticated caller
+// must not be able to write over by registering again.
+func pendingRegistration(u *model.User) bool {
+	return u != nil && !u.EmailVerified && u.LastLoginAt == nil &&
+		!u.Deleted && !u.Banned && !u.Disabled && !u.ImportPending && !u.MustResetPassword
+}
+
+// replacePendingRegistration handles a registration for an address whose only
+// row is a signup that was never verified.
+//
+// It used to be dropped: the caller got the 201 every registration gets, no
+// mail was sent and the password they chose was discarded. Whoever registered
+// an address first therefore owned its pending row. They could park the address
+// so its owner could never register it once the first link had expired, and if
+// the owner registered inside those 24 hours, the only verification mail in the
+// owner's inbox activated the first registrant's password, not the one the
+// owner had just typed.
+//
+// Now the newest registration replaces the pending one. The password, the
+// display name and the locale become this caller's, the earlier registrant's
+// password is removed from the history, the earlier verification link stops
+// working (sendVerificationEmail retires it) and a fresh link is mailed. Nothing
+// the earlier, unverified registrant set is kept.
+//
+// That does not make the newest registrant the owner either; nothing at this
+// point can. What it guarantees is that the owner can always get a working
+// link, and that the password on the row is never older than the link that
+// verifies it. Which password the row ends up with does not have to be trusted,
+// because a password set before verification cannot complete a login on its
+// own: see mailboxProofOwed.
+//
+// SECURITY INVARIANT (anti-enumeration, ASVS V2.1.1): the caller sees the 201
+// a new address and a taken address both get, and pays the same one Argon2id
+// operation they do.
+func (s *AuthService) replacePendingRegistration(ctx context.Context, existing *model.User, input RegisterInput, ip string) (*RegisterResult, error) {
+	hash, err := vaultcrypto.HashPassword(input.Password, s.pepper)
+	if err != nil {
+		return nil, err
+	}
+	// Conditional on the row still being pending, in the same statement: a
+	// verification that landed after Register read the row wins, and this
+	// registration becomes the taken-address case (R5-AUTH-4).
+	replaced, err := s.users.ReplacePendingPassword(ctx, existing.ID, hash)
+	if err != nil {
+		return nil, err
+	}
+	if !replaced {
+		return nil, ErrEmailTaken
+	}
+	existing.DisplayName = sanitize.String(input.DisplayName, 255)
+	existing.Locale = sanitize.Locale(input.Locale)
+	existing.AvatarURL = ""
+	if err := s.users.Update(ctx, existing); err != nil {
+		// The credential is the part that matters and it is already replaced;
+		// a stale display name must not fail the registration.
+		log.Printf("auth: failed to replace pending profile fields for %s: %v", existing.ID, err)
+	}
+
+	// The earlier registrant's hash leaves the history with it, so the reuse
+	// check cannot be used to learn what they chose and the owner is not
+	// refused a password a stranger happened to pick first.
+	if err := s.pwHistory.DeleteAllForUser(ctx, existing.ID); err != nil {
+		log.Printf("auth: failed to clear password history for %s: %v", existing.ID, err)
+	}
+	if histID, err := vaultcrypto.RandomUUID(); err != nil {
+		log.Printf("auth: failed to generate a history ID for the replaced registration: %v", err)
+	} else if err := s.pwHistory.Create(ctx, &model.PasswordHistory{
+		ID: histID, UserID: existing.ID, PasswordHash: hash, CreatedAt: time.Now(),
+	}); err != nil {
+		log.Printf("auth: failed to store password history: %v", err)
+	}
+
+	s.auditLog.Log(ctx, audit.Registration, existing.ID, "", ip, "", "", "", // #nosec G104 -- audit is best-effort, never blocks auth flow
+		map[string]interface{}{"action": "pending_registration_replaced", "email": maskEmail(existing.Email)})
+
+	s.sendPasswordSignupVerification(ctx, existing.Email, existing.ID, hash, sanitize.RedirectPath(input.RedirectTo))
+
+	return &RegisterResult{UserID: existing.ID, Email: existing.Email}, nil
+}
+
+// verifyTokenTTL is how long a signup verification link stays valid.
+const verifyTokenTTL = 24 * time.Hour
+
+// verifyTokenKey and verifyUserKey are the two cache keys behind a signup
+// verification link: the token's hash to the account it verifies, and the
+// account back to the one link currently valid for it.
+func verifyTokenKey(tokenHash string) string { return "verify:" + tokenHash }
+func verifyUserKey(userID string) string     { return "verify_user:" + userID }
+
+// PasswordDigest is what a verification link records about the password it
+// was minted for: a digest, so the cache never holds the hash itself.
+func PasswordDigest(passwordHash string) string { return vaultcrypto.SHA256Hex(passwordHash) }
+
+// VerificationLinkValue is the value stored under a link's token hash: the
+// account, and the digest of the password in force when the link was minted.
+func VerificationLinkValue(userID, passwordHash string) string {
+	return userID + "|" + PasswordDigest(passwordHash)
+}
+
+// ParseVerificationLinkValue reads VerificationLinkValue back. A link stored
+// before links were bound to a password carries the account alone; digest is
+// then empty and the caller verifies without the binding.
+func ParseVerificationLinkValue(v string) (userID, digest string) {
+	userID, digest, _ = strings.Cut(v, "|")
+	return userID, digest
+}
+
+// CurrentVerificationToken reports whether tokenHash is the verification link
+// currently valid for the account.
+//
+// SECURITY INVARIANT: one live verification link per account, and it is the
+// newest. Retiring the previous link when a new one is minted is a read and a
+// delete followed by two writes, so two registrations in flight together can
+// each leave a token behind. Only the one the reverse key names is honoured,
+// which makes the last write the winner whatever the interleaving was.
+//
+// A missing reverse key is accepted. A link mailed before this key existed has
+// none, and refusing it would strand every signup in flight across an upgrade;
+// any registration made since has written one.
+func CurrentVerificationToken(ctx context.Context, c cache.Cache, userID, tokenHash string) bool {
+	current, err := c.Get(ctx, verifyUserKey(userID))
+	if errors.Is(err, cache.ErrNotFound) || (err == nil && current == "") {
+		return true
+	}
+	return err == nil && vaultcrypto.SecureCompare(current, tokenHash)
+}
+
+// RetireVerificationToken drops the account's outstanding verification link,
+// once the address is verified or the link is otherwise spent.
+func RetireVerificationToken(ctx context.Context, c cache.Cache, userID string) {
+	if c == nil {
+		return
+	}
+	if oldHash, err := c.GetAndDelete(ctx, verifyUserKey(userID)); err == nil && oldHash != "" {
+		c.Delete(ctx, verifyTokenKey(oldHash)) // #nosec G104 -- best-effort invalidation
+	}
 }
 
 // SendSignupVerification mails a verification link for an account that was just
@@ -547,9 +711,39 @@ func (s *AuthService) SendSignupVerification(ctx context.Context, to, userID, re
 	deferwork.Go(func(ctx context.Context) { s.sendVerificationEmail(ctx, to, userID, app, redirectTo) })
 }
 
+// sendPasswordSignupVerification is SendSignupVerification for a password
+// registration: the link is bound to passwordHash, the hash this registration
+// has just written, computed here before the mail is deferred.
+//
+// The deferred mailer used to read the row when it ran. A replacement
+// registration that committed in between put the replacement's password digest
+// in the first registrant's link, and if that goroutine also ran last its link
+// was the current one and verified the account with the replacement's password
+// (R6 V2-9, the R5-AUTH-4 outcome). Bound to its own hash, a link whose
+// password has since been replaced verifies nothing.
+func (s *AuthService) sendPasswordSignupVerification(ctx context.Context, to, userID, passwordHash, redirectTo string) {
+	if s.cache == nil || s.emailSender == nil {
+		return
+	}
+	app := vaultemail.AppFromContext(ctx)
+	linkValue := VerificationLinkValue(userID, passwordHash)
+	deferwork.Go(func(ctx context.Context) {
+		s.sendVerificationEmailWithValue(ctx, to, userID, app, redirectTo, linkValue)
+	})
+}
+
 // sendVerificationEmail generates a verification token, stores it, and sends the
 // email. app is the white-label tenant slug (may be empty for global branding).
+// The link is bound to the password on the row when it runs; a password
+// registration binds it at registration time instead
+// (sendPasswordSignupVerification).
 func (s *AuthService) sendVerificationEmail(ctx context.Context, to, userID, app, redirectTo string) {
+	s.sendVerificationEmailWithValue(ctx, to, userID, app, redirectTo, "")
+}
+
+// sendVerificationEmailWithValue is sendVerificationEmail with the cache value
+// for the link already decided; empty means read the row now.
+func (s *AuthService) sendVerificationEmailWithValue(ctx context.Context, to, userID, app, redirectTo, linkValue string) {
 	token, err := vaultcrypto.RandomHex(32)
 	if err != nil {
 		log.Printf("auth: failed to generate verification token: %v", err)
@@ -558,8 +752,37 @@ func (s *AuthService) sendVerificationEmail(ctx context.Context, to, userID, app
 	}
 
 	tokenHash := vaultcrypto.SHA256Hex(token)
-	if err := s.cache.Set(ctx, "verify:"+tokenHash, userID, 24*time.Hour); err != nil {
+	// Retire the link this one supersedes, then record this one as current.
+	// handler.VerifyEmail honours only the current one, so the order of these
+	// writes against a concurrent registration's does not matter.
+	RetireVerificationToken(ctx, s.cache, userID)
+	// The link is bound to the password on the row now. A registration that
+	// replaces the password later makes this link verify nothing, even if it
+	// is clicked before the replacement's own link retires it (R5-AUTH-4).
+	// A row that cannot be read here leaves the link unbound, which is what
+	// every link was before: refusing to mail would strand the signup over a
+	// read the replacement path does not depend on. A password registration
+	// passes the binding in instead (sendPasswordSignupVerification).
+	if linkValue == "" {
+		linkValue = userID
+		if s.users != nil {
+			if user, err := s.users.GetByID(ctx, userID); err == nil && user != nil {
+				linkValue = VerificationLinkValue(userID, user.PasswordHash)
+			} else {
+				log.Printf("auth: verification link for %s minted unbound: account not readable: %v", userID, err)
+			}
+		}
+	}
+	if err := s.cache.Set(ctx, verifyTokenKey(tokenHash), linkValue, verifyTokenTTL); err != nil {
 		log.Printf("auth: failed to store verification token: %v", err)
+		s.auditVerificationNotSent(ctx, userID, to, "token_store_failed")
+		return
+	}
+	if err := s.cache.Set(ctx, verifyUserKey(userID), tokenHash, verifyTokenTTL); err != nil {
+		// Fail closed: a link nothing can retire is a link that outlives the
+		// registration that replaces it.
+		s.cache.Delete(ctx, verifyTokenKey(tokenHash)) // #nosec G104 -- best-effort cleanup
+		log.Printf("auth: failed to track verification token: %v", err)
 		s.auditVerificationNotSent(ctx, userID, to, "token_store_failed")
 		return
 	}
@@ -686,11 +909,27 @@ func (s *AuthService) sendResetLink(userID, emailAddr, app string, kind resetLin
 
 // LoginInput is the login request payload.
 type LoginInput struct {
-	Email       string `json:"email"`
-	Password    string `json:"password"` // #nosec G117 -- password field in request DTO, not stored
-	RememberMe  bool   `json:"remember_me"`
+	Email      string `json:"email"`
+	Password   string `json:"password"` // #nosec G117 -- password field in request DTO, not stored
+	RememberMe bool   `json:"remember_me"`
+	// ClientID is the client_id field of the request body. It is self-asserted
+	// text and the service does not read it: it is decoded so that a body
+	// naming it is still accepted, and the transport compares it with the
+	// client it authenticated. See VerifiedClientID.
 	ClientID    string `json:"client_id"`
 	Fingerprint vaultcrypto.FingerprintInput
+	// VerifiedClientID is the client this login is recorded and signed for: the
+	// client_id claim of the access token, the client_id of the refresh row and
+	// of the audit event. It is json:"-" and set by the transport only after it
+	// has verified that client's secret against auth.clients, like
+	// DiscloseStatus below. Empty for an ordinary first-party login.
+	//
+	// The claim used to be ClientID, the body field, verbatim. Any user could
+	// then sign any registered client's id into their own token, and code that
+	// reads the claim as "which service is calling" (the per-client rate
+	// limiters, the scope-refusal audit row) attributed the user's requests to
+	// that client.
+	VerifiedClientID string `json:"-"`
 	// DiscloseStatus permits the one refusal that is allowed to say why:
 	// ErrPasswordResetRequired instead of ErrInvalidCredentials on an account
 	// carrying must_reset_password. Nothing else about the login changes with
@@ -1054,22 +1293,30 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput, ip, ua string
 			if err != nil {
 				return nil, fmt.Errorf("issue 2FA challenge: %w", err)
 			}
-			s.auditLog.Log(ctx, audit.LoginSuccess, user.ID, input.ClientID, ip, ua, fp, "", // #nosec G104 -- audit is best-effort, never blocks auth flow
+			s.auditLog.Log(ctx, audit.LoginSuccess, user.ID, input.VerifiedClientID, ip, ua, fp, "", // #nosec G104 -- audit is best-effort, never blocks auth flow
 				map[string]interface{}{"mfa_required": true})
 			return &LoginResult{
 				Requires2FA:      true,
 				ChallengeToken:   challengePair,
 				AvailableMethods: status.Methods,
 			}, nil
-		} else if s.mfaSvc.IsRequired() {
-			// No MFA methods configured but MFA is required — email OTP fallback
-			deferwork.Go(func(context.Context) { s.sendEmailOTP(user.ID, user.Email, app) })
-			challengePair, err := s.tokenSvc.IssueChallengeToken(ctx, user.ID, fp, MethodPassword)
+		} else if s.mfaSvc.IsRequired() || s.mailboxProofOwed(user) {
+			// No MFA methods configured but MFA is required — email OTP fallback.
+			// The same step is owed once, whatever the MFA setting, by an account
+			// that has never completed a login: see mailboxProofOwed.
+			//
+			// The challenge is minted first because the code is bound to it: a
+			// code mailed for this login completes this login and no other.
+			challengePair, challengeID, err := s.tokenSvc.IssueChallenge(ctx, user.ID, fp, MethodPassword)
 			if err != nil {
 				return nil, fmt.Errorf("issue 2FA challenge: %w", err)
 			}
-			s.auditLog.Log(ctx, audit.LoginSuccess, user.ID, input.ClientID, ip, ua, fp, "", // #nosec G104 -- audit is best-effort, never blocks auth flow
-				map[string]interface{}{"mfa_required": true, "fallback": "email_otp"})
+			deferwork.Go(func(context.Context) { s.sendEmailOTP(user.ID, user.Email, app, challengeID) })
+			meta := map[string]interface{}{"mfa_required": true, "fallback": "email_otp"}
+			if !s.mfaSvc.IsRequired() {
+				meta = map[string]interface{}{"mfa_required": false, "fallback": "email_otp", "reason": "mailbox_proof"}
+			}
+			s.auditLog.Log(ctx, audit.LoginSuccess, user.ID, input.VerifiedClientID, ip, ua, fp, "", meta) // #nosec G104 -- audit is best-effort, never blocks auth flow
 			return &LoginResult{
 				Requires2FA:      true,
 				ChallengeToken:   challengePair,
@@ -1100,14 +1347,14 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput, ip, ua string
 	// says AAL1 and names the one factor it saw (OIDC Core §2).
 	pair, err := s.tokenSvc.IssueTokenPairWithAuth(
 		ctx, user.ID, jwtRoles, []string{"read", "write"},
-		input.ClientID, fp, "", input.RememberMe,
+		input.VerifiedClientID, fp, "", input.RememberMe,
 		NewAuthContext(time.Now(), []string{MethodPassword}, false),
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := s.storeRefreshToken(ctx, user.ID, input.ClientID, deviceID, fp, pair); err != nil {
+	if err := s.storeRefreshToken(ctx, user.ID, input.VerifiedClientID, deviceID, fp, pair); err != nil {
 		return nil, err
 	}
 
@@ -1120,7 +1367,7 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput, ip, ua string
 		s.metrics.RecordLoginSuccess()
 		s.metrics.RecordTokenIssued()
 	}
-	s.auditLog.Log(ctx, audit.LoginSuccess, user.ID, input.ClientID, ip, ua, fp, deviceID, nil) // #nosec G104 -- audit is best-effort, never blocks auth flow
+	s.auditLog.Log(ctx, audit.LoginSuccess, user.ID, input.VerifiedClientID, ip, ua, fp, deviceID, nil) // #nosec G104 -- audit is best-effort, never blocks auth flow
 
 	// New-location notice (AR-18): out of band, country granularity only, so it
 	// never blocks or fails the login.
@@ -1214,7 +1461,7 @@ func (s *AuthService) trapLogin(ctx context.Context, input LoginInput, email, ip
 			if err != nil {
 				return nil, fmt.Errorf("issue 2FA challenge: %w", err)
 			}
-			s.auditLog.Log(ctx, audit.LoginSuccess, sub, input.ClientID, ip, ua, fp, "", // #nosec G104 -- audit is best-effort, never blocks auth flow
+			s.auditLog.Log(ctx, audit.LoginSuccess, sub, input.VerifiedClientID, ip, ua, fp, "", // #nosec G104 -- audit is best-effort, never blocks auth flow
 				map[string]interface{}{"mfa_required": true})
 			return &LoginResult{
 				Requires2FA:      true,
@@ -1233,7 +1480,7 @@ func (s *AuthService) trapLogin(ctx context.Context, input LoginInput, email, ip
 
 	fakeJWT, err := honeypot.GenerateFakeJWTForIdentity(honeypot.TrapCaller{
 		Identity:    email,
-		ClientID:    input.ClientID,
+		ClientID:    input.VerifiedClientID,
 		Fingerprint: fp,
 	})
 	if err != nil {
@@ -1254,7 +1501,7 @@ func (s *AuthService) trapLogin(ctx context.Context, input LoginInput, email, ip
 		s.metrics.RecordLoginSuccess()
 		s.metrics.RecordTokenIssued()
 	}
-	s.auditLog.Log(ctx, audit.LoginSuccess, sub, input.ClientID, ip, ua, fp, "", nil) // #nosec G104 -- audit is best-effort, never blocks auth flow
+	s.auditLog.Log(ctx, audit.LoginSuccess, sub, input.VerifiedClientID, ip, ua, fp, "", nil) // #nosec G104 -- audit is best-effort, never blocks auth flow
 
 	return &LoginResult{
 		AccessToken:  fakeJWT,
@@ -1701,14 +1948,35 @@ func (s *AuthService) issueRotatedPair(ctx context.Context, stored *model.Refres
 	return pair, nil
 }
 
-// Logout revokes all refresh tokens for a user.
+// Logout revokes all refresh tokens for a user, and ends the access tokens,
+// 2fa_challenge tokens and step-up window issued before it.
+//
+// The second half is what it did not do. Revoking the refresh families stops a
+// session being rotated forward; the access token in hand kept working for the
+// rest of its lifetime, and with it a step-up window opened minutes earlier, so
+// a copied token outlived the logout its owner performed to be rid of it.
+// Either failure is returned: a caller told "logged out" must be.
 func (s *AuthService) Logout(ctx context.Context, userID, ip, ua string) error {
 	if err := s.tokens.RevokeAllForUser(ctx, userID); err != nil {
 		return err
 	}
+	if err := revocation.EndSessions(ctx, s.users, s.cache, userID); err != nil {
+		return err
+	}
+	// Signing out everywhere is what a user does when they think someone else
+	// has been in the account, so a TOTP setup that was started and never
+	// confirmed goes with the sessions: whoever started it may not be them.
+	s.mfaSvc.DiscardPendingTOTP(ctx, userID)
 	s.auditLog.Log(ctx, audit.TokenRevoke, userID, "", ip, ua, "", "", // #nosec G104 -- audit is best-effort, never blocks auth flow
 		map[string]interface{}{"reason": "logout"})
 	return nil
+}
+
+// DiscardPendingTOTP removes a TOTP setup that was started and never confirmed.
+// Exported for the transports that end sessions or replace the password without
+// going through Logout; a nil MFA service is a no-op.
+func (s *AuthService) DiscardPendingTOTP(ctx context.Context, userID string) {
+	s.mfaSvc.DiscardPendingTOTP(ctx, userID)
 }
 
 // RevokeAllTokensForUser nukes every active refresh-token family for the
@@ -1761,6 +2029,14 @@ func (s *AuthService) CompleteMFALogin(ctx context.Context, userID, fingerprint,
 	// The account-wide counter is left to expire: it exists to see the other
 	// sources still guessing, and one success must not erase them.
 	s.clearLockout(ctx, userID, ip)
+	// The durable count of consecutive second-factor failures ends with a
+	// success of the kind it counts. A WebAuthn assertion is not one: it was
+	// never guessable, the lock does not gate it, and letting it clear the
+	// count would hand whoever is guessing the account's TOTP a fresh budget
+	// every time the owner signs in with their passkey.
+	if completion.Method != MethodWebAuthn {
+		s.clearSecondFactorFailures(ctx, userID)
+	}
 	// Enforce session count limit (new family only)
 	if err := s.checkSessionLimit(ctx, userID); err != nil {
 		return nil, err
@@ -1848,16 +2124,60 @@ func (s *AuthService) CompleteMFALogin(ctx context.Context, userID, fingerprint,
 }
 
 // SendEmailOTP generates a 6-digit code, HMACs it, caches the signature, and sends the code via email.
-func (s *AuthService) SendEmailOTP(ctx context.Context, userID, emailAddr string) error {
-	return s.doSendEmailOTP(ctx, userID, emailAddr, vaultemail.AppFromContext(ctx))
+//
+// challengeID is the jti of the token the code is being requested with, and the
+// code is good for that token only. See emailOTPKey.
+func (s *AuthService) SendEmailOTP(ctx context.Context, userID, emailAddr, challengeID string) error {
+	return s.doSendEmailOTP(ctx, userID, emailAddr, vaultemail.AppFromContext(ctx), challengeID)
 }
 
 // sendEmailOTP is the fire-and-forget version called from the login flow goroutine.
-func (s *AuthService) sendEmailOTP(userID, emailAddr, app string) {
+func (s *AuthService) sendEmailOTP(userID, emailAddr, app, challengeID string) {
 	ctx := context.Background()
-	if err := s.doSendEmailOTP(ctx, userID, emailAddr, app); err != nil {
+	// No code while the second factor is locked (R5-AUTH-7): it could not be
+	// redeemed, and the resend route refuses for the same reason. Checked here,
+	// off the request path, so the login answer and its timing are unchanged.
+	if s.SecondFactorLock(ctx, userID).Locked {
+		return
+	}
+	if err := s.doSendEmailOTP(ctx, userID, emailAddr, app, challengeID); err != nil {
 		log.Printf("auth: failed to send email OTP to %s: %v", userID, err)
 	}
+}
+
+// emailOTPKey is where the signature of a mailed code is kept.
+//
+// SECURITY INVARIANT (ASVS V6.6.2): a mailed code completes the login it was
+// minted for and no other. The key used to be the user id alone, so any live
+// challenge for the account accepted a code mailed for a different login
+// attempt: a code read from the mailbox, a notification preview or a forwarded
+// message was good on a challenge its reader had minted themselves. The
+// challenge's jti in the key is the binding; the single-use record
+// CompleteMFALogin keeps for the same jti is a different property and never
+// provided it.
+func emailOTPKey(userID, challengeID string) string {
+	return "email_otp:" + userID + ":" + challengeID
+}
+
+// mailboxProofOwed reports whether a password login to this account has to be
+// completed with a mailed code even though MFA is not required.
+//
+// It is owed by an account that has never completed a login. Until then the
+// password on the row is whatever was typed into POST /auth/register, by
+// whoever typed it, and the address was verified by whoever clicked the link.
+// Nothing ties the two together: registering an address needs no access to it,
+// and the owner who clicks a verification link is confirming their address, not
+// a password they may never have seen. With VAULT_MFA_REQUIRED=true the mailed
+// code at every login is what ties them. With it off, the first registrant's
+// password signed straight in the moment the owner verified.
+//
+// So the first login proves both at once, the password and the mailbox, and
+// after that the password is the account holder's and the rule is spent.
+// last_login_at is the marker because Login and CompleteMFALogin are its only
+// writers. A deployment with no mail provider cannot verify an address by link
+// in the first place and is left as it was.
+func (s *AuthService) mailboxProofOwed(user *model.User) bool {
+	return user != nil && user.LastLoginAt == nil && s.cache != nil && s.emailSender != nil
 }
 
 // emailOTPAllowed reports whether email-OTP is a permitted second factor for
@@ -1876,10 +2196,28 @@ func (s *AuthService) emailOTPAllowed(ctx context.Context, userID string) bool {
 		return false
 	}
 	hasStrongMethod := status != nil && len(status.Methods) > 0
-	return !hasStrongMethod && s.mfaSvc.IsRequired()
+	if hasStrongMethod {
+		return false
+	}
+	if s.mfaSvc.IsRequired() {
+		return true
+	}
+	// MFA is optional: the code is accepted only as the one-time mailbox proof
+	// Login asks a never-signed-in account for.
+	if s.users == nil {
+		return false
+	}
+	user, err := s.users.GetByID(ctx, userID)
+	if err != nil {
+		return false
+	}
+	return s.mailboxProofOwed(user)
 }
 
-func (s *AuthService) doSendEmailOTP(ctx context.Context, userID, emailAddr, app string) error {
+func (s *AuthService) doSendEmailOTP(ctx context.Context, userID, emailAddr, app, challengeID string) error {
+	if challengeID == "" {
+		return ErrEmailOTPNotAllowed
+	}
 	if !s.emailOTPAllowed(ctx, userID) {
 		return ErrEmailOTPNotAllowed
 	}
@@ -1898,8 +2236,7 @@ func (s *AuthService) doSendEmailOTP(ctx context.Context, userID, emailAddr, app
 	code := fmt.Sprintf("%06d", binary.BigEndian.Uint32(b)%1000000)
 
 	sig := vaultcrypto.HMACSign([]byte(code), s.hmacSecret)
-	cacheKey := "email_otp:" + userID
-	if err := s.cache.Set(ctx, cacheKey, sig, 5*time.Minute); err != nil {
+	if err := s.cache.Set(ctx, emailOTPKey(userID, challengeID), sig, 5*time.Minute); err != nil {
 		return fmt.Errorf("cache OTP: %w", err)
 	}
 
@@ -1912,18 +2249,21 @@ func (s *AuthService) doSendEmailOTP(ctx context.Context, userID, emailAddr, app
 }
 
 // VerifyEmailOTP verifies a 6-digit email OTP code. Single-use via atomic GetAndDelete.
-func (s *AuthService) VerifyEmailOTP(ctx context.Context, userID, code string) error {
+//
+// challengeID is the jti of the token presenting the code. Only a code mailed
+// for that token is looked up, so a code minted for one login attempt cannot
+// complete another.
+func (s *AuthService) VerifyEmailOTP(ctx context.Context, userID, challengeID, code string) error {
 	// Defense-in-depth against MFA downgrade (audit H1): even if a code exists in
 	// the cache, refuse to accept email-OTP as a factor for a user who has a
 	// stronger enrolled method. Consume nothing on the gated path.
 	if !s.emailOTPAllowed(ctx, userID) {
 		return ErrInvalidCredentials
 	}
-	if s.cache == nil {
+	if s.cache == nil || challengeID == "" {
 		return ErrInvalidCredentials
 	}
-	cacheKey := "email_otp:" + userID
-	sig, err := s.cache.GetAndDelete(ctx, cacheKey)
+	sig, err := s.cache.GetAndDelete(ctx, emailOTPKey(userID, challengeID))
 	if err != nil || sig == "" {
 		return ErrInvalidCredentials
 	}
@@ -1978,7 +2318,7 @@ func (s *AuthService) findOrCreateDevice(ctx context.Context, userID, fp, ip, ua
 		}
 		return deviceID
 	}
-	if err := s.devices.UpdateLastSeen(ctx, device.ID, ip); err != nil {
+	if err := s.devices.UpdateLastSeen(ctx, device.ID, userID, ip); err != nil {
 		log.Printf("auth: failed to update device last seen: %v", err)
 	}
 	return device.ID
@@ -2320,11 +2660,36 @@ func (s *AuthService) MFAVerifyLocked(ctx context.Context, userID string) bool {
 // so password and MFA failures from one address still trip the same
 // lockoutThreshold within lockoutDuration. Reset on success via clearLockout in
 // CompleteMFALogin (audit H2).
+//
+// It also advances the durable count of consecutive second-factor failures
+// (mfa_lockout.go), which is the bound that does not lift on its own.
 func (s *AuthService) RecordMFAFailure(ctx context.Context, userID, ip, ua string) {
 	s.recordFailedAttempt(ctx, userID, ip)
 	if s.auditLog != nil {
 		s.auditLog.Log(ctx, audit.LoginFailure, userID, "", ip, ua, "", "", // #nosec G104 -- audit is best-effort
 			map[string]interface{}{"reason": "mfa_failed"})
+	}
+	s.recordSecondFactorFailure(ctx, userID, ip, ua)
+}
+
+// RecordSessionMFAFailure is RecordMFAFailure for a code presented with an
+// access token rather than a 2fa_challenge token: the temporary lockout and
+// the audit row, and not the durable second-factor count.
+//
+// The durable lock rests on "only someone who has just proven the password
+// can advance it", and that holds for the challenge token alone. The verify
+// routes also take an access token (TOTP enrolment confirms its secret with
+// one), so whoever held a copied access token could lock the owner's second
+// factor for fifteen minutes per token lifetime, and with a refresh cookie
+// keep it going to the terminal lock, without ever knowing the password
+// (R5-AUTH-3). Such a miss still counts toward the temporary account and
+// source lockout and the routes' own per-subject limiter, which lift on their
+// own, as before the durable lock existed.
+func (s *AuthService) RecordSessionMFAFailure(ctx context.Context, userID, ip, ua string) {
+	s.recordFailedAttempt(ctx, userID, ip)
+	if s.auditLog != nil {
+		s.auditLog.Log(ctx, audit.LoginFailure, userID, "", ip, ua, "", "", // #nosec G104 -- audit is best-effort
+			map[string]interface{}{"reason": "mfa_failed", "token_type": "access"})
 	}
 }
 

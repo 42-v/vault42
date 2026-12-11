@@ -7,7 +7,11 @@ package oauth2
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/42-v/vault42/internal/httputil"
 )
 
 // maxProviderResponse caps every response body this package reads.
@@ -18,6 +22,32 @@ import (
 // real token, profile or discovery document and far short of a response that
 // costs the auth service anything to drop.
 const maxProviderResponse = 1 << 20
+
+// errorBodyExcerpt bounds how much of a provider's error body an error carries.
+const errorBodyExcerpt = 256
+
+// bodyExcerpt renders a provider's response body for inclusion in an error.
+//
+// The token endpoint's refusal was formatted into the error with %s, a megabyte
+// of it, and the handler writes that error to the process log. The body is
+// chosen by whoever answers at the token endpoint, so a newline in it started a
+// record of the provider's own writing: a forged audit line, timestamp and
+// all, in the log an operator reads to find out what happened. What an
+// operator needs from the body is the provider's error code, which fits in the
+// first line of it. So: bounded, control characters neutralized by the same
+// rule every other logged value goes through, and quoted so that where the
+// provider's text ends is not the provider's to say.
+func bodyExcerpt(body []byte) string {
+	truncated := len(body) > errorBodyExcerpt
+	if truncated {
+		body = body[:errorBodyExcerpt]
+	}
+	out := strconv.Quote(httputil.SafeLogValue(strings.ToValidUTF8(string(body), "_")))
+	if truncated {
+		out += " (truncated)"
+	}
+	return out
+}
 
 // Provider defines the interface for OAuth2/OIDC providers. Implementations
 // must handle authorization URL construction, authorization code exchange,

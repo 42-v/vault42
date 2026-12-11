@@ -459,3 +459,29 @@ func scrape(t *testing.T, c *Collector) string {
 	}
 	return rec.Body.String()
 }
+
+// The two counters added for failures that had no signal at all: an audit
+// entry the store refused on a synchronous write, and a panic recovered on a
+// goroutine that serves no request.
+func TestAuditWriteFailureAndBackgroundPanicAreExposed(t *testing.T) {
+	for name, record := range map[string]func(){
+		"vault_audit_write_failures_total": RecordAuditWriteFailure,
+		"vault_background_panics_total":    RecordBackgroundPanic,
+	} {
+		before := renderCounter(t, name)
+		record()
+		record()
+		if got := renderCounter(t, name) - before; got != 2 {
+			t.Errorf("%s moved by %d, want 2", name, got)
+		}
+	}
+
+	c := NewCollector(func() int64 { return 0 }, func() int64 { return 0 }, func() int { return 1 })
+	rec := httptest.NewRecorder()
+	c.Handler()(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	for _, name := range []string{"vault_audit_write_failures_total", "vault_background_panics_total"} {
+		if !strings.Contains(rec.Body.String(), "# TYPE "+name+" counter") {
+			t.Errorf("%s carries no TYPE annotation", name)
+		}
+	}
+}

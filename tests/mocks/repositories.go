@@ -21,6 +21,7 @@ var (
 	_ repository.TOTPRepository            = (*MockTOTPRepo)(nil)
 	_ repository.WebAuthnRepository        = (*MockWebAuthnRepo)(nil)
 	_ repository.BackupCodeRepository      = (*MockBackupCodeRepo)(nil)
+	_ repository.MFALockoutRepository      = (*MockMFALockoutRepo)(nil)
 	_ repository.AuditRepository           = (*MockAuditRepo)(nil)
 	_ repository.SocialAccountRepository   = (*MockSocialAccountRepo)(nil)
 	_ repository.PasswordHistoryRepository = (*MockPasswordHistoryRepo)(nil)
@@ -36,27 +37,37 @@ var (
 // ---------------------------------------------------------------------------
 
 type MockUserRepo struct {
-	CreateFn               func(ctx context.Context, user *model.User) error
-	GetByIDFn              func(ctx context.Context, id string) (*model.User, error)
-	GetByEmailFn           func(ctx context.Context, email string) (*model.User, error)
-	UpdateFn               func(ctx context.Context, user *model.User) error
-	UpdatePasswordFn       func(ctx context.Context, id, passwordHash string) error
-	IncrementFailedLoginFn func(ctx context.Context, id string) error
-	ResetFailedLoginFn     func(ctx context.Context, id string) error
-	LockUntilFn            func(ctx context.Context, id string, until time.Time) error
-	UnlockFn               func(ctx context.Context, id string) error
-	VerifyEmailFn          func(ctx context.Context, id string) error
-	SetLastLoginFn         func(ctx context.Context, id string) error
-	CreateImportedFn       func(ctx context.Context, user *model.User) error
-	ClearImportPendingFn   func(ctx context.Context, id string) error
-	ClearMustResetPwFn     func(ctx context.Context, id string) error
-	SetMustResetPwFn       func(ctx context.Context, id string, required bool) error
-	SetBannedFn            func(ctx context.Context, id string, banned bool, reason string) error
-	SetRolesFn             func(ctx context.Context, id string, roles []string) error
-	SoftDeleteScrubFn      func(ctx context.Context, id, tombstoneEmail string) error
+	CreateFn                 func(ctx context.Context, user *model.User) error
+	GetByIDFn                func(ctx context.Context, id string) (*model.User, error)
+	GetByEmailFn             func(ctx context.Context, email string) (*model.User, error)
+	UpdateFn                 func(ctx context.Context, user *model.User) error
+	UpdatePasswordFn         func(ctx context.Context, id, passwordHash string) error
+	IncrementFailedLoginFn   func(ctx context.Context, id string) error
+	ResetFailedLoginFn       func(ctx context.Context, id string) error
+	LockUntilFn              func(ctx context.Context, id string, until time.Time) error
+	UnlockFn                 func(ctx context.Context, id string) error
+	VerifyEmailFn            func(ctx context.Context, id string) error
+	SetLastLoginFn           func(ctx context.Context, id string) error
+	CreateImportedFn         func(ctx context.Context, user *model.User) error
+	ClearImportPendingFn     func(ctx context.Context, id string) error
+	ClearMustResetPwFn       func(ctx context.Context, id string) error
+	SetMustResetPwFn         func(ctx context.Context, id string, required bool) error
+	SetBannedFn              func(ctx context.Context, id string, banned bool, reason string) error
+	InvalidateSessionsFn     func(ctx context.Context, id string) (time.Time, error)
+	ReplacePendingPasswordFn func(ctx context.Context, id, passwordHash string) (bool, error)
+	VerifyEmailForPasswordFn func(ctx context.Context, id, passwordDigest string) (bool, error)
+	InvalidateAllFn          func(ctx context.Context) error
+	SetRolesFn               func(ctx context.Context, id string, roles []string) error
+	SoftDeleteScrubFn        func(ctx context.Context, id, tombstoneEmail string) error
+	// SoftDeleteScrubEscrowFn, when set, wins over SoftDeleteScrubFn and also
+	// sees the escrow id the erasure passed (migration 050).
+	SoftDeleteScrubEscrowFn func(ctx context.Context, id, tombstoneEmail, escrowID string) error
 }
 
-func (m *MockUserRepo) SoftDeleteScrub(ctx context.Context, id, tombstoneEmail string) error {
+func (m *MockUserRepo) SoftDeleteScrub(ctx context.Context, id, tombstoneEmail, escrowID string) error {
+	if m.SoftDeleteScrubEscrowFn != nil {
+		return m.SoftDeleteScrubEscrowFn(ctx, id, tombstoneEmail, escrowID)
+	}
 	if m.SoftDeleteScrubFn != nil {
 		return m.SoftDeleteScrubFn(ctx, id, tombstoneEmail)
 	}
@@ -101,6 +112,20 @@ func (m *MockUserRepo) SetMustResetPassword(ctx context.Context, id string, requ
 func (m *MockUserRepo) SetBanned(ctx context.Context, id string, banned bool, reason string) error {
 	if m.SetBannedFn != nil {
 		return m.SetBannedFn(ctx, id, banned, reason)
+	}
+	return nil
+}
+
+func (m *MockUserRepo) InvalidateSessions(ctx context.Context, id string) (time.Time, error) {
+	if m.InvalidateSessionsFn != nil {
+		return m.InvalidateSessionsFn(ctx, id)
+	}
+	return time.Time{}, nil
+}
+
+func (m *MockUserRepo) InvalidateAllSessions(ctx context.Context) error {
+	if m.InvalidateAllFn != nil {
+		return m.InvalidateAllFn(ctx)
 	}
 	return nil
 }
@@ -173,6 +198,20 @@ func (m *MockUserRepo) Unlock(ctx context.Context, id string) error {
 		return m.UnlockFn(ctx, id)
 	}
 	return nil
+}
+
+func (m *MockUserRepo) ReplacePendingPassword(ctx context.Context, id, passwordHash string) (bool, error) {
+	if m.ReplacePendingPasswordFn != nil {
+		return m.ReplacePendingPasswordFn(ctx, id, passwordHash)
+	}
+	return true, m.UpdatePassword(ctx, id, passwordHash)
+}
+
+func (m *MockUserRepo) VerifyEmailForPassword(ctx context.Context, id, passwordDigest string) (bool, error) {
+	if m.VerifyEmailForPasswordFn != nil {
+		return m.VerifyEmailForPasswordFn(ctx, id, passwordDigest)
+	}
+	return true, m.VerifyEmail(ctx, id)
 }
 
 func (m *MockUserRepo) VerifyEmail(ctx context.Context, id string) error {
@@ -340,21 +379,21 @@ func (m *MockDeviceRepo) ListByUser(ctx context.Context, userID string) ([]*mode
 	return nil, nil
 }
 
-func (m *MockDeviceRepo) UpdateLastSeen(ctx context.Context, id string, ip string) error {
+func (m *MockDeviceRepo) UpdateLastSeen(ctx context.Context, id, _ string, ip string) error {
 	if m.UpdateLastSeenFn != nil {
 		return m.UpdateLastSeenFn(ctx, id, ip)
 	}
 	return nil
 }
 
-func (m *MockDeviceRepo) UpdateFriendlyName(ctx context.Context, id string, name string) error {
+func (m *MockDeviceRepo) UpdateFriendlyName(ctx context.Context, id, _ string, name string) error {
 	if m.UpdateFriendlyNameFn != nil {
 		return m.UpdateFriendlyNameFn(ctx, id, name)
 	}
 	return nil
 }
 
-func (m *MockDeviceRepo) Trust(ctx context.Context, id string, until time.Time) error {
+func (m *MockDeviceRepo) Trust(ctx context.Context, id, _ string, until time.Time) error {
 	if m.TrustFn != nil {
 		return m.TrustFn(ctx, id, until)
 	}
@@ -490,6 +529,20 @@ type MockTOTPRepo struct {
 	GetByUserIDFn    func(ctx context.Context, userID string) (*model.TOTPSecret, error)
 	MarkVerifiedFn   func(ctx context.Context, id string) error
 	DeleteByUserIDFn func(ctx context.Context, userID string) error
+	// DeleteUnverifiedByUserIDFn overrides the default, which emulates the
+	// store through the two hooks above: read the row, delete it if unverified.
+	DeleteUnverifiedByUserIDFn func(ctx context.Context, userID string) error
+}
+
+func (m *MockTOTPRepo) DeleteUnverifiedByUserID(ctx context.Context, userID string) error {
+	if m.DeleteUnverifiedByUserIDFn != nil {
+		return m.DeleteUnverifiedByUserIDFn(ctx, userID)
+	}
+	row, err := m.GetByUserID(ctx, userID)
+	if err != nil || row == nil || row.Verified {
+		return err
+	}
+	return m.DeleteByUserID(ctx, userID)
 }
 
 func (m *MockTOTPRepo) Create(ctx context.Context, secret *model.TOTPSecret) error {
@@ -593,6 +646,20 @@ type MockBackupCodeRepo struct {
 	MarkUsedFn         func(ctx context.Context, id string) (bool, error)
 	DeleteAllForUserFn func(ctx context.Context, userID string) error
 	PurgeAllForUserFn  func(ctx context.Context, userID string) error
+	// ReplaceAllForUserFn overrides the default, which runs the invalidate and
+	// insert hooks above in order so a test written against either still sees
+	// its call.
+	ReplaceAllForUserFn func(ctx context.Context, userID string, codes []*model.BackupCode) error
+}
+
+func (m *MockBackupCodeRepo) ReplaceAllForUser(ctx context.Context, userID string, codes []*model.BackupCode) error {
+	if m.ReplaceAllForUserFn != nil {
+		return m.ReplaceAllForUserFn(ctx, userID, codes)
+	}
+	if err := m.DeleteAllForUser(ctx, userID); err != nil {
+		return err
+	}
+	return m.CreateBatch(ctx, codes)
 }
 
 func (m *MockBackupCodeRepo) CreateBatch(ctx context.Context, codes []*model.BackupCode) error {
@@ -628,6 +695,87 @@ func (m *MockBackupCodeRepo) PurgeAllForUser(ctx context.Context, userID string)
 		return m.PurgeAllForUserFn(ctx, userID)
 	}
 	return nil
+}
+
+// ---------------------------------------------------------------------------
+// MockMFALockoutRepo
+// ---------------------------------------------------------------------------
+
+// MockMFALockoutRepo is an in-memory repository.MFALockoutRepository. Unlike
+// the hook-style mocks above it keeps state, because what the callers depend on
+// is the arithmetic across calls: a count that survives, a lock derived from
+// it, and an unlock that can be spent only so many times.
+type MockMFALockoutRepo struct {
+	mu   sync.Mutex
+	rows map[string]*model.MFALockout
+	// Err, when set, is returned by every method, to drive the fail-closed
+	// branches.
+	Err error
+}
+
+func (m *MockMFALockoutRepo) Get(_ context.Context, userID string) (*model.MFALockout, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return nil, m.Err
+	}
+	row, ok := m.rows[userID]
+	if !ok {
+		return nil, nil
+	}
+	cp := *row
+	return &cp, nil
+}
+
+func (m *MockMFALockoutRepo) RecordFailure(_ context.Context, userID string, now time.Time, lockFor func(int) time.Time) (*model.MFALockout, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return nil, m.Err
+	}
+	if m.rows == nil {
+		m.rows = map[string]*model.MFALockout{}
+	}
+	row, ok := m.rows[userID]
+	if !ok {
+		row = &model.MFALockout{UserID: userID}
+		m.rows[userID] = row
+	}
+	row.FailedCount++
+	row.UpdatedAt = now
+	if until := lockFor(row.FailedCount); !until.IsZero() {
+		row.LockedUntil = &until
+	}
+	cp := *row
+	return &cp, nil
+}
+
+func (m *MockMFALockoutRepo) Clear(_ context.Context, userID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return m.Err
+	}
+	delete(m.rows, userID)
+	return nil
+}
+
+func (m *MockMFALockoutRepo) ResetUnlock(_ context.Context, userID string, failedCount, maxUnlocks int) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return false, m.Err
+	}
+	row, ok := m.rows[userID]
+	if !ok || row.ResetUnlocks >= maxUnlocks {
+		return false, nil
+	}
+	row.LockedUntil = nil
+	if row.FailedCount > failedCount {
+		row.FailedCount = failedCount
+	}
+	row.ResetUnlocks++
+	return true, nil
 }
 
 // ---------------------------------------------------------------------------

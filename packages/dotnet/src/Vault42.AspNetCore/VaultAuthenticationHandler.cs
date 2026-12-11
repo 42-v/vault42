@@ -60,9 +60,12 @@ public class VaultAuthenticationHandler : AuthenticationHandler<VaultAuthenticat
     /// none of the <c>jku</c>, <c>x5u</c>, <c>x5c</c> or <c>jwk</c> headers, each of which would let
     /// a caller nominate its own verification key; it names a <c>kid</c> the JWKS manager knows; it
     /// verifies under RS256 alone against that key, with issuer, audience and lifetime checked and
-    /// 30 seconds of clock skew allowed; and its <c>token_type</c> claim is exactly <c>Bearer</c>,
-    /// which is what excludes the <c>2fa_challenge</c> token issued between the password step and
-    /// the second factor.</para>
+    /// 30 seconds of clock skew allowed; and its <c>token_type</c> claim is one this application
+    /// accepts. By default that is exactly <c>Bearer</c>, which is what excludes the
+    /// <c>2fa_challenge</c> token issued between the password step and the second factor, a
+    /// client-credentials token (<c>client</c>) and a minted assertion (<c>mint</c>). See
+    /// <see cref="VaultAuthenticationOptions.AcceptedTokenTypes"/> and
+    /// <see cref="VaultAuthenticationOptions.MintAudience"/> for the two opt-ins.</para>
     /// <para>Failure messages are deliberately uninformative. A validation failure surfaces as
     /// <c>invalid_token</c> whether the cause was expiry, a bad signature or the wrong issuer, and
     /// the specific reason is logged at debug rather than returned, so the response cannot be used
@@ -120,7 +123,7 @@ public class VaultAuthenticationHandler : AuthenticationHandler<VaultAuthenticat
             ValidateIssuer = true,
             ValidIssuer = Options.EffectiveIssuer,
             ValidateAudience = true,
-            ValidAudience = Options.EffectiveAudience,
+            ValidAudiences = AcceptedAudiences(),
             ValidateLifetime = true,
             RequireExpirationTime = true,
             ValidateIssuerSigningKey = true,
@@ -145,10 +148,10 @@ public class VaultAuthenticationHandler : AuthenticationHandler<VaultAuthenticat
             return AuthenticateResult.Fail("invalid_token");
         }
 
-        // CS-4: every Vault-issued access token carries token_type=Bearer,
-        // so a missing claim is rejected the same as a 2FA challenge token.
-        var tokenTypeClaim = principal.FindFirst(VaultClaimTypes.TokenType);
-        if (tokenTypeClaim is null || tokenTypeClaim.Value != "Bearer")
+        // CS-4: every Vault-issued token carries token_type, and it is the only thing that
+        // separates an access token from a 2FA challenge, a client-credentials token and a
+        // minted assertion, so a missing claim is rejected the same as an unaccepted one.
+        if (!TokenTypeIsAccepted(principal.FindFirst(VaultClaimTypes.TokenType)?.Value, jwt.Audiences))
             return AuthenticateResult.Fail("Invalid token type");
 
         // A token carrying cnf is sender-constrained (DPoP, RFC 9449): the server mints one
@@ -177,6 +180,41 @@ public class VaultAuthenticationHandler : AuthenticationHandler<VaultAuthenticat
             Scheme.Name);
 
         return AuthenticateResult.Success(ticket);
+    }
+
+    /// <summary>
+    /// The audiences signature validation admits: the Vault's own, and the mint audience when one
+    /// is configured. Which of the two a given token must carry is decided by its type in
+    /// <see cref="TokenTypeIsAccepted"/>.
+    /// </summary>
+    private string[] AcceptedAudiences() =>
+        string.IsNullOrEmpty(Options.MintAudience)
+            ? [Options.EffectiveAudience]
+            : [Options.EffectiveAudience, Options.MintAudience];
+
+    /// <summary>
+    /// Decides whether a validated token is of a kind this application accepts, and carries the
+    /// audience that kind is issued for.
+    /// </summary>
+    /// <remarks>
+    /// Type and audience are checked together because each kind has exactly one audience. A
+    /// minted token is issued for the mint audience and nothing else is; checking the two
+    /// separately would admit a token of one kind carrying the audience of the other, which the
+    /// server never issues and nothing here should accept.
+    /// </remarks>
+    private bool TokenTypeIsAccepted(string? tokenType, IEnumerable<string> audiences)
+    {
+        if (string.IsNullOrEmpty(tokenType) || tokenType == VaultTokenTypes.Challenge)
+            return false;
+
+        if (tokenType == VaultTokenTypes.Mint)
+        {
+            return !string.IsNullOrEmpty(Options.MintAudience)
+                && audiences.Contains(Options.MintAudience, StringComparer.Ordinal);
+        }
+
+        return Options.AcceptedTokenTypes.Contains(tokenType)
+            && audiences.Contains(Options.EffectiveAudience, StringComparer.Ordinal);
     }
 
     /// <summary>

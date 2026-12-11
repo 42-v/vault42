@@ -84,6 +84,13 @@ func (m *mockBackupCodeRepo) PurgeAllForUser(_ context.Context, userID string) e
 	return nil
 }
 
+func (m *mockBackupCodeRepo) ReplaceAllForUser(ctx context.Context, userID string, codes []*model.BackupCode) error {
+	if err := m.DeleteAllForUser(ctx, userID); err != nil {
+		return err
+	}
+	return m.CreateBatch(ctx, codes)
+}
+
 // Verify interface compliance at compile time.
 var _ repository.BackupCodeRepository = (*mockBackupCodeRepo)(nil)
 

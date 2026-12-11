@@ -172,6 +172,11 @@ func TestDivergentPlaneSecretsEraseNothingAndReportSuccess(t *testing.T) {
 	pool, _, cleanup := setupPostgres(t)
 	defer cleanup()
 	ctx := context.Background()
+	// crossPlaneErasure has no recovery key, so no escrow: the operator opt-out
+	// migration 050 requires for that (M-14).
+	if _, err := pool.Exec(ctx, `UPDATE auth.erasure_policy SET escrow_required = FALSE`); err != nil {
+		t.Fatalf("erasure policy opt-out: %v", err)
+	}
 
 	t.Run("planes agreeing: the cascade clears every subject-keyed store", func(t *testing.T) {
 		userID := crossPlaneFixture(t, pool, planeSecretA)

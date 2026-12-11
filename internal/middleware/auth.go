@@ -83,6 +83,25 @@ func AuthChallengeDynamic(keyProvider func() map[string]*rsa.PublicKey, issuer, 
 	return authWithTypes(keyProvider, issuer, audience, opts, "Bearer", "2fa_challenge")
 }
 
+// AuthClient validates JWT bearer tokens from the client-credentials grant
+// (token_type "client") and nothing else. Use it for the routes whose caller is
+// a service: POST /kms/unwrap, POST /mint and /service/documents.
+//
+// Requiring the type here, ahead of everything else in those chains, is what
+// makes claims.ClientID an authenticated value by the time a client-keyed rate
+// limiter or a scope-refusal audit row reads it. An end-user token is refused
+// before either runs, whatever its client_id claim says.
+// See Auth for which authentication schemes are accepted.
+func AuthClient(keys map[string]*rsa.PublicKey, issuer, audience string, opts ...AuthOption) func(http.Handler) http.Handler {
+	return authWithTypes(func() map[string]*rsa.PublicKey { return keys }, issuer, audience, opts, vaultcrypto.TokenTypeClient)
+}
+
+// AuthClientDynamic is AuthClient using a dynamic key provider.
+// See Auth for which authentication schemes are accepted.
+func AuthClientDynamic(keyProvider func() map[string]*rsa.PublicKey, issuer, audience string, opts ...AuthOption) func(http.Handler) http.Handler {
+	return authWithTypes(keyProvider, issuer, audience, opts, vaultcrypto.TokenTypeClient)
+}
+
 func authWithTypes(keyProvider func() map[string]*rsa.PublicKey, issuer, audience string, opts []AuthOption, allowedTypes ...string) func(http.Handler) http.Handler {
 	allowed := make(map[string]bool, len(allowedTypes))
 	for _, t := range allowedTypes {
@@ -133,12 +152,12 @@ func authWithTypes(keyProvider func() map[string]*rsa.PublicKey, issuer, audienc
 				return
 			}
 
-			// Reject tokens with types not in the allowed list
-			tt := claims.TokenType
-			if tt == "" {
-				tt = "Bearer" // backward compat: empty = Bearer
-			}
-			if !allowed[tt] {
+			// Reject tokens with types not in the allowed list. A token with no
+			// token_type is refused like any other unlisted type: every issuer
+			// in this tree stamps the claim, so an absent one is a token some
+			// path forgot to classify, and reading that as "access token" would
+			// make the least specific credential the most widely accepted one.
+			if !allowed[claims.TokenType] {
 				// §3.1 has no code for "right signature, wrong purpose", and
 				// invalid_token is the one that fits: the credential presented
 				// is not usable at this resource.
@@ -213,7 +232,7 @@ func RequireScope(scope string, opts ...ScopeOption) func(http.Handler) http.Han
 					return
 				}
 			}
-			o.recordRefusal(r, claims, scope)
+			o.recordRefusal(r, claims, "insufficient_scope", scope)
 			// RFC 6750 §3: insufficient_scope carries the scope the resource
 			// requires, so the client can ask for exactly it instead of
 			// guessing or re-authorizing for everything.
@@ -237,19 +256,26 @@ func RequireScope(scope string, opts ...ScopeOption) func(http.Handler) http.Han
 //
 // The error is discarded deliberately: the refusal has already been decided and
 // an audit store that is down must not turn a 403 into a 500.
-func (o scopeOptions) recordRefusal(r *http.Request, claims *vaultcrypto.VaultClaims, scope string) {
+//
+// scope is the scope a RequireScope refusal was about. ActiveClient records its
+// refusals through the same option and passes none, so the key is left out
+// rather than written empty.
+func (o scopeOptions) recordRefusal(r *http.Request, claims *vaultcrypto.VaultClaims, reason, scope string) {
 	if o.auditLog == nil {
 		return
 	}
+	meta := map[string]interface{}{
+		"success": false,
+		"reason":  reason,
+		"method":  r.Method,
+		"path":    r.URL.Path,
+	}
+	if scope != "" {
+		meta["scope"] = scope
+	}
 	// #nosec G104 -- audit is best-effort and must never change the decision
 	o.auditLog.Log(context.WithoutCancel(r.Context()), o.auditEvent, claims.Subject, claims.ClientID,
-		ClientIP(r), r.Header.Get("User-Agent"), "", "", map[string]interface{}{
-			"success": false,
-			"reason":  "insufficient_scope",
-			"scope":   scope,
-			"method":  r.Method,
-			"path":    r.URL.Path,
-		})
+		ClientIP(r), r.Header.Get("User-Agent"), "", "", meta)
 }
 
 // Confirmed checks that the user recently confirmed their password via POST /auth/confirm.

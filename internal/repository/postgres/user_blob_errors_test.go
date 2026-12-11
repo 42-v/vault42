@@ -59,7 +59,7 @@ func TestUserRepo_SurfacesDatabaseFailures(t *testing.T) {
 	if err := repo.Update(ctx, user); err == nil {
 		t.Error("Update reported success against an unreachable database")
 	}
-	if err := repo.SoftDeleteScrub(ctx, "u-1", "deleted-u-1@deleted.invalid"); err == nil {
+	if err := repo.SoftDeleteScrub(ctx, "u-1", "deleted-u-1@deleted.invalid", ""); err == nil {
 		t.Error("SoftDeleteScrub reported success — erasure would report an account scrubbed with its email still in the table")
 	}
 	if err := repo.UpdatePassword(ctx, "u-1", "$argon2id$new"); err == nil {

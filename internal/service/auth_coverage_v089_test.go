@@ -306,10 +306,10 @@ func TestSendEmailOTPFireAndForget_CachesAndSends(t *testing.T) {
 
 	// sendEmailOTP runs doSendEmailOTP synchronously in this caller (the
 	// goroutine is at the Login call-site, not inside the method).
-	svc.sendEmailOTP("user-otp", "otp@example.com", "")
+	svc.sendEmailOTP("user-otp", "otp@example.com", "", "challenge-1")
 
-	if gotKey != "email_otp:user-otp" {
-		t.Errorf("cache key = %q, want email_otp:user-otp", gotKey)
+	if gotKey != "email_otp:user-otp:challenge-1" {
+		t.Errorf("cache key = %q, want email_otp:user-otp:challenge-1", gotKey)
 	}
 	if gotVal == "" {
 		t.Error("cached OTP signature should be non-empty")
@@ -344,7 +344,7 @@ func TestSendEmailOTPFireAndForget_NotAllowedNoSend(t *testing.T) {
 		return nil
 	}
 
-	svc.sendEmailOTP("user-x", "x@example.com", "")
+	svc.sendEmailOTP("user-x", "x@example.com", "", "challenge-1")
 
 	if emailed {
 		t.Error("email-OTP must not be sent when not an allowed factor")

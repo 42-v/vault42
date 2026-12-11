@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -193,6 +194,11 @@ const (
 	// question asked of this row afterwards is never "what is it now", which
 	// the users table answers, but "who changed it and from what".
 	AdminUserRolesSet = "admin_user_roles_set"
+	// AdminUserMFAReset records an admin removing every second factor from a
+	// user account and clearing its second-factor lock. The metadata carries
+	// the operator's reason, which factors were removed and whether the
+	// account's live sessions were revoked; it never carries factor material.
+	AdminUserMFAReset = "admin_user_mfa_reset"
 	// AdminKeyRotate records an admin rotating a signing key.
 	AdminKeyRotate = "admin_key_rotate"
 	// AdminKeyRevoke records an admin revoking a signing key.
@@ -211,6 +217,9 @@ const (
 	AdminAccountRevoke = "admin_account_revoke"
 	// AdminLockout records an admin account being locked due to too many failed logins.
 	AdminLockout = "admin_lockout"
+	// AdminAccountUnlock records a super_admin lifting another admin account's
+	// failed-login lock (POST /admin/admins/{id}/unlock).
+	AdminAccountUnlock = "admin_account_unlock"
 	// AdminAuthzDenied records an admin-plane RBAC permission denial: an
 	// authenticated admin was refused a route because their role lacks the
 	// required permission. The decision is enforced regardless of this record;
@@ -224,6 +233,16 @@ const (
 	// enforced regardless of this record; the record is the trail a session
 	// replay or bogus-token probe leaves behind.
 	AdminSessionRejected = "admin_session_rejected"
+	// AdminRequest records that an authenticated, authorized admin was about
+	// to run a state-changing admin route. It is written before the handler,
+	// as a required entry, and the handler does not run unless it lands: that
+	// is what makes the mutating admin routes fail closed on the audit trail.
+	// The handler's own event -- admin_user_lock, admin_config_change and the
+	// rest -- still follows and still carries the detail, but it is written
+	// after the change has been made and cannot undo it, so on its own it is a
+	// record the store can decline. Metadata is the method, the path and the
+	// acting admin's role; never the body.
+	AdminRequest = "admin_request"
 
 	// SvcDocPut records a service document being created or replaced.
 	SvcDocPut = "svcdoc_put"
@@ -231,6 +250,11 @@ const (
 	SvcDocGet = "svcdoc_get"
 	// SvcDocDelete records a service document being deleted.
 	SvcDocDelete = "svcdoc_delete"
+	// EmailOverrideRefused records a per-app email template override that the
+	// send-time guard refused: the recipient got the built-in template, so the
+	// app's branding is not being sent. client_id carries the app slug and
+	// metadata the template name; there is no user and no message content.
+	EmailOverrideRefused = "email_override_refused"
 )
 
 // sensitiveKeys are metadata keys that must NEVER be stored.
@@ -298,6 +322,9 @@ type Logger struct {
 
 	quarantinedTotal atomic.Int64
 
+	// writeFailedTotal counts entries a synchronous insert did not land.
+	writeFailedTotal atomic.Int64
+
 	// detector raises operator-facing alerts from the events this logger
 	// records. Held atomically because Log reads it from every request
 	// goroutine while startup writes it once; nil is inert. See alerting.go.
@@ -309,6 +336,50 @@ type Logger struct {
 // instead of retried.
 func (l *Logger) QuarantinedTotal() int64 {
 	return l.quarantinedTotal.Load()
+}
+
+// WriteFailedTotal returns the number of entries a synchronous insert did not
+// land. Each one was reported to its caller as an error, and most callers
+// discard it.
+func (l *Logger) WriteFailedTotal() int64 {
+	return l.writeFailedTotal.Load()
+}
+
+// writeFailed makes a failed synchronous insert loud.
+//
+// Log returned the error and that was all: no line, no counter, and nearly
+// every call site discards the return value because auditing must not block
+// authentication. So the one place that knew a row was missing told nobody.
+// The error is quoted because the store's message can repeat a value the
+// caller sent.
+func (l *Logger) writeFailed(entry *model.AuditEntry, err error) {
+	l.writeFailedTotal.Add(1)
+	metrics.RecordAuditWriteFailure()
+	log.Printf("ERROR: audit: entry not written: id=%s type=%s: %q", entry.ID, entry.EventType, err.Error())
+}
+
+// requiredKey marks a context whose audit entry must be on disk before Log
+// returns.
+type requiredKey struct{}
+
+// Required returns a context that makes Log write its entry synchronously, in
+// either mode, and report whether it landed.
+//
+// It is for the caller that refuses to finish an action it cannot record:
+// POST /mint, POST /kms/unwrap and the mutating admin routes. Without it a
+// buffered logger answers nil for an entry it has only queued, so a caller
+// that checks the error is told nothing, and the entry can still be dropped at
+// the next flush. The decision travels in the context rather than in a second
+// method so that every emission still goes through Log, which is where the
+// scrubbing, the scoring and the alerting are, and where tests/spec looks for
+// the event vocabulary.
+func Required(ctx context.Context) context.Context {
+	return context.WithValue(ctx, requiredKey{}, true)
+}
+
+func isRequired(ctx context.Context) bool {
+	required, _ := ctx.Value(requiredKey{}).(bool)
+	return required
 }
 
 // isCriticalEvent returns true for security-critical event types that must
@@ -477,6 +548,15 @@ func (l *Logger) Log(ctx context.Context, eventType string, userID, clientID, ip
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
 	defer cancel()
 
+	if isRequired(ctx) {
+		// The caller withholds its response on this error. See Required.
+		if err := l.repo.Insert(writeCtx, entry); err != nil {
+			l.writeFailed(entry, err)
+			return fmt.Errorf("audit: required insert: %w", err)
+		}
+		return nil
+	}
+
 	if l.flushEvery > 0 && !l.isClosed() {
 		l.mu.Lock()
 		// Cap buffer to prevent unbounded memory growth under DoS.
@@ -487,7 +567,7 @@ func (l *Logger) Log(ctx context.Context, eventType string, userID, clientID, ip
 			// Critical security events are written synchronously even when buffer is full.
 			if isCriticalEvent(eventType) {
 				if err := l.repo.Insert(writeCtx, entry); err != nil {
-					log.Printf("WARNING: audit sync insert failed for critical event type=%s: %v", eventType, err)
+					l.writeFailed(entry, err)
 				}
 				return nil
 			}
@@ -506,13 +586,17 @@ func (l *Logger) Log(ctx context.Context, eventType string, userID, clientID, ip
 		l.afterCloseTotal.Add(1)
 		log.Printf("WARNING: audit entry written after Close (type=%s); inserting synchronously", eventType)
 		if err := l.repo.Insert(writeCtx, entry); err != nil {
-			log.Printf("WARNING: audit entry lost after Close (type=%s): %v", eventType, err)
+			l.writeFailed(entry, err)
 			return fmt.Errorf("audit: insert after close: %w", err)
 		}
 		return nil
 	}
 
-	return l.repo.Insert(writeCtx, entry)
+	if err := l.repo.Insert(writeCtx, entry); err != nil {
+		l.writeFailed(entry, err)
+		return err
+	}
+	return nil
 }
 
 // isClosed reports whether Close has run. The channel close is the
@@ -673,10 +757,34 @@ func (l *Logger) batchLoop() {
 			// a store that was rejecting every batch produced no signal at all.
 			// Flush puts the entries back, so this is a report rather than a
 			// loss, and it is the only place that report can come from.
-			if err := l.Flush(context.Background()); err != nil {
-				log.Printf("audit: flush failed, entries retained for the next attempt: %v", err)
-			}
+			l.flushTick()
 		}
+	}
+}
+
+// flushTick is one pass of the flush loop, and it does not let a panic out.
+//
+// The loop is the only thing that drains the buffer, and it runs on a goroutine
+// nothing recovers. A panic under Flush -- in the repository, the driver, or
+// the JSON encoding of one entry's metadata -- therefore ended the process, and
+// with it every buffered entry. Recovering here costs the entries that pass had
+// already taken out of the buffer, which are counted as dropped because that is
+// what they are, and keeps the loop for everything logged afterwards.
+func (l *Logger) flushTick() {
+	l.mu.Lock()
+	pending := len(l.buffer)
+	l.mu.Unlock()
+
+	defer func() {
+		if r := recover(); r != nil {
+			metrics.RecordBackgroundPanic()
+			l.droppedTotal.Add(int64(pending))
+			metrics.RecordAuditEventsDropped(int64(pending))
+			log.Printf("PANIC: audit: flush panicked, up to %d entries lost, loop continues: %v\n%s", pending, r, debug.Stack())
+		}
+	}()
+	if err := l.Flush(context.Background()); err != nil {
+		log.Printf("audit: flush failed, entries retained for the next attempt: %v", err)
 	}
 }
 

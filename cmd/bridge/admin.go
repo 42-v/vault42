@@ -13,6 +13,9 @@ import (
 type AdminHandler struct {
 	flags *FlagStore
 	token string
+	// scores is cleared for an address the operator unflags. nil in tests
+	// that build the handler on its own.
+	scores *ScoreMap
 }
 
 // NewAdminHandler creates admin handlers protected by a bearer token.
@@ -84,7 +87,7 @@ func (ah *AdminHandler) flagIP(w http.ResponseWriter, r *http.Request) {
 		req.Reason = "manual flag"
 	}
 
-	ah.flags.Flag(ip, req.Reason, 100)
+	ah.flags.FlagManual(ip, req.Reason)
 	log.Printf("bridge: admin flagged %s reason=%q", obfuscatedIP(ip), req.Reason)
 
 	w.Header().Set("Content-Type", "application/json")
@@ -109,6 +112,13 @@ func (ah *AdminHandler) unflagIP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The score goes with the flag, and goes even when there is no flag to
+	// remove. Left behind it sat at or above the threshold, so the next
+	// request that scored at all flagged the address again and the unflag
+	// lasted one request.
+	if ah.scores != nil {
+		ah.scores.Reset(sourceKey(req.IP))
+	}
 	if !ah.flags.Unflag(req.IP) {
 		http.Error(w, "ip not flagged", http.StatusNotFound)
 		return

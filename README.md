@@ -7,10 +7,10 @@ Vault42 issues its own tokens and is an OAuth2 *client* of other providers. It i
 <!-- badges -->
 | Go | Vue | C# | |
 |---|---|---|---|
-| ![Go](https://img.shields.io/badge/Go-1.27.3-00ADD8?style=flat&logo=go&logoColor=white) | ![Vue](https://img.shields.io/badge/Vue-3.5.44-4FC08D?style=flat&logo=vuedotjs&logoColor=white) | ![.NET](https://img.shields.io/badge/.NET-10.0-512BD4?style=flat&logo=dotnet&logoColor=white) | ![License](https://img.shields.io/badge/License-MIT-155724?style=flat&labelColor=000) |
+| ![Go](https://img.shields.io/badge/Go-1.27.4-00ADD8?style=flat&logo=go&logoColor=white) | ![Vue](https://img.shields.io/badge/Vue-3.5.44-4FC08D?style=flat&logo=vuedotjs&logoColor=white) | ![.NET](https://img.shields.io/badge/.NET-10.0-512BD4?style=flat&logo=dotnet&logoColor=white) | ![License](https://img.shields.io/badge/License-MIT-155724?style=flat&labelColor=000) |
 | ![Go Tests](https://img.shields.io/badge/Tests-5066-155724?style=flat&labelColor=000) | ![Vue Tests](https://img.shields.io/badge/Tests-1304-155724?style=flat&labelColor=000) | ![C# Tests](https://img.shields.io/badge/Tests-269-155724?style=flat&labelColor=000) | ![Total](https://img.shields.io/badge/Total-6639_tests-155724?style=flat&labelColor=000) |
 | ![Go Coverage](https://img.shields.io/badge/Coverage-100.00%25_reachable-155724?style=flat&labelColor=000) | ![Vue Coverage](https://img.shields.io/badge/Coverage-99.76%25-155724?style=flat&labelColor=000) | ![C# Coverage](https://img.shields.io/badge/Coverage-100.00%25-155724?style=flat&labelColor=000) | ![Locales](https://img.shields.io/badge/Locales-38-555?style=flat&labelColor=000) |
-| ![Go Lines](https://img.shields.io/badge/Lines-49991-555?style=flat&labelColor=000) | ![Vue Lines](https://img.shields.io/badge/Lines-7018-555?style=flat&labelColor=000) | ![C# Lines](https://img.shields.io/badge/Lines-2454-555?style=flat&labelColor=000) | ![Standards](https://img.shields.io/badge/Standards-11-555?style=flat&labelColor=000) |
+| ![Go Lines](https://img.shields.io/badge/Lines-56126-555?style=flat&labelColor=000) | ![Vue Lines](https://img.shields.io/badge/Lines-7018-555?style=flat&labelColor=000) | ![C# Lines](https://img.shields.io/badge/Lines-2613-555?style=flat&labelColor=000) | ![Standards](https://img.shields.io/badge/Standards-11-555?style=flat&labelColor=000) |
 | ![Go Deps](https://img.shields.io/badge/Deps-3-555?style=flat&labelColor=000) | ![Vue Deps](https://img.shields.io/badge/Deps-3-555?style=flat&labelColor=000) | ![C# Deps](https://img.shields.io/badge/Deps-6-555?style=flat&labelColor=000) | ![Requirements](https://img.shields.io/badge/Requirements-456-555?style=flat&labelColor=000) |
 | ![Go Transitive Deps](https://img.shields.io/badge/Transitive-15-555?style=flat&labelColor=000) | ![Vue Transitive Deps](https://img.shields.io/badge/Transitive-76-555?style=flat&labelColor=000) | ![C# Transitive Deps](https://img.shields.io/badge/Transitive-26-555?style=flat&labelColor=000) | ![Total Deps](https://img.shields.io/badge/Deps-129_total-555?style=flat&labelColor=000) |
 <!-- /badges -->
@@ -34,7 +34,10 @@ dotnet add package Vault42.AspNetCore --version 1.1.3
 dotnet add package Vault42.Blazor --version 1.1.3
 ```
 
-A default `helm install` renders, but it will not come up on its own: the Deployment mounts
+A bare `helm install` fails to render by design: name what is in front of the pod with
+`--set trustedProxies=<ingress CIDR>` (or `none` when clients connect directly; `none` is
+refused when the release renders an ingress, the bridge or a tunnel). With that set it
+renders, but it will not come up on its own: the Deployment mounts
 eight keys out of a Secret you supply and expects a PostgreSQL you already run, because the
 chart's bundled one is a development convenience and is off by default.
 [docs/deployment-guide.md](docs/deployment-guide.md) is the path from here to a running
@@ -231,7 +234,7 @@ Full index with one line on each document: [docs/README.md](docs/README.md).
 | [Specification](docs/spec.md) | Authoritative spec (verified against implementation) |
 | [Architecture](docs/architecture.md) | Auth flows, middleware chain, token architecture |
 | [Configuration](docs/config.md) | Every env var, profiles, `_FILE` convention, fail-closed overrides |
-| [API Reference](docs/api.md) | 108 endpoints, schemas, curl examples: 62 on the main server, 46 on the admin gateway |
+| [API Reference](docs/api.md) | 111 endpoints, schemas, curl examples: 63 on the main server, 48 on the admin gateway |
 | [Deployment Guide](docs/deployment-guide.md) | Kubernetes install, KMS root key, upgrades, backup |
 | [Admin Gateway](docs/admin-gateway.md) | mTLS admin plane, RBAC model, admin endpoints |
 | [Bridge Deployment](docs/bridge.md) | Honeypot bridge proxy |

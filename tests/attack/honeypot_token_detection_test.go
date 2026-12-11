@@ -247,7 +247,7 @@ func TestHoneypotToken_ClaimsLookRealistic(t *testing.T) {
 	// from every token the suite ever inspected while the deployment's trap
 	// always carries the attacker's own client id back to them.
 	if got, _ := claims["client_id"].(string); got != "acme-web" {
-		t.Errorf("trap token carries client_id %q, want the one the caller presented", got)
+		t.Errorf("trap token carries client_id %q, want the one the caller authenticated as", got)
 	}
 
 	// Should have roles (to look like a real vault token)
@@ -547,6 +547,9 @@ func hpTrapAccessToken(t *testing.T, d *hpDeps) string {
 	t.Helper()
 	res, err := d.svc.Login(context.Background(), service.LoginInput{
 		Email: hpTrapEmail, Password: "whatever", ClientID: "acme-web",
+		// What the transport sets for a login that authenticated as this client.
+		// A real token carries client_id for no other login, so the trap's must not either.
+		VerifiedClientID: "acme-web",
 	}, hpAttackerIP, hpUserAgent)
 	if err != nil {
 		t.Fatalf("trap login: %v", err)

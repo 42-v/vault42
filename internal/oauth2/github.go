@@ -89,7 +89,7 @@ func (g *GitHubProvider) Exchange(ctx context.Context, code, codeVerifier string
 
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxProviderResponse))
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("github exchange: HTTP %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("github exchange: HTTP %d: %s", resp.StatusCode, bodyExcerpt(body))
 	}
 
 	var result struct {

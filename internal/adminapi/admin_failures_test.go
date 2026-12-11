@@ -84,8 +84,9 @@ func TestCreateAdmin_WriteFailureIsNotReportedAsSuccess(t *testing.T) {
 	}
 }
 
-// admin_config holds the admin token hash among other things. A malformed body must be
-// rejected outright rather than writing a zero value over a live setting.
+// A malformed body must be rejected outright rather than writing a zero value over a
+// live setting. (The key used to be admin_token_hash; that one is now refused before the
+// body is read at all, see TestConfigWrite_InternalKeysAreRefused.)
 func TestUpdateConfig_MalformedBodyIsRejected(t *testing.T) {
 	repo := &mocks.MockAdminConfigRepo{
 		SetFn: func(context.Context, string, string) error {
@@ -95,8 +96,8 @@ func TestUpdateConfig_MalformedBodyIsRejected(t *testing.T) {
 	}
 	h := &Handler{adminConfig: repo, auditLog: audit.NewLogger(&mocks.MockAuditRepo{}, 0)}
 
-	req := httptest.NewRequest(http.MethodPut, "/admin/config/admin_token_hash", strings.NewReader("not json"))
-	req.SetPathValue("key", "admin_token_hash")
+	req := httptest.NewRequest(http.MethodPut, "/admin/config/ops.banner", strings.NewReader("not json"))
+	req.SetPathValue("key", "ops.banner")
 	rec := adminCtx(req)
 	w := httptest.NewRecorder()
 

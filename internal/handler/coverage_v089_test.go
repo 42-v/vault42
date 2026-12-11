@@ -97,7 +97,7 @@ func TestEmailOTPResend_Success_v089(t *testing.T) {
 	h := NewEmailOTPHandler(authSvc, users, false)
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/email-otp/resend", nil)
-	req = setAuthContext(req, "user-1")
+	req = setAuthContextWithJTI(req, "user-1", "chal-1")
 	rec := httptest.NewRecorder()
 
 	h.Resend(rec, req)
@@ -138,16 +138,18 @@ func TestEmailOTPResend_UserNotFound_v089(t *testing.T) {
 // Resend maps any SendEmailOTP failure to 500. With required=false the email-OTP
 // gate fails (ErrEmailOTPNotAllowed), exercising the internal_error branch.
 func TestEmailOTPResend_NotAllowed_v089(t *testing.T) {
+	lastLogin := time.Now().Add(-time.Hour)
 	users := &mocks.MockUserRepo{
 		GetByIDFn: func(_ context.Context, id string) (*model.User, error) {
-			return &model.User{ID: id, Email: "user@example.com"}, nil
+			// Has signed in before, so no one-time mailbox proof is owed.
+			return &model.User{ID: id, Email: "user@example.com", LastLoginAt: &lastLogin}, nil
 		},
 	}
 	authSvc := newTestEmailOTPAuthService(t, users, false, nil) // MFA not required => not allowed
 	h := NewEmailOTPHandler(authSvc, users, false)
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/email-otp/resend", nil)
-	req = setAuthContext(req, "user-1")
+	req = setAuthContextWithJTI(req, "user-1", "chal-1")
 	rec := httptest.NewRecorder()
 
 	h.Resend(rec, req)
@@ -173,7 +175,7 @@ func TestEmailOTPResend_SendFailure_v089(t *testing.T) {
 	h := NewEmailOTPHandler(authSvc, users, false)
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/email-otp/resend", nil)
-	req = setAuthContext(req, "user-1")
+	req = setAuthContextWithJTI(req, "user-1", "chal-1")
 	rec := httptest.NewRecorder()
 
 	h.Resend(rec, req)

@@ -38,7 +38,7 @@ func withKMSClaims(req *http.Request, scopes []string) *http.Request {
 		RegisteredClaims: vjwt.RegisteredClaims{Subject: "life42-gateway"},
 		ClientID:         "life42-gateway",
 		Scopes:           scopes,
-		TokenType:        "Bearer",
+		TokenType:        vaultcrypto.TokenTypeClient,
 	}
 	return req.WithContext(context.WithValue(req.Context(), middleware.ClaimsKey, claims))
 }

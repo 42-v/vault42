@@ -17,12 +17,14 @@ import (
 	"github.com/42-v/vault42/internal/cache"
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/dpop"
+	"github.com/42-v/vault42/internal/email"
 	"github.com/42-v/vault42/internal/httputil"
 	"github.com/42-v/vault42/internal/middleware"
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/oauth2"
 	"github.com/42-v/vault42/internal/repository"
 	"github.com/42-v/vault42/internal/sanitize"
+	"github.com/42-v/vault42/internal/seed"
 	"github.com/42-v/vault42/internal/service"
 )
 
@@ -40,6 +42,12 @@ type OAuthHandler struct {
 	mfaSvc        *service.MFAService
 	auditLog      *audit.Logger
 	secureCookies bool
+
+	// mailer sends the link confirmation and the link notice (oauth_link.go).
+	mailer *email.Mailer
+	// allowedEmailDomains restricts, per provider, the domains it may assert an
+	// address in. A provider with no entry is unrestricted.
+	allowedEmailDomains map[string]map[string]bool
 }
 
 // NewOAuthHandler creates a new OAuth handler.
@@ -178,12 +186,21 @@ func isSafeAuthorizeRedirect(raw string) bool {
 	return u.Scheme == "https" && u.Host != ""
 }
 
-// linkableToExistingAccount reports whether a provider identity may be attached
-// to an account that already holds this email address. Both sides have to be
-// verified: the IdP's assertion about the address, and the account's own
-// email_verified. Either half alone lets an attacker who can assert an address
-// they do not own inherit somebody else's account, and the link is permanent,
-// so it becomes a standing passwordless login as that user.
+// linkableToExistingAccount reports whether a provider identity may be offered
+// for attachment to an account that already holds this email address. Both
+// sides have to be verified: the IdP's assertion about the address, and the
+// account's own email_verified. Either half alone lets an attacker who can
+// assert an address they do not own inherit somebody else's account, and the
+// link is permanent, so it becomes a standing passwordless login as that user.
+//
+// It is necessary and no longer sufficient. Passing it used to attach the
+// identity on the spot; it now only lets the callback mail the account's owner
+// a confirmation (beginLinkConfirmation), because "both verified" is two
+// assertions and neither is proof: the provider may not be the authority for
+// the address, and an imported account's email_verified was set by the import.
+// It still refuses outright when the account is unverified, where a mailed
+// confirmation would attach the owner's identity to a row whose password
+// somebody else chose.
 //
 // It is a function rather than two inline conditions because the callback
 // reaches this decision twice, and the second site did not have it. The
@@ -319,7 +336,7 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	provider := h.providers[providerName]
 	tokenResp, err := provider.Exchange(r.Context(), code, verifier)
 	if err != nil {
-		log.Printf("oauth: exchange failed for %s: %v", httputil.SafeLogValue(providerName), err) // #nosec G706 -- sanitized via SafeLogValue
+		log.Printf("oauth: exchange failed for %s: %v", httputil.SafeLogValue(providerName), httputil.SafeLogValue(err.Error())) // #nosec G706 -- sanitized via SafeLogValue
 		WriteError(w, http.StatusBadGateway, "provider_error")
 		return
 	}
@@ -327,21 +344,32 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	// For OIDC providers, prefer the cryptographically-verified, nonce-bound ID
 	// token over the access-token userinfo call. nonce is the state nonce we
 	// minted at /authorize and round-tripped through the signed state.
+	//
+	// An OIDC provider MUST return an id_token from the authorization-code
+	// exchange (OIDC Core 3.1.3.3), and it is the only thing that carries the
+	// nonce. Falling back to userinfo when it was missing let the provider
+	// choose to skip the nonce check the comment above calls mandatory (L-30 /
+	// R2-FLOW-5), so its absence is now a provider error.
 	var userInfo *oauth2.UserInfo
-	if oidcProvider, ok := provider.(*oauth2.OIDCProvider); ok && tokenResp.IDToken != "" {
+	if _, ok := provider.(*oauth2.OIDCProvider); ok && tokenResp.IDToken == "" {
+		log.Printf("oauth: %s returned no id_token; refusing the sign-in", httputil.SafeLogValue(providerName)) // #nosec G706 -- sanitized via SafeLogValue
+		WriteError(w, http.StatusBadGateway, "provider_error")
+		return
+	}
+	if oidcProvider, ok := provider.(*oauth2.OIDCProvider); ok {
 		userInfo, err = oidcProvider.VerifyIDToken(r.Context(), tokenResp.IDToken, nonce)
 		if err != nil {
-			log.Printf("oauth: id_token verification failed for %s: %v", httputil.SafeLogValue(providerName), err) // #nosec G706 -- sanitized via SafeLogValue
+			log.Printf("oauth: id_token verification failed for %s: %v", httputil.SafeLogValue(providerName), httputil.SafeLogValue(err.Error())) // #nosec G706 -- sanitized via SafeLogValue
 			WriteError(w, http.StatusBadGateway, "provider_error")
 			return
 		}
 	}
 
-	// Fetch user info from provider (non-OIDC, or OIDC issuer with no id_token).
+	// Fetch user info from provider (non-OIDC providers only).
 	if userInfo == nil {
 		userInfo, err = provider.UserInfo(r.Context(), tokenResp.AccessToken)
 		if err != nil {
-			log.Printf("oauth: user info failed for %s: %v", httputil.SafeLogValue(providerName), err) // #nosec G706 -- sanitized via SafeLogValue
+			log.Printf("oauth: user info failed for %s: %v", httputil.SafeLogValue(providerName), httputil.SafeLogValue(err.Error())) // #nosec G706 -- sanitized via SafeLogValue
 			WriteError(w, http.StatusBadGateway, "provider_error")
 			return
 		}
@@ -386,8 +414,10 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// linkIdentity records that this callback resolved an account without an
-	// existing (provider, provider_user_id) row, so one still has to be written.
+	// linkIdentity records that this callback created an account, so its
+	// (provider, provider_user_id) row still has to be written. Only a new
+	// account reaches the write: an account that already existed is never linked
+	// from here (see beginLinkConfirmation).
 	// The write itself waits for the account-state gate below, because a row in
 	// auth.social_accounts is a standing passwordless login: the next callback
 	// finds it through GetByProviderAndID, never reaches the verified-email gate
@@ -425,6 +455,18 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, h.origin+"/oauth/callback#"+fragment.Encode(), http.StatusFound)
 			return
 		}
+		// A provider restricted to a set of domains is not believed about an
+		// address outside it, verified or not. Refused here, ahead of the
+		// lookup, for the reason the check above sits here: the answer is the
+		// same whether or not the address is registered, and nothing is
+		// created or mailed on the word of a provider speaking outside its
+		// authority. An identity already linked by (provider, provider_user_id)
+		// resolved above and is not re-judged.
+		if !h.emailDomainAllowed(providerName, userInfo.Email) {
+			log.Printf("oauth: provider %s asserted an address outside its allowed email domains", httputil.SafeLogValue(providerName)) // #nosec G706 -- sanitized via SafeLogValue
+			h.redirectOAuthOutcome(w, r, "email_domain_not_allowed")
+			return
+		}
 		// Check if a user with this email already exists. A read fault here is
 		// (nil, err), indistinguishable from a clean (nil, nil) miss once the
 		// error is dropped, and dropping it sent a fault down the create branch
@@ -441,7 +483,10 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 				WriteError(w, http.StatusConflict, "email_already_registered")
 				return
 			}
-			userID = existingUser.ID
+			// The account exists and this identity is not linked to it. Neither
+			// link nor sign in: ask the owner (oauth_link.go).
+			h.beginLinkConfirmation(w, r, providerName, userInfo, existingUser)
+			return
 		} else {
 			// Create new user
 			newID, err := vaultcrypto.RandomUUID()
@@ -486,7 +531,10 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 						WriteError(w, http.StatusConflict, "email_already_registered")
 						return
 					}
-					userID = raceUser.ID
+					// Somebody else's row won the race, so this is the
+					// existing-account case and takes the same path.
+					h.beginLinkConfirmation(w, r, providerName, userInfo, raceUser)
+					return
 				} else {
 					WriteError(w, http.StatusInternalServerError, "internal_error")
 					return
@@ -510,10 +558,7 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 
 	// Enforce account state on the OAuth path too (parity with password login +
 	// token refresh; 2nd-pass review): OAuth must not become a bypass for a
-	// banned/disabled/deleted/locked account. An unclaimed imported account is
-	// claimed here, because the OAuth provider has verified ownership of the email
-	// and that is a valid claim, clearing import_pending so later logins behave
-	// normally.
+	// banned/disabled/deleted/locked account.
 	acct, _ := h.users.GetByID(r.Context(), userID)
 	if acct == nil || acct.Deleted {
 		WriteError(w, http.StatusForbidden, "account_unavailable")
@@ -574,13 +619,6 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if acct.ImportPending {
-		if err := h.users.ClearImportPending(r.Context(), acct.ID); err != nil {
-			WriteError(w, http.StatusInternalServerError, "internal_error")
-			return
-		}
-	}
-
 	// Compute fingerprint
 	fp := vaultcrypto.ComputeFingerprint(vaultcrypto.FingerprintInput{
 		IP:             middleware.ClientIP(r),
@@ -625,6 +663,19 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// An imported account still marked unclaimed is claimed by a federated
+	// sign-in that has run to completion, and not before. This used to sit above
+	// the MFA branch, so the flag was cleared, once and for good, for a caller
+	// who was then asked for a second factor and never supplied it. A link to an
+	// imported account is now written only by ConfirmLink, which takes the claim
+	// itself, so this is the backstop for a row linked before that existed.
+	if acct.ImportPending {
+		if err := h.users.ClearImportPending(r.Context(), acct.ID); err != nil {
+			WriteError(w, http.StatusInternalServerError, "internal_error")
+			return
+		}
+	}
+
 	// auth_time is when the end user authenticated, and on a federated login that
 	// is when the identity provider authenticated them, not when this callback
 	// ran. A provider answering out of an established SSO session returns without
@@ -647,8 +698,21 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	// so this is AAL1 and carries no amr value: RFC 8176 registers none for "an
 	// assertion from another issuer", and inventing one would name a check this
 	// server did not make.
+	//
+	// Roles come from the account row through the same filter as password
+	// login, refresh and MFA completion. This call passed the literal ["user"],
+	// so a federated sign-in ignored PUT /admin/users/{id}/roles in both
+	// directions until the first refresh. The fallback is for a handler built
+	// without an auth service (tests): it applies the reserved-name filter and
+	// the historical default, and cannot consult the role catalog.
+	roles := seed.FilterUserRoles(acct.Roles)
+	if h.authSvc != nil {
+		roles = h.authSvc.EffectiveRoles(r.Context(), acct.Roles)
+	} else if len(roles) == 0 {
+		roles = []string{"user"}
+	}
 	pair, err := h.tokenSvc.IssueTokenPairWithAuth(
-		r.Context(), userID, []string{"user"}, []string{"read", "write"},
+		r.Context(), userID, roles, []string{"read", "write"},
 		"", fp, "", false,
 		service.NewAuthContext(authTime, []string{service.MethodFederated}, false),
 	)

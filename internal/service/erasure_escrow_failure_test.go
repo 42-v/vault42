@@ -121,3 +121,46 @@ func TestDeleteAccount_UnserializableEscrowPayloadFailsClosed(t *testing.T) {
 		t.Error("the address was scrubbed with nothing escrowed to recover it")
 	}
 }
+
+// M-14: the database tombstones an account only against the escrow row written
+// for that erasure (migration 050), so the scrub must name it. A scrub sent
+// without the id would be refused in production while every fake here stayed
+// green; with no recovery key, the id is empty and the database's policy
+// decides.
+func TestDeleteAccountPassesTheEscrowIDToTheScrub_M14(t *testing.T) {
+	priv, err := vaultcrypto.GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatalf("GenerateRSAKeyPair: %v", err)
+	}
+	for _, withKey := range []bool{true, false} {
+		m := newErasureMocks()
+		var appendedID, scrubbedWith string
+		scrubbed := false
+		m.recovery.AppendFn = func(_ context.Context, rec *model.AccountRecovery) error {
+			appendedID = rec.ID
+			return nil
+		}
+		m.users.SoftDeleteScrubEscrowFn = func(_ context.Context, _, _, escrowID string) error {
+			scrubbed = true
+			scrubbedWith = escrowID
+			return nil
+		}
+		pub := &priv.PublicKey
+		if !withKey {
+			pub = nil
+		}
+		svc := newErasureService(t, pub, m)
+		if err := svc.DeleteAccount(context.Background(), "u-1", "self", "user_request"); err != nil {
+			t.Fatalf("withKey=%v: DeleteAccount: %v", withKey, err)
+		}
+		if !scrubbed {
+			t.Fatalf("withKey=%v: no scrub", withKey)
+		}
+		if withKey && (appendedID == "" || scrubbedWith != appendedID) {
+			t.Fatalf("scrub got escrow id %q, appended %q", scrubbedWith, appendedID)
+		}
+		if !withKey && scrubbedWith != "" {
+			t.Fatalf("no key: scrub got escrow id %q, want empty", scrubbedWith)
+		}
+	}
+}

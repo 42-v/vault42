@@ -217,13 +217,46 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// R5-PLAT-6. The second-factor branch above was skipped on a row read
+	// before Argon2. If the owner's TOTP enrolment committed in between, its
+	// sweep of earlier sessions may already have listed them, and this one,
+	// inserted after the listing, would survive with full authority because
+	// SessionAuth reads totp_verified off the account. Re-read now that the
+	// session exists: either this read sees the enrolment and the session is
+	// withdrawn, or the enrolment had not committed yet, so its sweep lists
+	// sessions after this insert and revokes it.
+	if !admin.TOTPVerified {
+		fresh, err := h.admins.GetByID(ctx, admin.ID)
+		if err != nil || fresh == nil || fresh.TOTPVerified {
+			if revokeErr := h.sessions.Revoke(context.WithoutCancel(ctx), session.ID); revokeErr != nil {
+				log.Printf("admin-gateway: could not withdraw a password-only session raced by TOTP enrolment: %v", revokeErr)
+			}
+			if err != nil || fresh == nil {
+				httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+				return
+			}
+			httputil.WriteError(w, http.StatusUnauthorized, "invalid_credentials")
+			return
+		}
+	}
+
 	// Update last login
 	_ = h.admins.UpdateLastLogin(ctx, admin.ID)
 
-	_ = h.auditLog.Log(ctx, audit.AdminLogin, admin.ID, "", clientIP, r.UserAgent(), "", "", map[string]interface{}{
+	// Fail closed. The session exists but its token has not left the process,
+	// and a login the trail cannot hold is not handed one: the session is
+	// revoked and the caller is told to retry. Required makes the write
+	// synchronous in either logger mode.
+	if err := h.auditLog.Log(audit.Required(ctx), audit.AdminLogin, admin.ID, "", clientIP, r.UserAgent(), "", "", map[string]interface{}{
 		"username": admin.Username,
 		"role":     admin.Role,
-	})
+	}); err != nil {
+		if revokeErr := h.sessions.Revoke(context.WithoutCancel(ctx), session.ID); revokeErr != nil {
+			log.Printf("admin-gateway: could not revoke the session of an unaudited login: %v", revokeErr)
+		}
+		httputil.WriteError(w, http.StatusServiceUnavailable, "audit_unavailable")
+		return
+	}
 
 	httputil.WriteJSON(w, http.StatusOK, loginResponse{
 		Token:     token,
@@ -378,6 +411,23 @@ func (h *AuthHandler) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Every other session of this account predates the second factor: it was
+	// opened with the password alone. SessionAuth reads totp_verified off the
+	// account, not off the session, so the update above would have promoted
+	// each of them from "may reach TOTP setup only" to full authority. Somebody
+	// who learned the password before enrolment and logged in once was holding
+	// exactly such a session, and the owner's own enrolment armed it. Only the
+	// session that just proved possession of the authenticator survives.
+	//
+	// A failure here refuses nothing that has not already happened, so it is
+	// reported rather than swallowed: the enrolment stands, and the operator
+	// has to know the sweep did not.
+	if err := h.revokeOtherSessions(r.Context(), admin.ID, GetSession(r.Context())); err != nil {
+		log.Printf("admin-gateway: TOTP enrolled for %s but its earlier sessions could not be revoked: %v", admin.Username, err)
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+
 	// admin_2fa_setup, not 2fa_setup with "admin": true. The class carries what
 	// the flag used to, and it carries it in the one field a query can select on
 	// without reading the row; audit.AdminTwoFASetup says why that matters.
@@ -510,8 +560,14 @@ func EnsureFirstAdmin(
 func (h *AuthHandler) handleFailedLogin(ctx context.Context, admin *model.AdminUser, ip, ua string) {
 	newCount, err := h.admins.IncrementFailedLogin(ctx, admin.ID)
 	if err != nil {
-		// On error, fall back to in-memory count (best-effort lockout)
+		// On error, fall back to in-memory count (best-effort lockout). The
+		// repository starts a new count once a lock has expired (see
+		// AdminUserRepo.IncrementFailedLogin); the fallback has to agree, or a
+		// broken counter write would bring the permanent re-lock back.
 		newCount = admin.FailedLoginCount + 1
+		if admin.LockedUntil != nil && !time.Now().Before(*admin.LockedUntil) {
+			newCount = 1
+		}
 	}
 	if newCount >= h.maxFailed {
 		lockUntil := time.Now().Add(h.lockoutDur)
@@ -527,6 +583,23 @@ func (h *AuthHandler) handleFailedLogin(ctx context.Context, admin *model.AdminU
 		"username": admin.Username,
 		"reason":   "wrong_password",
 	})
+}
+
+// revokeOtherSessions revokes every live session of adminID except keep.
+func (h *AuthHandler) revokeOtherSessions(ctx context.Context, adminID string, keep *model.AdminSession) error {
+	live, err := h.sessions.ListByAdmin(ctx, adminID)
+	if err != nil {
+		return err
+	}
+	for _, s := range live {
+		if keep != nil && s.ID == keep.ID {
+			continue
+		}
+		if err := h.sessions.Revoke(ctx, s.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func hashSessionToken(token string) string {

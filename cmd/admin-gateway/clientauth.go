@@ -67,6 +67,10 @@ type clientIdentityPolicy struct {
 	// list cannot be rolled back to an older revision. Shared by pointer because
 	// verifyConnection is installed as a method value on a copy of the policy.
 	seen *crlHighWater
+	// allowNoEKU admits a leaf that carries no extended key usage at all
+	// (ADMIN_GW_ALLOW_CLIENT_CERT_WITHOUT_EKU). Off unless an operator asks: see
+	// checkKeyUsage.
+	allowNoEKU bool
 }
 
 // ---------------------------------------------------------------------------
@@ -185,6 +189,33 @@ func hasSAN(leaf *x509.Certificate) bool {
 	return slices.ContainsFunc(leaf.Extensions, func(ext pkix.Extension) bool {
 		return ext.Id.Equal(oidSubjectAltName)
 	})
+}
+
+// checkKeyUsage refuses a leaf that does not name clientAuth among its extended
+// key usages.
+//
+// crypto/tls already verifies the chain for ExtKeyUsageClientAuth, and that is
+// not this check. RFC 5280 reads a certificate with no extended key usage
+// extension as good for every purpose, so the standard verifier passes it, and
+// scripts/generate-admin-certs.sh used to issue exactly that shape for both
+// leaves from one CA: the gateway's own server certificate was an accepted
+// client certificate, and anyone able to read the vault-admin-tls Secret held a
+// working admin-plane credential whenever the allowlist was unset (the chart
+// default). A certificate is a client certificate here only when its issuer
+// said so.
+//
+// The opt-out exists for the one upgrade this breaks: operator certificates cut
+// by the old script are X.509 v1 and carry no extensions at all. It is never
+// silent (see logKeyUsagePosture).
+func (p clientIdentityPolicy) checkKeyUsage(leaf *x509.Certificate) error {
+	if slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageClientAuth) {
+		return nil
+	}
+	if p.allowNoEKU && len(leaf.ExtKeyUsage) == 0 && len(leaf.UnknownExtKeyUsage) == 0 {
+		return nil
+	}
+	return fmt.Errorf("admin-gateway: client certificate (%s) does not carry the clientAuth extended key usage",
+		describeIdentity(leaf))
 }
 
 // checkIdentity refuses a leaf that satisfies no allowlist entry.
@@ -497,7 +528,10 @@ func newClientIdentityPolicy(ctx context.Context, auditLogger *audit.Logger, cfg
 		crlFiles: cfg.ClientCRLFiles,
 		issuers:  allCertificates(clientCA),
 		seen:     newCRLHighWater(),
+
+		allowNoEKU: cfg.AllowClientCertWithoutEKU,
 	}
+	logKeyUsagePosture(policy.allowNoEKU)
 	if len(policy.crlFiles) > 0 {
 		crls, err := policy.loadCRLs()
 		if err != nil {
@@ -531,6 +565,16 @@ func warnUnrevokableCAs(issuers []*x509.Certificate, crls []*x509.RevocationList
 	}
 }
 
+// logKeyUsagePosture reports the extended-key-usage opt-out when it is set.
+func logKeyUsagePosture(allowNoEKU bool) {
+	if allowNoEKU {
+		log.Printf("SECURITY WARNING: ADMIN_GW_ALLOW_CLIENT_CERT_WITHOUT_EKU is set — a certificate with no " +
+			"extended key usage is accepted as a client certificate, which includes a server certificate issued " +
+			"by the same CA. Reissue operator certificates with extendedKeyUsage=clientAuth " +
+			"(scripts/generate-admin-certs.sh) and unset it")
+	}
+}
+
 // logAllowlistPosture reports what the allowlist pins, and what it is guessing.
 func logAllowlistPosture(allowed []allowEntry) {
 	if len(allowed) == 0 {
@@ -559,13 +603,6 @@ func logAllowlistPosture(allowed []allowEntry) {
 	}
 }
 
-// enabled reports whether the policy has anything to enforce. A policy with
-// neither an allowlist nor a CRL is the pre-existing behavior and is not wired
-// into the TLS config at all, so the handshake path stays exactly as it was.
-func (p clientIdentityPolicy) enabled() bool {
-	return len(p.allowed) > 0 || len(p.crlFiles) > 0
-}
-
 // verifyConnection is the tls.Config.VerifyConnection callback. It runs after
 // the standard chain verification, so state.VerifiedChains is populated and the
 // leaf is already known to chain to ClientCAs.
@@ -577,6 +614,9 @@ func (p clientIdentityPolicy) verifyConnection(state tls.ConnectionState) error 
 		// Refusing here anyway keeps the failure a handshake error rather than a
 		// nil dereference inside the TLS goroutine if that ever changes.
 		return errors.New("admin-gateway: client presented no certificate")
+	}
+	if err := p.checkKeyUsage(chain[0]); err != nil {
+		return err
 	}
 	if err := p.checkIdentity(chain[0]); err != nil {
 		return err

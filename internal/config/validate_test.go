@@ -15,6 +15,8 @@ func prodConfig() *Config {
 		TLSKeyFile:         "/tls/key.pem",
 		ForceSecureCookies: false,
 		RateLimitEnabled:   true,
+		// Directly exposed: the acknowledgement checkTrustedProxies asks for.
+		TrustedProxiesNone: true,
 	}
 }
 

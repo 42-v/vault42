@@ -51,7 +51,7 @@ compliance) against `./internal/...`. Regenerate with `scripts/coverage.sh`.
 
 | Function | File |
 |----------|------|
-| `main` | cmd/recover/main.go:134 |
+| `main` | cmd/recover/main.go:165 |
 
 ## Low Coverage (1-74%)
 

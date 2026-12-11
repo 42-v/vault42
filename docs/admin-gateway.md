@@ -119,7 +119,8 @@ All endpoints are prefixed with `/admin/`.
 | `GET` | `/admin/users` | Session + RBAC | `users:list` | List users (paginated) |
 | `GET` | `/admin/users/{id}` | Session + RBAC | `users:read` | Get user details |
 | `POST` | `/admin/users/{id}/lock` | Session + RBAC | `users:lock` | Lock user account |
-| `POST` | `/admin/users/{id}/unlock` | Session + RBAC | `users:unlock` | Unlock user account |
+| `POST` | `/admin/users/{id}/unlock` | Session + RBAC | `users:unlock` | Unlock user account; also clears the durable second-factor lock |
+| `POST` | `/admin/users/{id}/reset-mfa` | Session + RBAC | `users:unenroll` | Remove every second factor (TOTP, passkeys, backup codes) and the second-factor lock; revokes live sessions. `super_admin` only |
 | `PUT` | `/admin/users/{id}/roles` | Session + RBAC | `users:roles` | Replace a user's role set; refuses admin-tier and off-catalog names |
 | `POST` | `/admin/users/{id}/require-password-reset` | Session + RBAC | `users:reset` | Force a password reset and revoke the account's live sessions |
 | `POST` | `/admin/users/{id}/clear-password-reset` | Session + RBAC | `users:reset` | Withdraw a forced password reset |
@@ -215,6 +216,28 @@ FIRST BOOT: super_admin "admin" created; its password was written to /run/first-
 Without a credential file and without a terminal, first boot refuses rather than storing the hash of a password nobody holds. Change this password immediately after first login. TOTP enrolment is required after that login.
 
 ---
+
+## Audit Trail on State-Changing Routes
+
+Every state-changing route (any method other than `GET`, `HEAD` or `OPTIONS`
+behind session authentication) writes an `admin_request` audit row **before**
+the handler runs: the acting admin, their role, the method and the path, never
+the body. If that row cannot be written the request is refused with
+`503 audit_unavailable` and nothing is changed. `POST /admin/auth/login` is the
+same one step earlier: a login whose `admin_login` row cannot be written
+answers `503 audit_unavailable`, and the session it created is revoked.
+`POST /admin/auth/logout` is the one exception: ending your own session
+releases nothing, so it is never refused for an audit outage; its
+`admin_logout` row is best-effort.
+
+The handler's own event (`admin_user_lock`, `admin_config_change`, ...) still
+follows and still carries the detail. It is written after the change and is
+best-effort; if it is lost the gateway logs
+`ERROR: audit: entry not written` and the `admin_request` row remains. Reads are
+not gated, so an operator can still inspect a deployment whose audit store is
+refusing writes. `admin_request` is an admin-plane event: `GET /admin/audit`
+withholds it from callers without `admins:manage`, like the rest of that
+namespace.
 
 ## Killswitch
 
@@ -358,7 +381,8 @@ The admin gateway is deployed via Vault42 Helm chart (`charts/vault/templates/ad
 
 ```bash
 helm upgrade --install vault42 charts/vault/ \
-  -f charts/vault/values.yaml
+  -f charts/vault/values.yaml \
+  --set trustedProxies=<ingress CIDR, or none>
 ```
 
 Access via SSH tunnel to the node:

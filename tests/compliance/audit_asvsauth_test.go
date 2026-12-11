@@ -264,7 +264,7 @@ func TestASVSAuth_V6_6_2_EmailOTPBoundToOriginalRequest(t *testing.T) {
 
 	// The original authentication request mints and delivers the OOB code for
 	// subject A. This stores HMAC(code) at "email_otp:user-alice...".
-	if err := svc.SendEmailOTP(ctx, subjectA, "alice@vault.test"); err != nil {
+	if err := svc.SendEmailOTP(ctx, subjectA, "alice@vault.test", "challenge-1"); err != nil {
 		t.Fatalf("V6.6.2: SendEmailOTP for original subject failed: %v", err)
 	}
 
@@ -278,18 +278,18 @@ func TestASVSAuth_V6_6_2_EmailOTPBoundToOriginalRequest(t *testing.T) {
 
 	// (1a) The OOB code, presented for a DIFFERENT subject, is refused. The code
 	// is bound to the original request's subject, so it cannot authenticate B.
-	if err := svc.VerifyEmailOTP(ctx, subjectB, code); err == nil {
+	if err := svc.VerifyEmailOTP(ctx, subjectB, "challenge-1", code); err == nil {
 		t.Fatal("V6.6.2: OOB code minted for subject A was accepted for subject B — code is not bound to the original request")
 	}
 
 	// (1b) The same code, presented for the ORIGINAL subject, is accepted.
-	if err := svc.VerifyEmailOTP(ctx, subjectA, code); err != nil {
+	if err := svc.VerifyEmailOTP(ctx, subjectA, "challenge-1", code); err != nil {
 		t.Fatalf("V6.6.2: OOB code was rejected for its original subject: %v", err)
 	}
 
 	// (1c) Single-use: a replay for the original subject is refused (the binding
 	// is consumed atomically via GetAndDelete).
-	if err := svc.VerifyEmailOTP(ctx, subjectA, code); err == nil {
+	if err := svc.VerifyEmailOTP(ctx, subjectA, "challenge-1", code); err == nil {
 		t.Fatal("V6.6.2: OOB code was accepted a second time — it is not single-use")
 	}
 

@@ -29,8 +29,14 @@ seed:
       display_name: Dev User
       email_verified: true
 
-# Trust the ingress controller pod network for X-Forwarded-For
-trustedProxies: "10.0.0.0/8"
+# Trust the ingress controller for X-Forwarded-For.
+# A pod-network CIDR here trusts every pod on it, not just the proxy: any
+# neighbour pod can then send X-Forwarded-For and pick its own rate-limit
+# bucket and lockout counter (M-23). 10.42.0.0/16 is the k3s default pod CIDR,
+# an example only: narrow it to the proxy's own address (a /32, or the CIDR of
+# a dedicated node pool) and keep a NetworkPolicy that admits only the proxy
+# to this pod.
+trustedProxies: "10.42.0.0/16"
 
 # Serve the embedded Vue SPA from the Go binary
 serveFrontend: true

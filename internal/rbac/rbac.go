@@ -113,6 +113,26 @@ const (
 	// Routes: POST /admin/users/{id}/ban, POST /admin/users/{id}/unban.
 	// Tier: operator.
 	UsersBan Permission = "users:ban"
+	// UsersUnenroll grants removing every second factor an end user account
+	// holds (TOTP, passkeys, backup codes) and clearing its second-factor lock,
+	// so the account falls back to whatever the deployment asks of an account
+	// with none.
+	//
+	// It exists for the account whose factors are no longer its owner's: an
+	// authenticator enrolled by whoever briefly held the session, or the only
+	// phone lost with the backup codes. No self-service path leads out of
+	// that, and before this permission the operator's tools were SQL or
+	// erasing the account.
+	//
+	// super_admin, by the line this file draws. The tier below holds what is
+	// reversible, and this is not: the enrolled factors are deleted, not
+	// suspended, and nothing puts them back. It also lowers what it takes to
+	// sign in to someone else's account, to the password and the mailbox,
+	// which is the nearest thing to privilege-granting a verb on a user record
+	// can be. Clearing the lock alone is reversible and stays with
+	// UsersUnlock.
+	// Route: POST /admin/users/{id}/reset-mfa. Tier: super_admin.
+	UsersUnenroll Permission = "users:unenroll"
 	// UsersDelete grants erasure of an account and the identity, blob and
 	// session records that hang off it. This is the GDPR erasure path, it is
 	// not reversible, and it is why the role that holds it is the highest one.
@@ -383,6 +403,7 @@ var superAdminPerms = map[Permission]bool{
 	RolesDelete:   true,
 	UsersImport:   true,
 	UsersRoles:    true,
+	UsersUnenroll: true,
 	EmailWrite:    true,
 	EmailDelete:   true,
 }
@@ -435,7 +456,7 @@ func PermissionsForRole(role Role) []Permission {
 	var perms []Permission
 	all := []Permission{
 		KeysList, KeysRotate, KeysRevoke, AuditRead,
-		UsersList, UsersRead, UsersLock, UsersUnlock, UsersReset, UsersBan, UsersDelete, UsersImport, UsersRoles,
+		UsersList, UsersRead, UsersLock, UsersUnlock, UsersReset, UsersBan, UsersDelete, UsersImport, UsersRoles, UsersUnenroll,
 		SessionsList, SessionsRevoke,
 		ClientsList, ClientsRead, ClientsCreate, ClientsRevoke, ClientsRotate,
 		ConfigRead, ConfigWrite, MetricsRead,

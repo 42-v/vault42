@@ -83,7 +83,7 @@ func TestTombstoneEmailInsertGuard(t *testing.T) {
 
 		appUsers := postgres.NewUserRepo(&postgres.DB{Pool: appPool})
 		tombstone := "deleted-" + u.ID + "@deleted.invalid"
-		if err := appUsers.SoftDeleteScrub(ctx, u.ID, tombstone); err != nil {
+		if err := appUsers.SoftDeleteScrub(ctx, u.ID, tombstone, appendTestEscrow(t, &postgres.DB{Pool: appPool})); err != nil {
 			t.Fatalf("guard broke legitimate erasure: SoftDeleteScrub via auth.erase_user_identity() failed: %v", err)
 		}
 

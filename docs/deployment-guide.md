@@ -107,7 +107,7 @@ Operational properties worth knowing before you enable it:
 - **Per-kid KEKs are derived, not stored.** One root secret produces every KEK via HKDF-SHA256 under a versioned, domain-separated label, cryptographically separate from `MASTER_KEY_FILE`. You do not provision a secret per kid.
 - **Losing the root secret is unrecoverable.** Every envelope wrapped under it becomes permanently unopenable. Back it up the way you back up the master key, which is to say offline.
 - **Rotating it invalidates every existing envelope.** There is no dual-root overlap window. Re-wrap with `vault kms wrap` before swapping the root.
-- **The endpoint is a key-release oracle**, so it ships with a fail-closed per-IP rate limit (30/min) and a synchronous audit record per attempt. A Redis outage rejects unwraps rather than degrading to a per-pod counter. Read [security.md](security.md) AR-10 before exposing it: the authorizing token comes from `POST /client/token`, which is not a DPoP issuance path, so it is a plain Bearer token even when `VAULT_DPOP_ENABLED` is on.
+- **The endpoint is a key-release oracle**, so it ships with a fail-closed per-IP rate limit (30/min) and a synchronous audit record per attempt. A successful unwrap whose audit record cannot be written answers `503 audit_unavailable` and releases nothing; `POST /mint` does the same. A Redis outage rejects unwraps rather than degrading to a per-pod counter. Read [security.md](security.md) AR-10 before exposing it: the authorizing token comes from `POST /client/token`, which is not a DPoP issuance path, so it is a plain Bearer token even when `VAULT_DPOP_ENABLED` is on.
 
 ### DPoP
 
@@ -119,7 +119,8 @@ Set it from the chart with `dpop.enabled`, which renders `VAULT_DPOP_ENABLED` in
 the ConfigMap and defaults to `false` to match the binary:
 
 ```bash
-helm upgrade --install vault charts/vault --set dpop.enabled=true
+helm upgrade --install vault charts/vault --set dpop.enabled=true \
+  --set trustedProxies=<ingress CIDR, or none>
 ```
 
 That value did not exist before vault42 1.0.0's reachability pass. Until it was

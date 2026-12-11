@@ -188,7 +188,7 @@ func TestPostgresBulkDeleteOps(t *testing.T) {
 		}
 
 		tombstone := "deleted-" + user.ID + "@tombstone.invalid"
-		if err := userRepo.SoftDeleteScrub(ctx, user.ID, tombstone); err != nil {
+		if err := userRepo.SoftDeleteScrub(ctx, user.ID, tombstone, appendTestEscrow(t, db)); err != nil {
 			t.Fatalf("SoftDeleteScrub: %v", err)
 		}
 		scrubbed, err := userRepo.GetByEmail(ctx, tombstone)

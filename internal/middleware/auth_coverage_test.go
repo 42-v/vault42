@@ -328,28 +328,93 @@ func TestAuth_NonBearerTokenType(t *testing.T) {
 	})
 }
 
-func TestAuth_EmptyTokenTypeIsAllowed(t *testing.T) {
+// signTypedToken signs a token whose token_type is exactly tokenType, the empty
+// string included, in which case the claim is absent from the payload.
+func signTypedToken(t *testing.T, key *rsa.PrivateKey, kid, tokenType, clientID string) string {
+	t.Helper()
+	tokenStr, err := vaultcrypto.SignToken(vaultcrypto.VaultClaims{
+		RegisteredClaims: vjwt.RegisteredClaims{
+			Issuer:    "test-issuer",
+			Audience:  vjwt.ClaimStrings{"test-audience"},
+			Subject:   "subject-1",
+			ExpiresAt: vjwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
+			NotBefore: vjwt.NewNumericDate(time.Now()),
+			IssuedAt:  vjwt.NewNumericDate(time.Now()),
+			ID:        "typed-jti",
+		},
+		ClientID:  clientID,
+		TokenType: tokenType,
+	}, key, kid)
+	if err != nil {
+		t.Fatalf("sign token: %v", err)
+	}
+	return tokenStr
+}
+
+// TestAuth_EachMiddlewareAcceptsOnlyItsOwnTokenTypes pins the whole acceptance
+// matrix: three middlewares, four kinds of token.
+//
+// Two cells are the reason it exists. A client-credentials token used to be
+// token_type "Bearer" and so passed Auth, which made a service credential valid
+// on every user route. And a token with no token_type at all was read as
+// "Bearer", so the one credential no issuer had classified was accepted
+// wherever an access token was.
+func TestAuth_EachMiddlewareAcceptsOnlyItsOwnTokenTypes(t *testing.T) {
 	key := newTestKey(t)
 	kid := "aabb0099-7788"
 	keys := map[string]*rsa.PublicKey{kid: &key.PublicKey}
+	provider := func() map[string]*rsa.PublicKey { return keys }
 
-	handler := Auth(keys, "test-issuer", "test-audience")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
+	middlewares := map[string]func(http.Handler) http.Handler{
+		"Auth":                 Auth(keys, "test-issuer", "test-audience"),
+		"AuthDynamic":          AuthDynamic(provider, "test-issuer", "test-audience"),
+		"AuthChallenge":        AuthChallenge(keys, "test-issuer", "test-audience"),
+		"AuthChallengeDynamic": AuthChallengeDynamic(provider, "test-issuer", "test-audience"),
+		"AuthClient":           AuthClient(keys, "test-issuer", "test-audience"),
+		"AuthClientDynamic":    AuthClientDynamic(provider, "test-issuer", "test-audience"),
+	}
+	accepts := map[string]map[string]bool{
+		"Auth":                 {vaultcrypto.TokenTypeBearer: true},
+		"AuthDynamic":          {vaultcrypto.TokenTypeBearer: true},
+		"AuthChallenge":        {vaultcrypto.TokenTypeBearer: true, vaultcrypto.TokenTypeChallenge: true},
+		"AuthChallengeDynamic": {vaultcrypto.TokenTypeBearer: true, vaultcrypto.TokenTypeChallenge: true},
+		"AuthClient":           {vaultcrypto.TokenTypeClient: true},
+		"AuthClientDynamic":    {vaultcrypto.TokenTypeClient: true},
+	}
 
-	// Token with empty TokenType should be allowed (backward compat)
-	tokenStr := signTestToken(t, key, kid, "test-issuer", "test-audience", "user-normal", 5*time.Minute)
+	for name, mw := range middlewares {
+		for _, tokenType := range []string{"", vaultcrypto.TokenTypeBearer, vaultcrypto.TokenTypeChallenge, vaultcrypto.TokenTypeClient, "mint"} {
+			label := tokenType
+			if label == "" {
+				label = "(absent)"
+			}
+			t.Run(name+"/"+label, func(t *testing.T) {
+				reached := false
+				h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					reached = true
+					w.WriteHeader(http.StatusOK)
+				}))
+				req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+				req.Header.Set("Authorization", "Bearer "+signTypedToken(t, key, kid, tokenType, "client-1"))
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
 
-	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
-	req.Header.Set("Authorization", "Bearer "+tokenStr)
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	t.Run("empty token type is accepted", func(t *testing.T) {
-		if rec.Code != http.StatusOK {
-			t.Errorf("status = %d, want 200", rec.Code)
+				if accepts[name][tokenType] {
+					if rec.Code != http.StatusOK || !reached {
+						t.Fatalf("status = %d, want 200: %s must accept token_type %s", rec.Code, name, label)
+					}
+					return
+				}
+				if rec.Code != http.StatusUnauthorized || reached {
+					t.Fatalf("status = %d (handler reached: %v), want 401: %s must refuse token_type %s",
+						rec.Code, reached, name, label)
+				}
+				if !strings.Contains(rec.Body.String(), "invalid_token_type") {
+					t.Errorf("body = %q, want invalid_token_type", rec.Body.String())
+				}
+			})
 		}
-	})
+	}
 }
 
 func TestAuth_BearerTokenTypeExplicit(t *testing.T) {

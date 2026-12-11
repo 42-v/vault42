@@ -53,6 +53,18 @@ type ErasureService struct {
 	// table is unconditional — so tests/spec/erasure_cascade_test.go is what holds
 	// every production call site to setting it.
 	loginCountries repository.LoginCountryRepository
+
+	// mfaLockouts is the durable second-factor failure count (migration 047),
+	// attached the same way. Nil skips the step.
+	mfaLockouts repository.MFALockoutRepository
+}
+
+// SetMFALockouts attaches the second-factor lockout store to the erasure
+// cascade. The row holds no personal data beyond the user id it is keyed by,
+// but it is keyed by one, and like every other table here its ON DELETE
+// CASCADE never fires on a tombstoned account.
+func (s *ErasureService) SetMFALockouts(repo repository.MFALockoutRepository) {
+	s.mfaLockouts = repo
 }
 
 // SetLoginCountries attaches the login-country store to the erasure cascade.
@@ -173,17 +185,24 @@ func (s *ErasureService) DeleteAccount(ctx context.Context, userID, deletedBy, r
 		// either can be used — recovery tooling must simply tolerate more than one
 		// record per user, which is the safe direction (the alternative is deleting an
 		// account with no recoverable copy at all).
+		//
+		// The escrow row's id goes to the scrub: since migration 050 the database
+		// tombstones an account only against a fresh, unspent escrow record, so the
+		// escrow-first order is enforced where the write happens, not only here.
+		var escrowID string
 		if s.recoveryPub != nil {
-			if err := s.escrow(ctx, user, deletedBy, reason); err != nil {
+			id, err := s.escrow(ctx, user, deletedBy, reason)
+			if err != nil {
 				return err
 			}
+			escrowID = id
 		}
 
 		// Scrub + soft-delete the user row. The real email now lives only in the
 		// encrypted recovery log; the row is kept for referential integrity and the
 		// account-state gate rejects deleted=true users at login/refresh.
 		tombstone := "deleted-" + userID + "@deleted.invalid"
-		if err := s.users.SoftDeleteScrub(ctx, userID, tombstone); err != nil {
+		if err := s.users.SoftDeleteScrub(ctx, userID, tombstone, escrowID); err != nil {
 			return fmt.Errorf("erasure: scrub user: %w", err)
 		}
 	}
@@ -254,6 +273,13 @@ func (s *ErasureService) DeleteAccount(ctx context.Context, userID, deletedBy, r
 		}
 	}
 
+	// The second-factor failure count goes with the factors it counted against.
+	if s.mfaLockouts != nil {
+		if err := s.mfaLockouts.Clear(ctx, userID); err != nil {
+			return fmt.Errorf("erasure: delete second-factor lockout: %w", err)
+		}
+	}
+
 	// MFA authenticators. These hang off user_id with ON DELETE CASCADE, but the
 	// user row is scrubbed with an UPDATE and never deleted — the cascade never
 	// fires, so they must be removed explicitly or the encrypted TOTP secret, the
@@ -305,14 +331,14 @@ func (s *ErasureService) DeleteAccount(ctx context.Context, userID, deletedBy, r
 // log (Art. 5(1)(e)). Do not put anything in the payload that the retention
 // horizon would not eventually clear, and keep docs/PRIVACY.md §3.2 in step with
 // what recoveryPayload actually carries.
-func (s *ErasureService) escrow(ctx context.Context, user *model.User, deletedBy, reason string) error {
+func (s *ErasureService) escrow(ctx context.Context, user *model.User, deletedBy, reason string) (string, error) {
 	// The record id and the pseudonym are drawn BEFORE the payload is sealed,
 	// because they are what it is sealed to. The order used to be the other way
 	// round, which is how the escrow ended up bound to nothing: the ciphertext
 	// existed before anything identifying its row did.
 	id, err := vaultcrypto.RandomUUID()
 	if err != nil {
-		return fmt.Errorf("erasure: recovery record id: %w", err)
+		return "", fmt.Errorf("erasure: recovery record id: %w", err)
 	}
 	pseudonym := s.recoveryPseudonym(user.ID)
 
@@ -325,7 +351,7 @@ func (s *ErasureService) escrow(ctx context.Context, user *model.User, deletedBy
 		DisplayName: user.DisplayName,
 	})
 	if err != nil {
-		return fmt.Errorf("erasure: marshal recovery payload: %w", err)
+		return "", fmt.Errorf("erasure: marshal recovery payload: %w", err)
 	}
 
 	// Bound to (id, pseudonym): the primary key of the row this blob is about to
@@ -339,7 +365,7 @@ func (s *ErasureService) escrow(ctx context.Context, user *model.User, deletedBy
 	// the same account.
 	enc, err := vaultcrypto.EncryptRecovery(s.recoveryPub, payload, vaultcrypto.RecoveryBinding(id, pseudonym))
 	if err != nil {
-		return fmt.Errorf("erasure: encrypt recovery payload: %w", err)
+		return "", fmt.Errorf("erasure: encrypt recovery payload: %w", err)
 	}
 
 	rec := &model.AccountRecovery{
@@ -352,9 +378,9 @@ func (s *ErasureService) escrow(ctx context.Context, user *model.User, deletedBy
 	}
 	if err := s.recovery.Append(ctx, rec); err != nil {
 		// Fail closed: do not proceed to delete without an escrow record.
-		return fmt.Errorf("erasure: append recovery record: %w", err)
+		return "", fmt.Errorf("erasure: append recovery record: %w", err)
 	}
-	return nil
+	return id, nil
 }
 
 func (s *ErasureService) identityPseudonym(userID string) string {

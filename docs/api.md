@@ -72,7 +72,7 @@ The `Bearer` scheme is accepted for any token that does not carry `cnf.jkt`. The
 
 When a user has MFA enabled, the login endpoint returns a `challenge_token` instead of a full access token. This short-lived token (5-minute TTL, `token_type: "2fa_challenge"`) must be presented to a 2FA verify endpoint to complete authentication: `POST /auth/2fa/totp/verify`, `POST /auth/2fa/webauthn/verify/begin`, `POST /auth/2fa/webauthn/verify/finish`, `POST /auth/2fa/backup-code/verify`, `POST /auth/2fa/email-otp/verify`, or `POST /auth/2fa/email-otp/resend`.
 
-A challenge token is not accepted by any other endpoint, so it cannot be used for ordinary API access.
+A challenge token is not accepted by any other vault42 endpoint, so it cannot be used for ordinary API access here. That is vault42's own middleware reading the `token_type` claim; the token is otherwise a correctly signed JWT in vault42's audience whose `sub` is the user. A relying party must make the same check or it accepts a password-only login as a session. See "Which token you are holding" in [relying-parties.md](relying-parties.md).
 
 ### Client Credentials (Basic Auth)
 
@@ -185,7 +185,7 @@ Retry-After: <window_seconds>
 {"error": "rate_limiter_unavailable"}
 ```
 
-That list is the whole of the 2FA surface that is limited at all. `POST /auth/2fa/webauthn/verify/begin` and `POST /auth/2fa/webauthn/verify/finish` carry **no** rate limiter, fail-closed or otherwise, and a cache outage changes nothing for them. This page used to say every 2FA verify was fail-closed, which read as a stronger guarantee than the mux keeps. The asymmetry is deliberate and argued at `internal/server/server.go:641-656`: the other three cap a guessing budget over a six-digit code, while a WebAuthn assertion is a signature over a server-chosen challenge and has no budget to cap, and any per-IP bucket small enough to bound the work would sign a whole NAT out of its own second factor.
+That list is the whole of the 2FA surface that is limited at all. `POST /auth/2fa/webauthn/verify/begin` and `POST /auth/2fa/webauthn/verify/finish` carry **no** rate limiter, fail-closed or otherwise, and a cache outage changes nothing for them. This page used to say every 2FA verify was fail-closed, which read as a stronger guarantee than the mux keeps. The asymmetry is deliberate and argued at `internal/server/server.go:725-745`: the other three cap a guessing budget over a six-digit code, while a WebAuthn assertion is a signature over a server-chosen challenge and has no budget to cap, and any per-IP bucket small enough to bound the work would sign a whole NAT out of its own second factor.
 
 `spec.md` section 8.1 lists which limiter each endpoint carries, and omits the WebAuthn verify pair for the same reason.
 
@@ -331,6 +331,14 @@ vault_audit_buffer_full_total 0
 # HELP vault_audit_events_dropped_total Buffered audit entries discarded because a rejected batch would not fit back into the buffer
 # TYPE vault_audit_events_dropped_total counter
 vault_audit_events_dropped_total 0
+
+# HELP vault_audit_write_failures_total Audit entries the store refused on a synchronous write
+# TYPE vault_audit_write_failures_total counter
+vault_audit_write_failures_total 0
+
+# HELP vault_background_panics_total Panics recovered in a deferred job or the audit flush loop
+# TYPE vault_background_panics_total counter
+vault_background_panics_total 0
 ```
 
 **Exposed metrics:**
@@ -348,11 +356,13 @@ vault_audit_events_dropped_total 0
 | `vault_refresh_token_replays_total` | Counter | Refresh tokens presented after they were already spent. Each one burned a rotation family; any non-zero rate is a session credential in more than one pair of hands |
 | `vault_audit_buffer_full_total` | Counter | Audit events that arrived to a full in-memory buffer. Non-critical events were discarded; critical event types were written straight to the store instead |
 | `vault_audit_events_dropped_total` | Counter | Buffered audit entries discarded because the store rejected the batch and the retry would not fit back into the buffer |
+| `vault_audit_write_failures_total` | Counter | Audit entries the store refused on a synchronous write. Each one is a missing audit record |
+| `vault_background_panics_total` | Counter | Panics recovered in a deferred job (mail, alert webhook) or in the audit flush loop. The worker survived; the job did not finish |
 
 **Audit loss alerting:**
 
-Both audit counters mean records went missing, and both are worth an alert, but
-they are answered differently and should not be summed into one rule.
+All three audit counters mean records went missing, and each is worth an alert,
+but they are answered differently and should not be summed into one rule.
 
 `vault_audit_buffer_full_total` rising means the process is producing audit
 events faster than `VAULT_AUDIT_FLUSH_INTERVAL` drains them. The store is
@@ -364,6 +374,16 @@ activity in discarded events.
 and the retry had nowhere to put the entries. Those entries were already
 reported to their callers as written, so each one is a hole in an append-only
 trail that has no second copy. Treat any increase as a database incident.
+
+`vault_audit_write_failures_total` rising means the store refused an entry that
+was written straight through rather than buffered: every entry at the default
+flush interval of 0, and every required entry (`POST /mint`, a successful
+`POST /kms/unwrap`) at any interval. Each failure is also one
+`ERROR: audit: entry not written` line naming the entry id, the event type and
+the store's error. Most callers carry on without the row; `POST /mint` and
+`POST /kms/unwrap` answer `503 audit_unavailable` instead. Treat any increase
+as a database incident. The admin gateway serves no `/metrics`; there the log
+line is the signal.
 
 **curl example:**
 
@@ -523,7 +543,7 @@ Authenticate a user with email and password. If the user has MFA enabled, return
 | `email` | string | Yes | User email address |
 | `password` | string | Yes | User password |
 | `remember_me` | boolean | No | Extend refresh token TTL |
-| `client_id` | string | No | Client application identifier |
+| `client_id` | string | No | Client application identifier. Recorded and signed into the token's `client_id` claim only when the request also authenticates as that client (HTTP Basic, the same credentials `POST /client/token` takes). Sent without credentials, or with another client's, it is ignored: the login is unaffected and the token carries no `client_id` |
 
 **Success response -- no MFA (200 OK):**
 
@@ -645,9 +665,23 @@ curl -X POST https://vault42.example.com/auth/refresh \
 
 ---
 
+#### Token revocation
+
+An access token is a signed JWT, and so is the `2fa_challenge` token a login returns before its second factor. Their signature and expiry are not the only things checked. Every route that takes one also asks whether the account may still use it, and answers `401 unauthorized` with `WWW-Authenticate: Bearer error="invalid_token"` when it may not:
+
+| Event | Effect on tokens already issued |
+|-------|---------------------------------|
+| `POST /auth/logout`, `DELETE /user/sessions` | Refused from the next request. Step-up window closed. |
+| `POST /user/password`, `POST /auth/password/reset/confirm` | Refused from the next request, including a `2fa_challenge` obtained with the old password. Step-up window closed. |
+| Admin lock, ban, forced password reset, revoke-all | Refused at once on write, step-up and second-factor routes; within 10 seconds elsewhere. |
+| Account erased | Refused from the next request. |
+| Client revoked or deleted (client-credentials tokens) | Refused at once on `POST /mint` and `POST /kms/unwrap`; within 10 seconds on `/service/documents`. |
+
+JWT `iat` has one-second resolution, so the whole clock second in which the event lands is revoked with it: `sessions_valid_after` is the start of the next second and a token is refused when its `iat` is earlier. `POST /auth/logout`, `DELETE /user/sessions`, `PUT /user/password` and `POST /auth/reset-password` therefore hold their answer until that second has turned (under one second, two at most), so that the login which follows is never issued a token that is already revoked. A client-credentials token is not a user token: the user routes refuse it with the same 401. If the account's state cannot be read the route answers `503 account_state_unavailable` (`503 client_state_unavailable` on the client routes) rather than guessing. Revoking a single session (`DELETE /user/sessions/{id}`, `DELETE /user/devices/{id}`) ends its refresh family only; the access token of that one session lasts until it expires.
+
 #### POST /auth/logout
 
-Revoke all refresh tokens for the authenticated user and clear the refresh token cookie.
+Revoke all refresh tokens for the authenticated user and clear the refresh token cookie. Every access token and `2fa_challenge` token issued to the account before the call stops working, the one that made the call included, and any step-up window opened by `POST /auth/confirm` is closed. See [Token revocation](#token-revocation).
 
 **Authentication:** Bearer token
 
@@ -820,12 +854,13 @@ All existing refresh tokens for the user are revoked after a successful reset.
 | 400 | `invalid_request` | Malformed JSON or missing fields |
 | 400 | `password_too_short` | New password below 15-character minimum |
 | 400 | `invalid_or_expired_token` | Token not found, expired, or already used |
-| 400 | `password_recently_used` | New password matches one of the last 5 passwords |
+| 400 | `password_recently_used` | New password matches the current password or one of the last 5 passwords |
 | 400 | `password_breached` | New password found in the HIBP breach database |
 | 429 | `rate_limit_exceeded` | Rate limit exceeded |
 | 500 | `internal_error` | Server error |
 | 500 | `import_claim_failed` | The password was set but the account's `import_pending` flag could not be cleared. Fails closed rather than reporting success: the flag stands, so the next login re-issues a claim link and the account is recoverable |
 | 500 | `forced_reset_clear_failed` | The password was set but the forced-reset flag could not be cleared. Same fail-closed reason: reporting success while the flag stands would tell the user they are finished when the next login will refuse them |
+| 500 | `social_unlink_failed` | The password was set but the account's provider links could not be removed. A completed reset removes every federated sign-in link, and reports failure rather than success while one stands |
 | 503 | `server_busy` | Argon2id semaphore full (load shedding) |
 | 503 | `rate_limiter_unavailable` | Cache backend down; this limiter fails closed |
 
@@ -882,7 +917,7 @@ All existing refresh tokens for the user are revoked.
 |--------|-------|-------------|
 | 400 | `invalid_request` | Malformed JSON |
 | 400 | `password_too_short` | New password below 15-character minimum |
-| 400 | `password_recently_used` | New password matches one of the last 5 passwords |
+| 400 | `password_recently_used` | New password matches the current password or one of the last 5 passwords |
 | 400 | `password_breached` | New password found in the HIBP breach database |
 | 401 | `unauthorized` | Not authenticated |
 | 401 | `invalid_current_password` | Wrong current password |
@@ -1111,7 +1146,7 @@ curl -X DELETE https://vault42.example.com/user/sessions/device-uuid-1 \
 
 #### DELETE /user/sessions
 
-Revoke all sessions (sign out everywhere). Removes all device records and revokes all refresh tokens.
+Revoke all sessions (sign out everywhere). Removes all device records and revokes all refresh tokens. Every access token and `2fa_challenge` token issued to the account before the call stops working, the one that made the call included, and any step-up window opened by `POST /auth/confirm` is closed. See [Token revocation](#token-revocation).
 
 **Authentication:** Bearer token
 
@@ -1296,8 +1331,8 @@ Erase the authenticated user's account. **This is the most destructive endpoint 
 
 **Mounted only when an account-recovery repository is wired.** Where it is not, the route does not exist and answers a `text/plain` 404 rather than the JSON error envelope.
 
-**Authentication:** Bearer token **and** the current password in the request body. A stolen access token alone cannot erase an account.
-**Rate limit:** 3 requests per hour (per IP), fail-closed
+**Authentication:** Bearer token, an open step-up window (`POST /auth/confirm` within the last 5 minutes, with the same access token) **and** the current password in the request body. A stolen access token alone cannot erase an account.
+**Rate limit:** 3 requests per hour (per IP) and 5 per 15 minutes (per user, shared with the other password-confirming routes), both fail-closed. Wrong passwords count against the same per-account lockout as `POST /auth/confirm`: after 5 within 15 minutes the route answers 429 until the window expires, whatever password is sent.
 
 **Request body:**
 
@@ -1327,8 +1362,10 @@ Erase the authenticated user's account. **This is the most destructive endpoint 
 | 401 | `invalid_password` | Wrong password (audited as a failed login) |
 | 401 | `unauthorized` | Not authenticated |
 | 401 | `invalid_token` | Device fingerprint mismatch |
+| 403 | `requires_confirmation` | No step-up window is open for this access token; call `POST /auth/confirm` first |
 | 404 | `not_found` | Account already erased |
 | 429 | `rate_limit_exceeded` | Deletion rate limit exceeded |
+| 429 | `too_many_attempts` | 5 wrong passwords in 15 minutes on this account, counted together with `POST /auth/confirm` |
 | 500 | `internal_error` | Erasure failed; the account may be tombstoned but not fully purged. Retry. |
 | 503 | `server_busy` | Argon2id semaphore full (load shedding) |
 | 503 | `rate_limiter_unavailable` | Cache backend down; this limiter fails closed |
@@ -2190,6 +2227,8 @@ curl https://vault42.example.com/auth/2fa/status \
 
 Begin TOTP setup. Generates a new TOTP secret and returns it along with an `otpauth://` URL for QR code generation. Requires recent password confirmation via `POST /auth/confirm`.
 
+The secret is unconfirmed until `POST /auth/2fa/totp/verify` accepts a code for it on a full session. Until then it is not a second factor: it is refused on a login challenge, expires after 15 minutes, is replaced by a later setup and is discarded on logout, session revocation and any password change or reset. Starting a setup writes a `2fa_setup` audit row (`action: setup_started`).
+
 **Authentication:** Bearer token + password confirmation
 
 **Request body:** None
@@ -2274,8 +2313,10 @@ Also sets the `__Host-refresh_token` HttpOnly cookie.
 | 403 | `account_banned` | Challenge mode only -- see the shared table above |
 | 403 | `account_disabled` | Challenge mode only -- see the shared table above |
 | 403 | `account_locked` | Challenge mode only. Account state refused the session after the code was accepted; distinct from the 429 of the same name below |
-| 404 | `totp_not_setup` | TOTP has not been configured |
+| 404 | `totp_not_setup` | TOTP has not been configured; the setup was never confirmed and has expired (15 minutes); or, on a `2fa_challenge` token, the secret was never confirmed -- an unconfirmed secret cannot complete a login, and the attempt counts as a failed second factor |
 | 429 | `account_locked` | Too many MFA failures on this account. Shared with the other MFA factors and with password verification, so failures against any of them count toward the same lock. Checked before the code is read, so it does not consume an attempt |
+| 429 | `second_factor_locked` | Ten or more failed second-factor attempts on this account since its last success. Temporary (15 min, 1 h, 4 h, 24 h at 10, 20, 30, 40 failures); `Retry-After` says when it ends. Durable: it does not reset with the cache, the window or the source address. Checked before the code is read |
+| 403 | `second_factor_locked` | Fifty failed second-factor attempts. Terminal until a password reset (at most twice), an operator's `POST /admin/users/{id}/unlock` or `reset-mfa` clears it. See [spec section 4.6](spec.md#46-second-factor-lock) |
 | 429 | `rate_limit_exceeded` | Rate limit exceeded |
 | 429 | `too_many_sessions` | Challenge mode only -- see the shared table above |
 | 429 | `totp_code_already_used` | Same code used within the same 30-second time step (replay prevention) |
@@ -2721,6 +2762,8 @@ Sets the `__Host-refresh_token` cookie.
 | 403 | `account_locked` | Challenge mode only. Account state refused the session after the code was spent; distinct from the 429 of the same name below |
 | 409 | `backup_code_already_used` | The compare-and-swap on `used` lost: another request spent this same code first. Only reachable when two requests race on one code -- a sequential retry of a spent code is `401 invalid_backup_code`, because a used code is no longer in the candidate set |
 | 429 | `account_locked` | Too many MFA failures on this account; shared with the TOTP and password counters |
+| 429 | `second_factor_locked` | Ten or more failed second-factor attempts on this account since its last success. Temporary (15 min, 1 h, 4 h, 24 h at 10, 20, 30, 40 failures); `Retry-After` says when it ends. Durable: it does not reset with the cache, the window or the source address. Checked before the code is read |
+| 403 | `second_factor_locked` | Fifty failed second-factor attempts. Terminal until a password reset (at most twice), an operator's `POST /admin/users/{id}/unlock` or `reset-mfa` clears it. See [spec section 4.6](spec.md#46-second-factor-lock) |
 | 429 | `rate_limit_exceeded` | Verify rate limit exceeded |
 | 429 | `too_many_sessions` | Challenge mode only -- see the shared table above |
 | 500 | `internal_error` | Server error |
@@ -2755,6 +2798,8 @@ Verify an email one-time password code. Has two modes of operation:
 2. **Login MFA challenge:** When called with a `2fa_challenge` token (from the login flow), completes authentication and issues full access/refresh tokens.
 
 An email OTP is automatically sent during login when the user's only available 2FA method is `email_otp`. Use `POST /auth/2fa/email-otp/resend` to request a new code.
+
+The code is bound to the challenge token of the login that caused it to be mailed: it is refused on any other challenge token of the same account, and `resend` replaces the code for the calling challenge only. A login completed this way carries `acr: urn:vault42:aal:1` and `amr: ["pwd","otp"]` -- a mailed code proves the mailbox, which also resets the password, so it is not counted as a second factor. With `VAULT_MFA_REQUIRED=false` the same challenge is issued once, on an account's first login.
 
 **Authentication:** Bearer token or 2FA challenge token
 **Rate limit:** 5 requests per 5 minutes (per IP)
@@ -2798,6 +2843,8 @@ Also sets the `__Host-refresh_token` HttpOnly cookie.
 | 403 | `account_disabled` | Challenge mode only -- see the shared table above |
 | 403 | `account_locked` | Challenge mode only. Account state refused the session after the code was accepted; distinct from the 429 of the same name below |
 | 429 | `account_locked` | Too many MFA failures on this account. Shared with the other MFA factors and with password verification, so failures against any of them count toward the same lock. Checked before the code is read, so it does not consume an attempt |
+| 429 | `second_factor_locked` | Ten or more failed second-factor attempts on this account since its last success. Temporary (15 min, 1 h, 4 h, 24 h at 10, 20, 30, 40 failures); `Retry-After` says when it ends. Durable: it does not reset with the cache, the window or the source address. Checked before the code is read |
+| 403 | `second_factor_locked` | Fifty failed second-factor attempts. Terminal until a password reset (at most twice), an operator's `POST /admin/users/{id}/unlock` or `reset-mfa` clears it. See [spec section 4.6](spec.md#46-second-factor-lock) |
 | 429 | `rate_limit_exceeded` | Rate limit exceeded |
 | 429 | `too_many_sessions` | Challenge mode only -- see the shared table above |
 | 500 | `internal_error` | Server error |
@@ -2958,6 +3005,26 @@ curl -v "https://vault42.example.com/auth/oauth2/callback/google?state=...&code=
 
 ---
 
+#### GET /auth/oauth2/link/confirm
+
+The target of the mail the callback sends when a provider asserts the address of an account that has no link to that provider identity yet. The callback no longer links or signs in on the provider's word: it mails a single-use link (15 minutes) to the account's address, sets the `__Host-oauth_link` cookie in the browser that ran the provider sign-in, and redirects to `{origin}/oauth/callback#error=link_confirmation_required` whatever the account's state, so the answer reveals nothing about the account. At most one such mail per account per 5 minutes.
+
+Opening the link in that same browser attaches the identity, clears an imported account's `import_pending` flag, writes a `social_link` audit row, mails the owner a notice, and redirects to `{origin}/login`. Confirming is not a sign-in: the next provider sign-in goes through the callback, second factor included. A fetch without the cookie (a mail scanner, another browser) leaves the pending link untouched.
+
+**DPoP:** not wrapped; issues no token.
+**Authentication:** None (the mailed token plus the `__Host-oauth_link` cookie)
+**Rate limit:** shares the callback's bucket, 10 requests per minute per IP.
+
+**Query parameters:**
+
+| Parameter | Description |
+|-----------|-------------|
+| `token` | The token from the mail |
+
+**Success response:** `302 Found` redirect to `{origin}/login`.
+
+**Error responses:** every refusal is the same `302 Found` redirect to `{origin}/oauth/callback#error=link_confirmation_invalid`: a missing, expired or spent token, a different browser, an account that changed state or address since the mail, or an identity linked meanwhile to another account.
+
 #### POST /auth/oauth2/exchange
 
 Exchange a one-time code from the OAuth2 callback redirect for the access token. The code is valid for 60 seconds and can only be used once (atomic get-and-delete).
@@ -3033,6 +3100,10 @@ Authenticate a service client and issue an access token using the OAuth2 client 
 
 Requested scopes are intersected with the client's allowed scopes. If no scopes are requested, all allowed scopes are granted.
 
+**The token is a client-credentials token, and says so.** Its `token_type` claim is `client` (the `token_type` field of the response above is the RFC 6749 presentation scheme and stays `Bearer`). `sub` and `client_id` are both the client id, `roles` is the client's role, and there is no `fingerprint`, `acr`, `amr` or `auth_time`. It is accepted by `POST /kms/unwrap`, `POST /mint` and `/service/documents/*`, subject to scope, and refused with `401 invalid_token_type` by every `/user/*` and `/auth/*` route. Through 1.1.3 the claim was `Bearer`, the same value a user session carries; see [UPGRADING.md](UPGRADING.md).
+
+**Client roles.** A client's role is one of `service` or `frontend`. `POST /admin/clients` answers `400 invalid_role` for anything else, and the seed loader and `vault add-client` refuse it at validation. A row that predates this check and holds an admin-tier name (`admin`, `super_admin`) still authenticates, and its token is issued with no `roles` claim.
+
 **Two deviations from RFC 6749, both frozen until 2.0.0.** The endpoint does not read `grant_type` at all -- sending `grant_type=client_credentials` is harmless but not required -- and it reports `invalid_client_credentials` where RFC 6749 section 5.2 specifies `invalid_client`. Requiring the parameter and renaming the code are both breaking changes under the stability contract, so they wait for a major version. Write clients against what is documented here, not against the RFC.
 
 **Error responses:**
@@ -3075,7 +3146,7 @@ curl -X POST https://vault42.example.com/client/token \
 
 KEK envelope-unwrap oracle. The caller presents a wrapped-key envelope and vault42 returns the unwrapped key. vault42 holds the Key-Encryption-Key (derived per `kid` from `KMS_ROOT_KEY_FILE` via HKDF-SHA256) and never releases it. Mounted **only** when `KMS_ROOT_KEY_FILE` is configured; otherwise the route does not exist (404).
 
-**Authentication:** Bearer access token from `POST /client/token`, carrying the `kms:unwrap` scope. Sender-constraint follows the token rather than the route: `POST /client/token` **is** DPoP-wrapped (`internal/server/server.go:560`), so a client-credential token minted while presenting a valid proof carries `cnf.jkt`, and this route then refuses it without a matching proof under the `DPoP` scheme. A token minted without a proof stays an ordinary bearer token and this route demands none. Both cases need `VAULT_DPOP_ENABLED=true`; with the flag off, its default, no token carries `cnf.jkt` at all. For an unbound token, replay resistance rests on the short access-token TTL, TLS, and the fail-closed per-IP limit. See `spec.md` section 0.6.2.
+**Authentication:** Bearer access token from `POST /client/token`, carrying the `kms:unwrap` scope. Sender-constraint follows the token rather than the route: `POST /client/token` **is** DPoP-wrapped (`internal/server/server.go:700`), so a client-credential token minted while presenting a valid proof carries `cnf.jkt`, and this route then refuses it without a matching proof under the `DPoP` scheme. A token minted without a proof stays an ordinary bearer token and this route demands none. Both cases need `VAULT_DPOP_ENABLED=true`; with the flag off, its default, no token carries `cnf.jkt` at all. For an unbound token, replay resistance rests on the short access-token TTL, TLS, and the fail-closed per-IP limit. See `spec.md` section 0.6.2.
 **Rate limit:** per-IP, fail-closed (a cache/Redis outage rejects with 503 rather than degrading).
 
 **Request body:**
@@ -3105,13 +3176,14 @@ Every post-authorization failure (malformed body, bad base64, empty `kid`, tampe
 | 401 | `missing_authorization` | No `Authorization` header |
 | 401 | `invalid_authorization` | Header is not `Bearer <token>` |
 | 401 | `invalid_token` | Signature, issuer, audience or expiry check failed |
-| 401 | `invalid_token_type` | The token's `token_type` claim is not `Bearer` |
+| 401 | `invalid_token_type` | The token's `token_type` claim is not `client`: the route takes a client-credentials token from `POST /client/token` and no other kind, a user access token included |
 | 401 | `invalid_dpop_proof` | A `DPoP` header was presented and failed validation (`VAULT_DPOP_ENABLED=true` only) |
 | 401 | `dpop_proof_reused` | The proof's `jti` was seen before (`VAULT_DPOP_ENABLED=true` only) |
 | 401 | `unauthorized` | Defensive: claims absent behind the auth middleware. Not reachable through the mounted chain |
 | 403 | `insufficient_scope` | Token lacks the `kms:unwrap` scope |
 | 429 | `rate_limit_exceeded` | Rate limit exceeded |
 | 503 | `rate_limiter_unavailable` | Rate-limiter backing store is down (fail-closed) |
+| 503 | `audit_unavailable` | The envelope unwrapped but the audit record could not be written, so the key is withheld. Retry; nothing was released |
 
 Every attempt is written synchronously to the audit log (`kid` and outcome only; key material is never logged). Use the `vault kms wrap` CLI to produce envelopes this endpoint accepts.
 
@@ -3150,12 +3222,12 @@ curl -X POST https://vault42.example.com/kms/unwrap \
 
 Subject-assertion signing oracle. The caller names a subject, and vault42 signs a token asserting it with the same key that signs every real one. **vault42 does not authenticate the subject and does not look it up.** The endpoint exists because eleven legacy services hold foreign-key copies of the legacy platform's own user ids, so the token subject has to stay that id rather than a vault42-native one; the alternative was rewriting every one of those tables.
 
-Mounted **only** when `VAULT_MINT_ENABLED=true`; otherwise the route does not exist and `net/http.ServeMux` answers `404` in `text/plain`, not the JSON error envelope. `VAULT_MINT_AUDIENCE` is required alongside it and must differ from `VAULT_ORIGIN`, or the process refuses to start (`internal/config/config.go:771-775`). That check runs **ahead of the dev-profile short-circuit**, so it applies in every profile including dev: a dev deployment that teaches the wrong configuration gets copied.
+Mounted **only** when `VAULT_MINT_ENABLED=true`; otherwise the route does not exist and `net/http.ServeMux` answers `404` in `text/plain`, not the JSON error envelope. `VAULT_MINT_AUDIENCE` is required alongside it and must differ from `VAULT_ORIGIN`, or the process refuses to start (`internal/config/config.go:789-793`). That check runs **ahead of the dev-profile short-circuit**, so it applies in every profile including dev: a dev deployment that teaches the wrong configuration gets copied.
 
-**Authentication:** Bearer access token from `POST /client/token`, carrying the `mint:token` scope. The handler additionally requires a non-empty `client_id` claim, which no user token carries.
-**Middleware chain (outermost first):** `authMw` -> rate limit -> `RequireScope("mint:token")` -> DPoP wrapper -> handler (`internal/server/server.go:832`). The limiter sits inside `authMw` because `ClientRateLimitKey` reads the client id from claims that do not exist until auth has run. No fingerprint verification: this is a machine endpoint.
+**Authentication:** Bearer access token from `POST /client/token` (`token_type: client`), carrying the `mint:token` scope. A token of any other type is refused with `401 invalid_token_type` before the rate limiter, the scope check and the handler run.
+**Middleware chain (outermost first):** `clientMw` (client-credentials tokens only) -> rate limit -> `RequireScope("mint:token")` -> `ActiveClient` (uncached client-row read; a revoked client is refused with `401`) -> DPoP wrapper -> handler (`internal/server/server.go:1019`). The limiter sits inside `clientMw` because `ClientRateLimitKey` reads the client id from claims that do not exist until auth has run. No fingerprint verification: this is a machine endpoint.
 **Rate limit:** 60 per minute per authenticated `client_id`, fail-closed (a cache/Redis outage rejects with `503` rather than degrading to a per-pod counter). The limiter is mounted **inside** the auth middleware, so the key function reads the client id from the validated claims and buckets by `client_id`; its source-IP fallback is unreachable here, because a request carrying no claims is rejected by the auth middleware before it reaches the limiter. Plan capacity as 60/min per client, not per source address.
-**DPoP:** the wrapper is a no-op unless `VAULT_DPOP_ENABLED=true`. With the flag on, whether a proof is required here is decided by the token, not by this route: `POST /client/token` **is** a DPoP issuance path (`internal/server/server.go:560`), so a client-credential token minted with a proof carries `cnf.jkt` and is refused here without a matching one. A token minted without a proof carries no `cnf.jkt`, and a request presenting it with no `DPoP` header passes through. See `spec.md` section 0.6.2.
+**DPoP:** the wrapper is a no-op unless `VAULT_DPOP_ENABLED=true`. With the flag on, whether a proof is required here is decided by the token, not by this route: `POST /client/token` **is** a DPoP issuance path (`internal/server/server.go:700`), so a client-credential token minted with a proof carries `cnf.jkt` and is refused here without a matching one. A token minted without a proof carries no `cnf.jkt`, and a request presenting it with no `DPoP` header passes through. See `spec.md` section 0.6.2.
 **Max body:** 8 KiB, applied twice -- the global cap (`/mint` carries no exemption) and an explicit reader in the handler.
 
 **Request body:**
@@ -3231,12 +3303,12 @@ There is no refresh token and no stored session behind a minted token. It cannot
 | 401 | `missing_authorization` | No `Authorization` header |
 | 401 | `invalid_authorization` | Header is not `Bearer <token>` |
 | 401 | `invalid_token` | Signature, issuer, audience or expiry check failed |
-| 401 | `invalid_token_type` | The token's `token_type` claim is not `Bearer`. This is what a minted token presented back to `/mint` hits |
+| 401 | `invalid_token_type` | The token's `token_type` claim is not `client`. This is what a minted token presented back to `/mint` hits, and what a user access token hits whatever `client_id` it carries |
 | 401 | `invalid_dpop_proof` | A `DPoP` header was presented and failed validation (`VAULT_DPOP_ENABLED=true` only) |
 | 401 | `dpop_proof_reused` | The proof's `jti` was seen before (`VAULT_DPOP_ENABLED=true` only) |
 | 401 | `unauthorized` | Defensive: claims absent behind the auth middleware. Not reachable through the mounted chain |
 | 403 | `insufficient_scope` | Token lacks the `mint:token` scope |
-| 403 | `client_credentials_required` | Token has the scope but no `client_id` claim, so it is not a service client |
+| 403 | `client_credentials_required` | Token has the scope but is not a client-credentials token. Unreachable through the shipped route, whose auth middleware refuses such a token first with `401 invalid_token_type` |
 | 403 | `role_not_permitted` | A requested role is outside `VAULT_MINT_ROLES`, or is `admin` or `super_admin` in any casing |
 | 403 | `email_not_permitted` | The request carried `email` and `VAULT_MINT_ALLOW_EMAIL` is off |
 | 400 | `invalid_email` | The request carried an `email` the address validator rejected |
@@ -3244,6 +3316,7 @@ There is no refresh token and no stored session behind a minted token. It cannot
 | 429 | `rate_limit_exceeded` | Rate limit exceeded |
 | 500 | `internal_error` | Signing or UUID generation failed |
 | 503 | `server_busy` | No signing key is currently available |
+| 503 | `audit_unavailable` | The token was signed but the `token_minted` audit record could not be written, so the token is withheld. Retry; nothing was issued |
 | 503 | `rate_limiter_unavailable` | Rate-limiter backing store is down (fail-closed) |
 
 Roles and scopes are checked as whole sets: one bad member rejects the request rather than issuing a token with the rest. A signing oracle that quietly issues something other than what was requested hides the misconfiguration that produced the request.
@@ -3286,11 +3359,11 @@ Content-Type: application/json
 
 - **This signs an assertion for a subject the caller merely claims.** Every other token vault42 issues follows an authentication vault42 performed: a password, a second factor, a social callback, a client secret. A minted token follows nothing. A verifier cannot tell the difference from the signature, so whoever holds the mint credential can speak as any subject to every service that trusts vault42's JWKS. Treat the credential as equivalent to the signing key's blast radius, not as an API key.
 - **The audience must differ from the vault42 issuer, and startup enforces it.** A minted token carrying vault42's own audience would satisfy vault42's own audience validation, leaving `token_type` as the single control between a subject assertion and a session. `config.Validate()` refuses that configuration before the dev-profile short-circuit, and `service.NewMintService` refuses it again.
-- **Minted tokens are structurally rejected by vault42 itself.** The `token_type` claim is `mint`, which is not in the allow-list vault42's own auth middleware accepts (`Bearer`, plus `2fa_challenge` on the 2FA verify routes), and the audience is not vault42's. Either check alone stops a minted token at vault42's door; both are enforced. Without this, a mint credential would be full account takeover of every vault42 user: mint for any subject, then read the identity profile, download the blobs, delete the account.
+- **Minted tokens are structurally rejected by vault42 itself.** The `token_type` claim is `mint`, which is not in the allow-list any of vault42's own auth middleware accepts (`Bearer` on user routes, plus `2fa_challenge` on the 2FA verify routes, and `client` on the service routes), and the audience is not vault42's. Either check alone stops a minted token at vault42's door; both are enforced. Without this, a mint credential would be full account takeover of every vault42 user: mint for any subject, then read the identity profile, download the blobs, delete the account.
 - **Admin-tier roles and vault42 capability scopes cannot be minted.** `admin` and `super_admin` are refused unconditionally, in any casing. So are `mint:token`, `kms:unwrap`, `svcdoc:read`, `svcdoc:write`, `admin`, `admin:read` and `admin:write` -- a minted token carrying one of those would let the holder pivot from "assert a subject downstream" into "operate vault42's privileged endpoints as that subject".
 - **`client_id` is deliberately absent from the claims.** Setting it would make a minted token indistinguishable from a client-credentials token to any code that treats the claim's presence as proof of a service caller, including the service document store, which asserts exactly that. Attribution for the minting client lives in the audit event, where it cannot be replayed. A downstream verifier must therefore not use `client_id` to decide anything about a minted token, and must not assume its absence means "user token".
 - **Lifetimes are the only revocation.** A minted token cannot be revoked before it expires. The hard ceiling is 15 minutes regardless of configuration, enforced in the service constructor rather than left to the operator, and the default is 5.
-- **Downstream verifiers should pin all three.** Check `iss` against `VAULT_ORIGIN`, `aud` against your own resource identifier, and `token_type == "mint"` if you accept both minted and self-authenticated tokens. Accepting a token on signature and `iss` alone re-opens the confusion the separate audience and type exist to prevent.
+- **Downstream verifiers pin all three, and pin the type and the audience together.** Check `iss` against `VAULT_ORIGIN`, then accept a token only as one of the pairs you mean to accept: `token_type == "mint"` with `aud` = `VAULT_MINT_AUDIENCE`, and, if you also take user sessions, `token_type == "Bearer"` with `aud` = `VAULT_ORIGIN`. Refuse every other type, `2fa_challenge` and an absent claim included. Accepting on signature, `iss` and an audience set alone admits the challenge token, which carries vault42's own audience. [relying-parties.md](relying-parties.md) has the full example.
 
 ---
 
@@ -3300,9 +3373,9 @@ A namespaced JSON document store with an ownership axis: a registered service cl
 
 Mounted **only** when `VAULT_SVCDOC_ENABLED=true`; otherwise the four routes do not exist and `ServeMux` answers `404` in `text/plain`. Off by default because this is new surface reachable by every existing client-credentials holder, so enabling it is an explicit operator decision rather than a consequence of upgrading. The shared visibility tier is a second, separate switch (`VAULT_SVCDOC_SHARED_ENABLED`).
 
-**Authentication:** Bearer access token from `POST /client/token`, carrying `svcdoc:read` (reads) or `svcdoc:write` (writes). Every handler additionally requires a non-empty `client_id` claim.
-**Middleware chain (outermost first):** `authMw` -> rate limit -> `RequireScope("svcdoc:read" | "svcdoc:write")` -> DPoP wrapper -> handler (`internal/server/server.go:760-769`). No fingerprint verification: this is a machine endpoint.
-**DPoP:** the wrapper is a no-op unless `VAULT_DPOP_ENABLED=true`. With the flag on, the token decides: `POST /client/token` **is** a DPoP issuance path (`internal/server/server.go:560`), so a client-credential token minted with a proof carries `cnf.jkt` and these routes refuse it without a matching one. A token minted without a proof carries no `cnf.jkt` and passes through with no `DPoP` header. See `spec.md` section 0.6.2.
+**Authentication:** Bearer access token from `POST /client/token` (`token_type: client`), carrying `svcdoc:read` (reads) or `svcdoc:write` (writes). A token of any other type is refused with `401 invalid_token_type` before the rate limiter runs.
+**Middleware chain (outermost first):** `clientMw` (client-credentials tokens only) -> rate limit -> `RequireScope("svcdoc:read" | "svcdoc:write")` -> `ActiveClient` (client row cached for 10 seconds) -> DPoP wrapper -> handler (`internal/server/server.go:927-936`). No fingerprint verification: this is a machine endpoint.
+**DPoP:** the wrapper is a no-op unless `VAULT_DPOP_ENABLED=true`. With the flag on, the token decides: `POST /client/token` **is** a DPoP issuance path (`internal/server/server.go:700`), so a client-credential token minted with a proof carries `cnf.jkt` and these routes refuse it without a matching one. A token minted without a proof carries no `cnf.jkt` and passes through with no `DPoP` header. See `spec.md` section 0.6.2.
 **Rate limit:** 60 per minute on `PUT` and `DELETE`, 300 per minute on both `GET`s, keyed by the authenticated `client_id`. Not fail-closed: these routes release only what the caller itself wrote, and a cache blip must not take profile reads down across every consuming service. As with `POST /mint`, the limiter runs inside the auth middleware, so the bucket is the client id read from the validated claims; the per-client key function's source-IP fallback is unreachable, because the auth middleware rejects a claimless request first.
 **Max body:** the `/service/documents` prefix is exempt from the global 8 KiB cap, so a 64 KiB document is not truncated mid-transfer with no useful error. `PUT` re-applies its own limit of `VAULT_SVCDOC_MAX_SIZE` + 1 KiB.
 
@@ -3346,7 +3419,7 @@ Quota is evaluated against the state the write would produce, so a replacement i
 
 Create or replace a document. This is a full replace: there is no merge, so a caller changing one field reads, edits and writes the whole document.
 
-**Authentication:** Bearer token with `svcdoc:write` and a `client_id` claim
+**Authentication:** Client-credentials token (`token_type: client`) with `svcdoc:write`
 **Rate limit:** 60 per minute
 
 **Query parameters:**
@@ -3403,7 +3476,7 @@ The write response carries no `owner` name; only listings and exports resolve on
 | 400 | `missing_subject`, `missing_key` | Defensive: a path segment resolved empty. Not reachable through the mux, which redirects `//` and 404s an empty trailing segment |
 | 401 | `missing_authorization`, `invalid_authorization`, `invalid_token`, `invalid_token_type` | Standard bearer-token failures |
 | 403 | `insufficient_scope` | Token lacks `svcdoc:write` |
-| 403 | `client_credentials_required` | Token has the scope but no `client_id` claim |
+| 403 | `client_credentials_required` | Token has the scope but is not a client-credentials token. Unreachable through the shipped route, which answers `401 invalid_token_type` first |
 | 403 | `shared_visibility_disabled` | `?visibility=shared` while `VAULT_SVCDOC_SHARED_ENABLED` is off |
 | 409 | `quota_exceeded` | Would breach the document count for this `(client, subject)` or the byte budget for this subject |
 | 413 | `document_too_large` | Body exceeds `VAULT_SVCDOC_MAX_SIZE`, either at the reader or after canonicalisation |
@@ -3450,7 +3523,7 @@ Audited as `svcdoc_put`, recording the key, canonical size, visibility and wheth
 
 Read a document body.
 
-**Authentication:** Bearer token with `svcdoc:read` and a `client_id` claim
+**Authentication:** Client-credentials token (`token_type: client`) with `svcdoc:read`
 **Rate limit:** 300 per minute
 
 **Query parameters:**
@@ -3475,7 +3548,7 @@ Read a document body.
 | 400 | `invalid_key`, `invalid_subject` | Path segment outside its charset or over 128 bytes |
 | 401 | `missing_authorization`, `invalid_authorization`, `invalid_token`, `invalid_token_type` | Standard bearer-token failures |
 | 403 | `insufficient_scope` | Token lacks `svcdoc:read` |
-| 403 | `client_credentials_required` | Token has the scope but no `client_id` claim |
+| 403 | `client_credentials_required` | Token has the scope but is not a client-credentials token. Unreachable through the shipped route, which answers `401 invalid_token_type` first |
 | 404 | `document_not_found` | No readable document at that triple. Also covers a private document owned by another client, and an `owner` that names no registered client |
 | 409 | `ambiguous_document` | Two or more other clients publish a shared document at this key and no `owner` was named |
 | 429 | `rate_limit_exceeded` | Rate limit exceeded |
@@ -3498,7 +3571,7 @@ Audited as `svcdoc_get`, recording the key, the resolved owner id, and whether t
 
 Delete the caller's own document. A client can never delete another client's row, shared or not.
 
-**Authentication:** Bearer token with `svcdoc:write` and a `client_id` claim
+**Authentication:** Client-credentials token (`token_type: client`) with `svcdoc:write`
 **Rate limit:** 60 per minute
 
 **Success response (200 OK):**
@@ -3514,7 +3587,7 @@ Delete the caller's own document. A client can never delete another client's row
 | 400 | `invalid_key`, `invalid_subject` | Path segment outside its charset or over 128 bytes |
 | 401 | `missing_authorization`, `invalid_authorization`, `invalid_token`, `invalid_token_type` | Standard bearer-token failures |
 | 403 | `insufficient_scope` | Token lacks `svcdoc:write` |
-| 403 | `client_credentials_required` | Token has the scope but no `client_id` claim |
+| 403 | `client_credentials_required` | Token has the scope but is not a client-credentials token. Unreachable through the shipped route, which answers `401 invalid_token_type` first |
 | 404 | `document_not_found` | The caller holds no document at that triple. Another client's shared document at the same key is not deletable and reports the same way |
 | 429 | `rate_limit_exceeded` | Rate limit exceeded |
 | 500 | `internal_error` | Storage failed |
@@ -3536,7 +3609,7 @@ Audited as `svcdoc_delete`.
 
 List the metadata of every document the caller may read for one subject, plus that subject's quota position. Bodies are never returned by a listing.
 
-**Authentication:** Bearer token with `svcdoc:read` and a `client_id` claim
+**Authentication:** Client-credentials token (`token_type: client`) with `svcdoc:read`
 **Rate limit:** 300 per minute
 
 **Success response (200 OK):**
@@ -3595,7 +3668,7 @@ The two `used_` fields have different scopes on purpose, because the two limits 
 | 400 | `missing_subject` | Defensive: the segment resolved empty. Not reachable through the mux |
 | 401 | `missing_authorization`, `invalid_authorization`, `invalid_token`, `invalid_token_type` | Standard bearer-token failures |
 | 403 | `insufficient_scope` | Token lacks `svcdoc:read` |
-| 403 | `client_credentials_required` | Token has the scope but no `client_id` claim |
+| 403 | `client_credentials_required` | Token has the scope but is not a client-credentials token. Unreachable through the shipped route, which answers `401 invalid_token_type` first |
 | 429 | `rate_limit_exceeded` | Rate limit exceeded |
 | 500 | `internal_error` | Storage failed |
 
@@ -3613,7 +3686,7 @@ Listing is the only route that writes no audit event; it discloses no body and t
 **What a caller must understand before integrating.**
 
 - **Documents are private to the writing `client_id` by default.** Privacy is enforced as a SQL predicate on the request path, not as a check after fetching, and the failure mode is `404`, not `403`. Do not design around distinguishing "not there" from "not yours"; you cannot.
-- **The handler asserts `claims.ClientID != ""` and does not rely on the scope check alone.** `RequireScope` looks only at the `scopes` array. Today a user token can never carry a `svcdoc` scope, because every user-token issuance site hardcodes `["read","write"]`, so the scope check happens to be sufficient. That is an accident of the current code and not an invariant: a change to user-scope issuance would otherwise silently open a service-owned store to end-user tokens. The ownership axis of this store is the client id, so the handler asserts it directly. It is also why a minted token carries no `client_id`: such a token is already refused at the auth middleware for its `token_type` and its audience, and this check would refuse it again.
+- **The caller must be a client-credentials token, and that is checked twice.** The route's auth middleware admits only `token_type: client`, and the handler makes the same test again (`403 client_credentials_required`) so that it holds for a chain assembled without that middleware. `RequireScope` looks only at the `scopes` array, and a non-empty `client_id` is not evidence of a service caller: a user token can carry one, naming the application the user signed in through. Through 1.1.3 the handler tested exactly that, a non-empty `client_id`, and the per-client rate limiter keyed on it, so a user who had logged in with a service's client id in the request body could spend that service's budget. The ownership axis of this store is the client id of a client-credentials token and nothing else. It is also why a minted token carries no `client_id`: such a token is already refused at the auth middleware for its `token_type` and its audience, and this check would refuse it again.
 - **`_global` is a real namespace, not a wildcard.** It is a subject like any other, with its own quota row, its own document count, and no relationship to any user. Writing user data under it removes that data from the subject's erasure cascade and from their data export.
 - **Sharing is a two-key decision.** A `shared` write needs both the operator flag and the explicit `?visibility=shared` parameter. Neither implies the other, and switching the flag off later does not retroactively unshare existing rows: it only refuses new shared writes.
 - **The 32-level depth bound and the 1024-key bound are validation, not tuning.** They are not operator-configurable and are not negotiable per client. A configuration document that needs 33 levels is a document that should be several documents.
@@ -4025,7 +4098,7 @@ curl https://vault42.example.com/.well-known/openid-configuration
 
 ## Endpoint Summary
 
-**108 API routes: 62 on the main binary, 46 on the admin gateway.** This table is the complete set. `tests/spec/route_drift_test.go` parses the route registrations in `internal/server/server.go` and `internal/adminapi/router.go` with `go/ast` and fails the build if a row here has no route behind it, or if a route exists with no row. Adding an endpoint without a row is not possible.
+**111 API routes: 63 on the main binary, 48 on the admin gateway.** This table is the complete set. `tests/spec/route_drift_test.go` parses the route registrations in `internal/server/server.go` and `internal/adminapi/router.go` with `go/ast` and fails the build if a row here has no route behind it, or if a route exists with no row. Adding an endpoint without a row is not possible.
 
 The **Mounted when** column is the answer to "why does this endpoint 404 in production". A route in a group that is not mounted does not exist, and `net/http.ServeMux` answers `404` in `text/plain` -- not the JSON error envelope.
 
@@ -4038,7 +4111,7 @@ The **Mounted when** column is the answer to "why does this endpoint 404 in prod
 - **Bearer + Confirm** -- Bearer token plus a recent password confirmation via `POST /auth/confirm`
 - **Bearer/Challenge** -- accepts both standard Bearer tokens and 2FA challenge tokens
 - **Bearer + password** -- Bearer token plus the current password re-submitted in the request body
-- **Scope `<name>`** -- Bearer client-credential token carrying that scope. `mint:token` and both `svcdoc:*` scopes additionally require the token to carry a `client_id` claim, which no user token does; without one the request is `403 client_credentials_required` even though the scope check passed
+- **Scope `<name>`** -- Bearer client-credential token carrying that scope. Every route gated on a scope takes a client-credentials token (`token_type: client`) and answers `401 invalid_token_type` to any other kind before the scope is looked at
 - **Session** -- admin gateway session cookie, behind mTLS and loopback-only enforcement. The permission the session's role must hold is in the Permission column.
 
 **Rate limit column.** `POST /mint` and the `/service/documents/*` routes are keyed by the authenticated `client_id`, not by source IP: their limiters are mounted inside the authentication middleware, so the per-client key function reads the client from the validated claims. Its source-IP fallback is unreachable, because a claimless request is rejected by the auth middleware first. See the endpoint sections above.
@@ -4070,7 +4143,7 @@ The **Mounted when** column is the answer to "why does this endpoint 404 in prod
 | `GET` | `/user/devices` | Bearer | -- | Always | List devices |
 | `PATCH` | `/user/devices/{id}` | Bearer | -- | Always | Rename a device |
 | `DELETE` | `/user/devices/{id}` | Bearer | -- | Always | Remove a device |
-| `DELETE` | `/user/account` | Bearer + password | 3/hour, fail-closed | Account-recovery repository wired | Self-service erasure with escrow |
+| `DELETE` | `/user/account` | Bearer + step-up + password | 3/hour per IP and 5/15 min per user, fail-closed | Account-recovery repository wired | Self-service erasure with escrow |
 | `GET` | `/user/data-export` | Bearer | 5/min | Always | GDPR Art. 15/20 data export |
 | `GET` | `/user/social` | Bearer | -- | Always | List linked federated identities |
 | `DELETE` | `/user/social/{id}` | Bearer | 5/15min | Always | Unlink a provider and its stored tokens |
@@ -4101,6 +4174,7 @@ The **Mounted when** column is the answer to "why does this endpoint 404 in prod
 | `DELETE` | `/user/blobs/named/{name}` | Bearer + Confirm | 5/15min | `VAULT_BLOB_QUOTA_BYTES` > 0 | Delete a blob by name |
 | `GET` | `/auth/oauth2/authorize` | None | 10/min | >= 1 provider configured | Start a social login |
 | `GET` | `/auth/oauth2/callback/{provider}` | None | 10/min | >= 1 provider configured | Provider redirect target |
+| `GET` | `/auth/oauth2/link/confirm` | None | 10/min (shared with the callback) | >= 1 provider configured | Confirm a mailed provider link to an existing account |
 | `POST` | `/auth/oauth2/exchange` | None | 10/min | >= 1 provider configured | Exchange the one-time code for tokens |
 | `POST` | `/client/token` | Basic | 10/min | Always | Client-credentials grant |
 | `POST` | `/kms/unwrap` | Scope `kms:unwrap` | 30/min, fail-closed | `KMS_ROOT_KEY_FILE` set | KEK envelope-unwrap oracle |
@@ -4131,6 +4205,7 @@ Served by `cmd/admin-gateway` only, never by the main binary. `admin-gateway.md`
 | `POST` | `/admin/users/import` | Session | `users:import` | Always | Batch import, passwordless + `import_pending` |
 | `POST` | `/admin/users/{id}/lock` | Session | `users:lock` | Always | Lock an account |
 | `POST` | `/admin/users/{id}/unlock` | Session | `users:unlock` | Always | Unlock an account |
+| `POST` | `/admin/users/{id}/reset-mfa` | Session | `users:unenroll` | Always | Remove every second factor and the second-factor lock, revoking live sessions |
 | `PUT` | `/admin/users/{id}/roles` | Session | `users:roles` | Always | Replace a user's role set; refuses names outside the catalog |
 | `POST` | `/admin/users/{id}/require-password-reset` | Session | `users:reset` | Always | Force a password reset, revoking live sessions |
 | `POST` | `/admin/users/{id}/clear-password-reset` | Session | `users:reset` | Always | Withdraw a forced password reset |
@@ -4164,6 +4239,7 @@ Served by `cmd/admin-gateway` only, never by the main binary. `admin-gateway.md`
 | `GET` | `/admin/admins` | Session | `admins:manage` | Always | List admin accounts |
 | `POST` | `/admin/admins` | Session | `admins:create` | Always | Create an admin (20-char minimum password) |
 | `POST` | `/admin/admins/{id}/revoke` | Session | `admins:revoke` | Always | Revoke an admin; self-revocation refused |
+| `POST` | `/admin/admins/{id}/unlock` | Session | `admins:create` | Always | Clear an admin's login lock and failed-login count |
 
 <!-- END ENDPOINT SUMMARY -->
 

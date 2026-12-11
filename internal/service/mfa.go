@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 
 	"github.com/42-v/vault42/internal/repository"
 )
@@ -23,9 +24,10 @@ const (
 	AAL1 AuthenticatorAssuranceLevel = 1
 
 	// AAL2 — multi-factor authentication: a memorized secret (password) plus a
-	// second factor such as a TOTP authenticator or an email one-time code.
-	// Proves possession and control of two distinct factors. NIST SP 800-63B
-	// §4.2 / §5.2.4.
+	// second factor such as a TOTP authenticator or a passkey. Proves
+	// possession and control of two distinct factors. NIST SP 800-63B
+	// §4.2 / §5.2.4. A mailed one-time code is not such a factor: see
+	// AALForMethods.
 	AAL2 AuthenticatorAssuranceLevel = 2
 
 	// AAL3 — multi-factor authentication using a hardware-based, phishing-
@@ -94,9 +96,21 @@ func factorsFrom(methods []string) factorSet {
 //   - WebAuthn with the authenticator's user-verification flag set → AAL2.
 //     That is a multi-factor cryptographic authenticator on its own: possession
 //     of the key plus the PIN or biometric that unlocked it.
-//   - a first factor (password or an upstream IdP assertion) plus any
-//     possession factor → AAL2.
-//   - anything else → AAL1.
+//   - a first factor (password or an upstream IdP assertion) plus a
+//     possession factor (TOTP, a backup code, WebAuthn) → AAL2.
+//   - anything else → AAL1, and that includes a first factor plus a mailed
+//     code.
+//
+// The mailed code does not count as a second factor, although Login requires
+// it. It used to: password plus email code was stamped AAL2 with "mfa" in amr.
+// But the mailbox the code goes to is the mailbox the password-reset link goes
+// to, so one compromise yields both. Whoever reads the user's mail resets the
+// password and then reads the code, and a relying party was told two
+// independent factors had been presented when one had. SP 800-63B-4 3.1.3.1
+// says so outright: email SHALL NOT be used for out-of-band authentication.
+// The step is still worth requiring, since it stops a caller who has only the
+// password; it is just not what AAL2 means. An account reaches AAL2 by
+// enrolling TOTP or a passkey.
 //
 // This function returns AAL3 for nothing, and the ceiling is deliberate rather
 // than an omission.
@@ -107,7 +121,7 @@ func factorsFrom(methods []string) factorSet {
 // cannot support this one. SP 800-63B-4 §2.2.4 requires an AAL3 authenticator to
 // be hardware-based and verifier-impersonation-resistant, and §5.2.4 requires
 // the verifier to establish that it is. This service requests "none" attestation
-// (internal/handler/webauthn.go:218 says so, and adoptUnknownCredentialFlags at
+// (internal/handler/webauthn.go:226 says so, and adoptUnknownCredentialFlags at
 // :612 depends on it), stores no AAGUID and no attestation statement, and has no
 // metadata service: nothing anywhere in the tree can distinguish a FIDO2
 // security key from a passkey synced through a consumer cloud account. Both
@@ -129,7 +143,8 @@ func factorsFrom(methods []string) factorSet {
 func AALForMethods(methods []string, userVerified bool) AuthenticatorAssuranceLevel {
 	f := factorsFrom(methods)
 	firstFactor := f.password || f.federated
-	possession := f.totp || f.emailOTP || f.backupCode || f.webAuthn
+	// The mailed code is deliberately absent. See the paragraph above.
+	possession := f.totp || f.backupCode || f.webAuthn
 	switch {
 	case f.webAuthn && userVerified:
 		return AAL2
@@ -198,6 +213,19 @@ func NewMFAService(totp repository.TOTPRepository, webauthn repository.WebAuthnR
 // IsRequired returns whether MFA is required by server configuration.
 func (s *MFAService) IsRequired() bool {
 	return s.mfaRequired
+}
+
+// DiscardPendingTOTP removes a TOTP secret whose setup was started and never
+// confirmed. A verified secret is untouched. Best-effort and safe on a nil
+// service: the row it removes can never satisfy a login challenge, so a failure
+// here leaves a setup that expires on its own.
+func (s *MFAService) DiscardPendingTOTP(ctx context.Context, userID string) {
+	if s == nil || s.totpRepo == nil {
+		return
+	}
+	if err := s.totpRepo.DeleteUnverifiedByUserID(ctx, userID); err != nil {
+		log.Printf("mfa: failed to discard the pending TOTP setup for %s: %v", userID, err)
+	}
 }
 
 // MFAStatus describes the MFA state for a user. Its wire shape is defined by

@@ -264,7 +264,7 @@ func (p *OIDCProvider) Exchange(ctx context.Context, code, codeVerifier string) 
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxProviderResponse))
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("oidc exchange: status %d: %s", resp.StatusCode, body)
+		return nil, fmt.Errorf("oidc exchange: status %d: %s", resp.StatusCode, bodyExcerpt(body))
 	}
 	var result struct {
 		AccessToken  string `json:"access_token"`  // #nosec G117 -- OAuth2 response field per RFC 6749

@@ -43,6 +43,13 @@ const (
 // untested.
 func oidcCallbackClaims(t *testing.T, mutate func(vjwt.MapClaims)) *vaultcrypto.VaultClaims {
 	t.Helper()
+	return oidcCallbackClaimsForRoles(t, nil, mutate)
+}
+
+// oidcCallbackClaimsForRoles is oidcCallbackClaims for an account whose
+// auth.users.roles is roles.
+func oidcCallbackClaimsForRoles(t *testing.T, roles []string, mutate func(vjwt.MapClaims)) *vaultcrypto.VaultClaims {
+	t.Helper()
 
 	// The JWKS loader enforces a 2048-bit minimum modulus.
 	idpKey, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -90,7 +97,7 @@ func oidcCallbackClaims(t *testing.T, mutate func(vjwt.MapClaims)) *vaultcrypto.
 	}
 	users := &mocks.MockUserRepo{
 		GetByIDFn: func(_ context.Context, id string) (*model.User, error) {
-			return &model.User{ID: id, EmailVerified: true}, nil
+			return &model.User{ID: id, EmailVerified: true, Roles: roles}, nil
 		},
 	}
 	social := &mocks.MockSocialAccountRepo{

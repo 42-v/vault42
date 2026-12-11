@@ -56,10 +56,47 @@ Score-based detection -- cumulative score >= `BRIDGE_FLAG_THRESHOLD` (default: 1
 | Signal | Score | How |
 |--------|-------|-----|
 | Automation User-Agent | +30 | curl, sqlmap, nikto, gobuster, nuclei, etc. |
-| Rate exceeded | +50 | Sliding window counter per IP exceeds threshold |
+| Rate exceeded | +50 | Sliding window counter per source exceeds threshold |
 | Failed login | +20 each | `ModifyResponse` inspects 401 on `POST /auth/login` |
-| Decoy path hit | +100 | `/wp-admin`, `/phpmyadmin`, etc. -- instant flag |
+| Decoy path, POST or any other non-safe method | +100 | `/wp-admin`, `/phpmyadmin`, etc. -- instant flag |
+| Decoy path, GET/HEAD | half the threshold, once per source | never flags on its own; the next signal does |
 | Admin manual flag | +100 | `POST /bridge/flag` |
+
+A *source* is the client address for IPv4 and its /64 for IPv6: the rate,
+failed-login and score counters and the flag itself are all keyed on it, so
+rotating addresses inside one IPv6 subscriber prefix neither resets a counter nor
+escapes a flag.
+
+**Requests another site caused.** A page anywhere can make a visitor's browser
+fetch a decoy path (`<img>`, `<iframe>`, a font, a prefetch, a link). A GET or
+HEAD with no `Authorization` header and no body that the browser marks as started
+by another site (`Sec-Fetch-Site: cross-site`/`same-site`, or a foreign or
+`null` `Origin`/`Referer`) does not get the decoy GET's half-threshold score.
+That is the whole exemption. Those headers are chosen by the client, so they are
+never consulted for the User-Agent, the rate, a decoy POST or other method, or a
+failed login: a scanner that sends them is flagged exactly as one that does not.
+What remains possible for a hostile page: about 61 cross-site requests from one
+visitor inside the rate window cross the rate threshold, and an auto-submitted
+form to a decoy path flags at once. Both are accepted; the alternative was a
+header that switches detection off.
+
+**Flag table bound.** At most 20,000 flags, and at most 256 /64 flags per IPv6
+/48. When a /48 already holds 256 and another /64 in it earns a flag, the whole
+/48 is flagged as one entry (`<prefix>/48` in `/bridge/flags` and Redis; log line
+"flagged the whole /48", webhook `auto_flag_prefix` with `network`). Refusing it
+instead let 256 sacrificial flags buy the rest of the /48 an opt-out. The cost
+falls on anyone sharing that /48 (a provider that hands customers /64s out of one
+/48): while 256 of its /64s are flagged at once, all of it is served the
+honeypot until the /48 flag expires. `DELETE /bridge/flag` with the /48, or any
+address in it, removes the /48 flag; the next flag earned from a /48 that still
+holds 256 live flags collapses it again. When the whole table is full, a new
+automatic flag is refused (logged as `flag refused` with the masked network, and
+webhooked as `flag_refused`; the request that earned it is still answered from
+the honeypot or decoy) and no unexpired flag is ever evicted for it: evicting
+let a flood of throwaway flags erase every earlier flag, the flooder's own
+included. Operator flags (`POST /bridge/flag`) are admitted at the cap. Flags
+an older bridge stored in Redis under a full IPv6 address are moved to their /64
+key at startup.
 
 ## Routing Logic
 
@@ -68,7 +105,7 @@ Request
   │
   ├─ /bridge/* path? ──────────── Admin/health handlers
   │
-  ├─ Decoy path? ─────────────── Flag IP (+100) + serve fake login page
+  ├─ Decoy path? ─────────────── POST etc.: flag; GET: score (see above); serve fake login page
   │
   ├─ IP already flagged? ─────── Route to honeypot
   │
@@ -97,7 +134,7 @@ a bridge flagged them for the full `BRIDGE_FLAG_TTL` and then answered every
 later request with fabricated key, user, session and audit data. `/administrator`
 stays because it is Joomla's and nothing under it is registered.
 
-POST on decoy forms returns fake "invalid credentials". All subsequent requests from that IP route to the honeypot.
+POST on decoy forms returns fake "invalid credentials". All subsequent requests from that source route to the honeypot.
 
 ## Admin API
 
@@ -143,7 +180,7 @@ curl -X DELETE https://bridge/bridge/flag \
 | `BRIDGE_WEBHOOK_URL` | -- | Optional webhook for flag events |
 | `BRIDGE_ADMIN_TOKEN_FILE` | -- | Admin token (`_FILE` convention) |
 | `BRIDGE_REDIS_ADDR` | -- | Optional Redis for persistent flags |
-| `BRIDGE_TRUSTED_PROXIES` | -- | CIDR list for proxy IP detection |
+| `BRIDGE_TRUSTED_PROXIES` | -- | Addresses or CIDRs of the proxy in front of the bridge; empty when clients connect directly. An entry wider than an IPv4 /8 or IPv6 /32, or with a leading zero, stops the bridge at startup |
 | `BRIDGE_REAL_IP_HEADER` | -- | Header from proxy (e.g. `CF-Connecting-IP`) |
 | `BRIDGE_LOG_LEVEL` | `info` | Log level (`info`, `debug`) |
 | `BRIDGE_MAX_BODY_BYTES` | `16777216` | Cap on a proxied request body |

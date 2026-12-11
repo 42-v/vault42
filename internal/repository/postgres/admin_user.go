@@ -115,20 +115,34 @@ func (r *AdminUserRepo) Update(ctx context.Context, user *model.AdminUser) error
 }
 
 // IncrementFailedLogin atomically increments the failed login counter and returns the new count.
+//
+// A lock that has run out takes the count with it. The counter used to be reset
+// by a successful login and by nothing else, and a locked admin cannot log in,
+// so after the first lock it sat at the threshold for good: one wrong password
+// every lockout period, from any client certificate, re-locked the account
+// indefinitely. The first failure after an expired lock now starts a new count
+// at 1 and clears the spent locked_until, in the same statement that counts it,
+// so two concurrent failures cannot both restart the count.
 func (r *AdminUserRepo) IncrementFailedLogin(ctx context.Context, id string) (int, error) {
 	var newCount int
 	err := r.db.Pool.QueryRow(ctx,
-		`UPDATE auth.admin_users SET failed_login_count = failed_login_count + 1 WHERE id=$1 RETURNING failed_login_count`, id).Scan(&newCount)
+		`UPDATE auth.admin_users
+		 SET failed_login_count = CASE WHEN locked_until IS NOT NULL AND locked_until <= NOW() THEN 1 ELSE failed_login_count + 1 END,
+		     locked_until = CASE WHEN locked_until IS NOT NULL AND locked_until <= NOW() THEN NULL ELSE locked_until END
+		 WHERE id=$1 RETURNING failed_login_count`, id).Scan(&newCount)
 	if err != nil {
 		return 0, fmt.Errorf("increment admin failed login: %w", err)
 	}
 	return newCount, nil
 }
 
-// ResetFailedLogin resets the failed login counter to zero.
+// ResetFailedLogin resets the failed login counter to zero and lifts any lock.
+// The two travel together: a cleared counter under a standing lock is still a
+// locked account, and a lifted lock over a counter at the threshold re-locks on
+// the next single failure.
 func (r *AdminUserRepo) ResetFailedLogin(ctx context.Context, id string) error {
 	_, err := r.db.Pool.Exec(ctx,
-		`UPDATE auth.admin_users SET failed_login_count = 0 WHERE id=$1`, id)
+		`UPDATE auth.admin_users SET failed_login_count = 0, locked_until = NULL WHERE id=$1`, id)
 	if err != nil {
 		return fmt.Errorf("reset admin failed login: %w", err)
 	}

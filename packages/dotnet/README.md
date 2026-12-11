@@ -53,6 +53,16 @@ Security defaults (cannot be disabled by configuration):
 - RSA modulus < 2048 bits is rejected.
 - JWKS body is bounded by `MaxJwksBytes`.
 - Token validation failures return a generic `invalid_token` reason — no validator-specific leakage.
+- The `2fa_challenge` token, issued on a correct password before the second factor, is never accepted.
+
+Which tokens authenticate:
+
+| Token | `token_type` | Accepted |
+|---|---|---|
+| User access token | `Bearer` | Yes, by default |
+| Client-credentials token (`POST /client/token`) | `client` | Only with `options.AcceptedTokenTypes.Add(VaultTokenTypes.Client)`. `sub` is then a client id; check `User.IsClientCredentials()` |
+| Minted assertion (`POST /mint`) | `mint` | Only with `options.MintAudience` set to the server's `VAULT_MINT_AUDIENCE`. Check `User.IsMinted()`; `User.GetMintedBy()` names the minting client |
+| 2FA challenge, DPoP-bound (`cnf`), or no `token_type` | | Never |
 
 ## `Vault42.Blazor` — minimal usage
 

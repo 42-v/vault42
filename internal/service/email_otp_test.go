@@ -56,13 +56,13 @@ func TestSendEmailOTP(t *testing.T) {
 		return nil
 	}
 
-	err := svc.SendEmailOTP(context.Background(), "user-123", "user@example.com")
+	err := svc.SendEmailOTP(context.Background(), "user-123", "user@example.com", "challenge-1")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if cachedKey != "email_otp:user-123" {
-		t.Errorf("cache key = %q, want email_otp:user-123", cachedKey)
+	if cachedKey != "email_otp:user-123:challenge-1" {
+		t.Errorf("cache key = %q, want email_otp:user-123:challenge-1", cachedKey)
 	}
 	if cachedValue == "" {
 		t.Error("cache value should be non-empty HMAC signature")
@@ -86,13 +86,13 @@ func TestVerifyEmailOTP_Valid(t *testing.T) {
 	sig := vaultcrypto.HMACSign([]byte(code), svc.hmacSecret)
 
 	mockCache.GetAndDeleteFn = func(_ context.Context, key string) (string, error) {
-		if key == "email_otp:user-123" {
+		if key == "email_otp:user-123:challenge-1" {
 			return sig, nil
 		}
 		return "", nil
 	}
 
-	err := svc.VerifyEmailOTP(context.Background(), "user-123", code)
+	err := svc.VerifyEmailOTP(context.Background(), "user-123", "challenge-1", code)
 	if err != nil {
 		t.Fatalf("expected valid OTP, got error: %v", err)
 	}
@@ -106,7 +106,7 @@ func TestVerifyEmailOTP_WrongCode(t *testing.T) {
 		return sig, nil
 	}
 
-	err := svc.VerifyEmailOTP(context.Background(), "user-123", "999999")
+	err := svc.VerifyEmailOTP(context.Background(), "user-123", "challenge-1", "999999")
 	if !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("expected ErrInvalidCredentials, got %v", err)
 	}
@@ -119,7 +119,7 @@ func TestVerifyEmailOTP_Expired(t *testing.T) {
 		return "", nil // empty = expired/not found
 	}
 
-	err := svc.VerifyEmailOTP(context.Background(), "user-123", "123456")
+	err := svc.VerifyEmailOTP(context.Background(), "user-123", "challenge-1", "123456")
 	if !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("expected ErrInvalidCredentials for expired OTP, got %v", err)
 	}
@@ -141,12 +141,12 @@ func TestVerifyEmailOTP_SingleUse(t *testing.T) {
 	}
 
 	// First verify succeeds
-	if err := svc.VerifyEmailOTP(context.Background(), "user-123", code); err != nil {
+	if err := svc.VerifyEmailOTP(context.Background(), "user-123", "challenge-1", code); err != nil {
 		t.Fatalf("first verify should succeed: %v", err)
 	}
 
 	// Second verify fails (replay)
-	if err := svc.VerifyEmailOTP(context.Background(), "user-123", code); !errors.Is(err, ErrInvalidCredentials) {
+	if err := svc.VerifyEmailOTP(context.Background(), "user-123", "challenge-1", code); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("second verify should fail with ErrInvalidCredentials, got %v", err)
 	}
 }
@@ -166,7 +166,7 @@ func TestSendEmailOTP_NilCache(t *testing.T) {
 		"", 15, false, []byte("test-secret"),
 	)
 
-	err := svc.SendEmailOTP(context.Background(), "user-1", "test@test.com")
+	err := svc.SendEmailOTP(context.Background(), "user-1", "test@test.com", "challenge-1")
 	if err == nil {
 		t.Error("expected error when cache is nil")
 	}

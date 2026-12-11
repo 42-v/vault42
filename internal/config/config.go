@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/42-v/vault42/internal/forwarded"
 )
 
 // Config holds all configuration for The Vault. Values are populated from
@@ -206,6 +208,11 @@ type Config struct {
 
 	// TrustedProxies is a list of CIDR ranges or IPs trusted to set X-Forwarded-For (TRUSTED_PROXIES).
 	TrustedProxies []string
+	// TrustedProxiesNone records TRUSTED_PROXIES=none: the operator's statement
+	// that nothing sits in front of this listener, so the peer address is the
+	// client. The production profile refuses to start without either this or a
+	// list (checkTrustedProxies).
+	TrustedProxiesNone bool
 
 	// RealIPHeader is the HTTP header containing the real client IP set by a trusted proxy (REAL_IP_HEADER).
 	// Only trusted when the direct connection comes from a trusted proxy.
@@ -561,6 +568,9 @@ func Load() (*Config, error) {
 
 	// Load trusted proxies from comma-separated CIDR/IP list
 	c.TrustedProxies = envList("TRUSTED_PROXIES")
+	if isTrustedProxiesNone(c.TrustedProxies) {
+		c.TrustedProxies, c.TrustedProxiesNone = nil, true
+	}
 
 	// Real IP header (proxy-specific, e.g. "CF-Connecting-IP")
 	c.RealIPHeader = strings.TrimSpace(os.Getenv("REAL_IP_HEADER"))
@@ -702,6 +712,11 @@ func (c *Config) Validate() error {
 	if err := c.checkAdminTokenFile(); err != nil {
 		return err
 	}
+	// Every profile: the name decides how the provider is treated, and a dev
+	// configuration that renames a partner IdP "github" is carried forward.
+	if err := c.checkOIDCProviderNames(); err != nil {
+		return err
+	}
 	if c.Profile == ProfileDev {
 		return nil
 	}
@@ -761,6 +776,9 @@ func (c *Config) Validate() error {
 	if c.TLSEnabled && (c.TLSCertFile == "" || c.TLSKeyFile == "") && !c.ForceSecureCookies {
 		return fmt.Errorf("VAULT_TLS_CERT_FILE and VAULT_TLS_KEY_FILE required when TLS is enabled in %s profile (or set VAULT_FORCE_SECURE_COOKIES=true for proxy termination)", c.Profile)
 	}
+	if err := c.checkTrustedProxies(); err != nil {
+		return err
+	}
 	if err := c.checkGeoFence(); err != nil {
 		return err
 	}
@@ -802,22 +820,14 @@ func (c *Config) warnOnDegradedControls() {
 	// deployment. Every client then shares one rate-limit bucket, one lockout
 	// counter and one address in the audit log.
 	//
-	// The lockout consequence is the sharp one, and it is why this warns on the
-	// setting itself rather than only on the two headers that depend on it. The
-	// per-source lockout is keyed on (account, source): with one source for the
-	// whole deployment it collapses back to an account-wide lock at the low
-	// threshold, which is the five-request, no-credential denial of service
-	// against any account whose email is known that the two-threshold scheme was
-	// built to remove — while the account-wide threshold above it becomes
-	// unreachable, because there is never a second source to reach it with.
-	//
-	// The shipped chart defaults to empty and sets neither header, so keying this
-	// off the headers meant the one deployment that most needed the warning was
-	// the one deployment that never got it. It stays a warning rather than a
-	// hard failure because the effect is a weaker deployment, not an open door,
-	// and a cluster already running this way must not stop booting on upgrade.
+	// The production profile no longer reaches this line with the key unset:
+	// checkTrustedProxies refuses that. What is left to warn about is the
+	// embedded and honeypot profiles, which still boot with it empty, and the
+	// headers an explicit TRUSTED_PROXIES=none leaves unread.
 	if len(c.TrustedProxies) == 0 {
-		log.Printf("SECURITY WARNING: TRUSTED_PROXIES is empty, so every client is attributed to the address of the hop in front of vault42; behind an ingress that is one address for the whole deployment, which collapses per-source rate limiting and per-source account lockout into a single shared counter")
+		if !c.TrustedProxiesNone {
+			log.Printf("SECURITY WARNING: TRUSTED_PROXIES is empty, so every client is attributed to the address of the hop in front of vault42; behind an ingress that is one address for the whole deployment, which collapses per-source rate limiting and per-source account lockout into a single shared counter")
+		}
 		for _, h := range []struct{ name, value string }{
 			{"REAL_IP_HEADER", c.RealIPHeader},
 			{"VAULT_TLS_FINGERPRINT_HEADER", c.TLSFingerprintHeader},
@@ -897,6 +907,86 @@ func (c *Config) checkDatabaseLink() error {
 		log.Printf("SECURITY WARNING: DB_SSLMODE=%s does not guarantee an encrypted database connection in %s profile; role passwords and every row travel in cleartext unless the link is private", c.DBSSLMode, c.Profile)
 	}
 	return nil
+}
+
+// trustedProxiesNone is the value of TRUSTED_PROXIES that says "there is no
+// proxy in front of this listener".
+const trustedProxiesNone = "none"
+
+// isTrustedProxiesNone reports whether a TRUSTED_PROXIES list is the single
+// acknowledgement value rather than a list of addresses.
+func isTrustedProxiesNone(entries []string) bool {
+	return len(entries) == 1 && strings.EqualFold(entries[0], trustedProxiesNone)
+}
+
+// checkTrustedProxies refuses a production vault42 that has not been told what
+// is in front of it.
+//
+// With no trusted proxy ClientIP returns the peer address. Behind an ingress
+// or a tunnel that is one address for the whole deployment, and every per-IP
+// control keys on it: five junk logins from anyone answer the next correct
+// password with 429 for fifteen minutes, thirty cookieless refreshes end every
+// session at access-token expiry, three reset requests close password reset for
+// an hour, and twenty failures lock every account. The chart shipped the key
+// empty and its Service is ClusterIP, so that was every internet-facing
+// install.
+//
+// This used to be a SECURITY WARNING, on the reasoning that the effect was a
+// weaker deployment rather than an open door. A deployment anyone can hold
+// down with six requests per quarter hour is not a weaker deployment, and the
+// warning was printed once into a log nobody was reading. So it refuses, the
+// way checkDatabaseLink does, and an operator whose vault42 really is the
+// first hop says so with TRUSTED_PROXIES=none, which keeps the posture visible
+// in the manifest. A request that then arrives carrying a forwarding header is
+// reported by middleware.ClientIPContext.
+//
+// Production only. The embedded profile is a sidecar whose trust comes from
+// VAULT_EMBEDDED_TRUSTED_UPSTREAM, and the honeypot is addressed by the bridge.
+func (c *Config) checkTrustedProxies() error {
+	if c.Profile != ProfileProduction {
+		return nil
+	}
+	for _, entry := range c.TrustedProxies {
+		if err := TrustedProxyEntryProblem(entry); err != nil {
+			return fmt.Errorf("%w in %s profile", err, c.Profile)
+		}
+	}
+	if len(c.TrustedProxies) > 0 || c.TrustedProxiesNone {
+		return nil
+	}
+	return fmt.Errorf("TRUSTED_PROXIES required in %s profile: list the address or CIDR of the ingress, tunnel or load balancer in front of vault42 (with REAL_IP_HEADER when it sets one), or set TRUSTED_PROXIES=%s when clients connect to vault42 directly; unset, every client behind a proxy shares one rate-limit bucket and one lockout counter", c.Profile, trustedProxiesNone)
+}
+
+// TrustedProxyEntryProblem says why production refuses one TRUSTED_PROXIES
+// entry, or returns nil. The chart's vault.trustedProxyProblem helper renders
+// the same verdicts; tests/spec holds the two together.
+func TrustedProxyEntryProblem(entry string) error {
+	if _, err := forwarded.ParseTrustedPrefix(entry); err != nil {
+		return fmt.Errorf("TRUSTED_PROXIES entry %q is not an IP address or CIDR range: %v", entry, err)
+	}
+	if wideTrustedProxy(entry) {
+		return fmt.Errorf("TRUSTED_PROXIES entry %q trusts a range wider than an IPv4 /8 or an IPv6 /32: every client inside it could then name any address in X-Forwarded-For, and with 0.0.0.0/0 or ::/0 that is every client; list the ingress, tunnel or load balancer itself", entry)
+	}
+	return nil
+}
+
+// wideTrustedProxy reports whether a TRUSTED_PROXIES entry covers more than an
+// IPv4 /8 or an IPv6 /32. Those are not a proxy hop: 0.0.0.0/0, ::/0 and
+// ::ffff:0.0.0.0/96 meet "TRUSTED_PROXIES is set" and hand the client address
+// to whoever writes the leftmost X-Forwarded-For entry, which is the forged-IP
+// problem the setting exists to prevent (R5-PLAT-4). An IPv4-mapped range is
+// judged as the IPv4 range it maps.
+//
+// The entry is read by forwarded.ParseTrustedPrefix, the parser the matcher
+// uses. v2 parsed it with netip here and net.ParseCIDR in the matcher, and
+// called anything netip refused "not wide": 0.0.0.0/00 and
+// 0::ffff:0.0.0.0/096 passed and trusted everyone (R6 V2-4). An entry that
+// does not parse is reported by checkTrustedProxies, not passed.
+func wideTrustedProxy(entry string) bool {
+	p, err := forwarded.ParseTrustedPrefix(entry)
+	// The width rule lives in forwarded so the bridge applies the same one
+	// to BRIDGE_TRUSTED_PROXIES (R7 V3-2).
+	return err == nil && forwarded.WideTrustedPrefix(p)
 }
 
 // checkGeoFence refuses a geo-fence that cannot fire.
@@ -1179,6 +1269,33 @@ type OIDCProviderConfig struct {
 	ClientID     string
 	ClientSecret string
 	Scopes       string // optional, space-delimited; "" -> "openid email profile"
+	// AllowedEmailDomains (VAULT_OIDC_<NAME>_ALLOWED_EMAIL_DOMAINS,
+	// comma-separated) are the email domains this provider is trusted to assert.
+	// See Config.OAuthAllowedEmailDomains.
+	AllowedEmailDomains []string
+}
+
+// builtInOAuthProviders are the provider names the binary registers itself
+// (VAULT_OAUTH_<NAME>_*), and which the handlers treat as first-party.
+var builtInOAuthProviders = []string{"google", "github", "facebook"}
+
+// checkOIDCProviderNames refuses a generic OIDC provider named after a
+// built-in one.
+//
+// The name is the provider's identity everywhere downstream: the callback
+// route, the state, the link rows, and the first-party treatment the OAuth
+// handler gives google, github and facebook (link confirmation without
+// ALLOWED_EMAIL_DOMAINS, R5-PLAT-9). VAULT_OIDC_PROVIDERS=github pointed at a
+// partner or self-hosted IdP silently replaced the built-in provider and
+// inherited that treatment (R6 V2-8).
+func (c *Config) checkOIDCProviderNames() error {
+	for _, op := range c.OIDCProviders {
+		if slices.Contains(builtInOAuthProviders, op.Name) {
+			return fmt.Errorf("VAULT_OIDC_PROVIDERS names %q, which is a built-in provider: a generic OIDC provider may not take a built-in provider's name, because the name decides how far its asserted email addresses are trusted. Rename it (for example %q, with VAULT_OIDC_%s_* renamed to match), or configure the built-in provider with VAULT_OAUTH_%s_CLIENT_ID",
+				op.Name, op.Name+"-oidc", strings.ToUpper(op.Name)+"_OIDC", strings.ToUpper(op.Name))
+		}
+	}
+	return nil
 }
 
 // loadOIDCProviders parses VAULT_OIDC_PROVIDERS (comma-separated provider names)
@@ -1209,8 +1326,57 @@ func (c *Config) loadOIDCProviders() {
 			ClientID:     clientID,
 			ClientSecret: secret,
 			Scopes:       os.Getenv(prefix + "SCOPES"),
+
+			AllowedEmailDomains: parseEmailDomains(os.Getenv(prefix + "ALLOWED_EMAIL_DOMAINS")),
 		})
 	}
+}
+
+// parseEmailDomains parses a comma-separated list of email domains into its
+// lower-cased, non-empty entries. A leading "@" is accepted and dropped, since
+// "@corp.example" is how people write a domain when they mean an address.
+func parseEmailDomains(v string) []string {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		d := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(part)), "@")
+		if d != "" {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// OAuthAllowedEmailDomains returns, per configured provider name, the email
+// domains that provider is trusted to assert an address in. A provider with no
+// entry is unrestricted.
+//
+// A federated provider is an authority for the mailboxes it runs, and vault42
+// had no way to say which those are: every configured provider could assert any
+// address, so a partner tenant, a customer realm or a self-service IdP could
+// name an address at somebody else's domain and be believed. With a list set, a
+// first-time sign-in asserting an address outside it is refused before any
+// account is looked up, created or mailed.
+//
+// The generic OIDC providers carry the list in their own block
+// (VAULT_OIDC_<NAME>_ALLOWED_EMAIL_DOMAINS); the three built-in providers read
+// VAULT_OAUTH_{GOOGLE,GITHUB,FACEBOOK}_ALLOWED_EMAIL_DOMAINS.
+func (c *Config) OAuthAllowedEmailDomains() map[string][]string {
+	out := map[string][]string{}
+	for name, env := range map[string]string{
+		"google":   "VAULT_OAUTH_GOOGLE_ALLOWED_EMAIL_DOMAINS",
+		"github":   "VAULT_OAUTH_GITHUB_ALLOWED_EMAIL_DOMAINS",
+		"facebook": "VAULT_OAUTH_FACEBOOK_ALLOWED_EMAIL_DOMAINS",
+	} {
+		if domains := parseEmailDomains(os.Getenv(env)); len(domains) > 0 {
+			out[name] = domains
+		}
+	}
+	for _, op := range c.OIDCProviders {
+		if len(op.AllowedEmailDomains) > 0 {
+			out[op.Name] = op.AllowedEmailDomains
+		}
+	}
+	return out
 }
 
 // DatabaseURL builds a PostgreSQL connection string for the given role.

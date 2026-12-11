@@ -33,6 +33,8 @@ var bridgeEnvKeys = []string{
 	"BRIDGE_STRIP_HEADERS",
 	"BRIDGE_MAX_BODY_BYTES",
 	"BRIDGE_MAX_INFLIGHT",
+	"BRIDGE_HONEYPOT_MAX_INFLIGHT",
+	"BRIDGE_REDIS_PASSWORD_FILE",
 }
 
 // clearBridgeEnv blanks every BRIDGE_* variable for the duration of the test.
@@ -451,19 +453,21 @@ func TestLoadConfigTrustedProxies(t *testing.T) {
 			want:  []string{"10.0.0.0/8"},
 		},
 		{
-			name:    "a bare address is not a CIDR",
-			value:   "10.0.0.1",
-			wantErr: `invalid trusted proxy CIDR "10.0.0.1"`,
+			// R7 V3-2: the vault's parser reads a bare address as a /32 (the
+			// bridge used to refuse it), so the two hops accept the same list.
+			name:  "a bare address is a single host",
+			value: "10.0.0.1",
+			want:  []string{"10.0.0.1/32"},
 		},
 		{
 			name:    "nonsense",
 			value:   "not-a-cidr",
-			wantErr: `invalid trusted proxy CIDR "not-a-cidr"`,
+			wantErr: `BRIDGE_TRUSTED_PROXIES entry "not-a-cidr" is not an IP address or CIDR range`,
 		},
 		{
 			name:    "one bad entry rejects the whole list",
 			value:   "10.0.0.0/8,999.0.0.0/8",
-			wantErr: `invalid trusted proxy CIDR "999.0.0.0/8"`,
+			wantErr: `BRIDGE_TRUSTED_PROXIES entry "999.0.0.0/8" is not an IP address or CIDR range`,
 		},
 	}
 

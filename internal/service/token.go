@@ -312,10 +312,22 @@ func (s *TokenService) IssueRotatedPair(ctx context.Context, userID string, role
 // was minted; they travel on the challenge so the second-factor verify can
 // state the full combination.
 func (s *TokenService) IssueChallengeToken(ctx context.Context, userID, fingerprint string, factors ...string) (string, error) {
+	token, _, err := s.IssueChallenge(ctx, userID, fingerprint, factors...)
+	return token, err
+}
+
+// IssueChallenge is IssueChallengeToken for a caller that also needs the
+// challenge's identity: it returns the signed token and its jti.
+//
+// The jti is what a mailed one-time code is bound to (AuthService.SendEmailOTP),
+// so the login path has to know it before the code is minted. Parsing it back
+// out of the token it had just signed would work and would be a second place
+// for the two to disagree.
+func (s *TokenService) IssueChallenge(ctx context.Context, userID, fingerprint string, factors ...string) (token, jti string, err error) {
 	now := time.Now()
-	jti, err := vaultcrypto.RandomUUID()
+	jti, err = vaultcrypto.RandomUUID()
 	if err != nil {
-		return "", fmt.Errorf("generate challenge JTI: %w", err)
+		return "", "", fmt.Errorf("generate challenge JTI: %w", err)
 	}
 
 	claims := vaultcrypto.VaultClaims{
@@ -331,6 +343,53 @@ func (s *TokenService) IssueChallengeToken(ctx context.Context, userID, fingerpr
 		Fingerprint: fingerprint,
 		TokenType:   "2fa_challenge",
 		Factors:     factors,
+	}
+	if jkt := dpop.Thumbprint(ctx); jkt != "" {
+		claims.Confirmation = &vaultcrypto.Confirmation{JKT: jkt}
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	token, err = vaultcrypto.SignToken(claims, s.privateKey, s.kid)
+	if err != nil {
+		return "", "", err
+	}
+	return token, jti, nil
+}
+
+// IssueClientToken creates the access token for a client-credentials grant.
+//
+// It is not IssueTokenPair with different arguments, because the token is a
+// different kind of credential and has to say so: token_type is
+// vaultcrypto.TokenTypeClient, which the user-route middleware refuses and the
+// service routes require. sub and client_id are both the client id. There is no
+// fingerprint, no authentication-event claim and no refresh token, since no end
+// user and no session stand behind it.
+//
+// ctx is read for the DPoP thumbprint exactly as IssueTokenPair reads it, so a
+// client that presented a proof at POST /client/token still receives a token
+// carrying cnf.jkt.
+func (s *TokenService) IssueClientToken(ctx context.Context, clientID string, roles, scopes []string) (string, error) {
+	now := time.Now()
+	jti, err := vaultcrypto.RandomUUID()
+	if err != nil {
+		return "", fmt.Errorf("generate client JTI: %w", err)
+	}
+
+	claims := vaultcrypto.VaultClaims{
+		RegisteredClaims: vjwt.RegisteredClaims{
+			Issuer:    s.issuer,
+			Audience:  vjwt.ClaimStrings{s.audience},
+			Subject:   clientID,
+			ExpiresAt: vjwt.NewNumericDate(now.Add(s.accessTokenTTL)),
+			NotBefore: vjwt.NewNumericDate(now),
+			IssuedAt:  vjwt.NewNumericDate(now),
+			ID:        jti,
+		},
+		Roles:     roles,
+		Scopes:    scopes,
+		ClientID:  clientID,
+		TokenType: vaultcrypto.TokenTypeClient,
 	}
 	if jkt := dpop.Thumbprint(ctx); jkt != "" {
 		claims.Confirmation = &vaultcrypto.Confirmation{JKT: jkt}

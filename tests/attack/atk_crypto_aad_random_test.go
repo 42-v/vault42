@@ -385,7 +385,7 @@ func TestRandomAttack_MeasureEmailOTPModuloBias(t *testing.T) {
 // The kid published in JWKS and stamped into every JWT header is a 64-bit
 // truncation of SHA-256 over the modulus alone:
 //
-//	internal/crypto/jwt.go:86  h := sha256.Sum256(pub.N.Bytes())
+//	internal/crypto/jwt.go:108  h := sha256.Sum256(pub.N.Bytes())
 //	                           s := hex.EncodeToString(h[:8])
 //
 // Two consequences, both proven below. The exponent is not covered, so two keys
@@ -422,7 +422,7 @@ func TestKIDAttack_ExponentIsNotCovered(t *testing.T) {
 		return
 	}
 	t.Errorf("two public keys differing in their exponent share the kid %s. The kid is "+
-		"SHA-256 over pub.N.Bytes() only (internal/crypto/jwt.go:87), so it does not "+
+		"SHA-256 over pub.N.Bytes() only (internal/crypto/jwt.go:109), so it does not "+
 		"uniquely identify a key. keystore.Import upserts ON CONFLICT (kid), so importing "+
 		"the second key would overwrite the first key's stored private material, and JWKS "+
 		"would publish one of them under an identifier the other also claims.", original)

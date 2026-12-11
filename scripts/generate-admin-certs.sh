@@ -27,11 +27,16 @@ openssl genrsa -out "$OUTDIR/server.key" 2048 2>/dev/null
 openssl req -new -key "$OUTDIR/server.key" \
     -out "$OUTDIR/server.csr" -subj "$SUBJECT" 2>/dev/null
 
-# SAN: localhost + loopback only
+# SAN: localhost + loopback only. extendedKeyUsage=serverAuth is what stops this
+# certificate being presented back to the gateway as a client certificate: both
+# leaves come from one CA, and a leaf with no EKU is valid for every purpose.
 cat > "$OUTDIR/server-ext.cnf" <<EOF
 [req]
 req_extensions = v3_req
 [v3_req]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
 subjectAltName = @alt_names
 [alt_names]
 DNS.1 = localhost
@@ -50,9 +55,21 @@ echo "--- Client Certificate ---"
 openssl genrsa -out "$OUTDIR/client.key" 2048 2>/dev/null
 openssl req -new -key "$OUTDIR/client.key" \
     -out "$OUTDIR/client.csr" -subj "/O=Vault/CN=admin-operator" 2>/dev/null
+
+# extendedKeyUsage=clientAuth: the gateway refuses a client certificate that does
+# not carry it. The extension file also makes this an X.509 v3 certificate; it
+# used to be v1 with no extensions at all.
+cat > "$OUTDIR/client-ext.cnf" <<EOF
+[v3_client]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = clientAuth
+EOF
+
 openssl x509 -req -days "$DAYS" -in "$OUTDIR/client.csr" \
     -CA "$OUTDIR/ca.crt" -CAkey "$OUTDIR/ca.key" -CAcreateserial \
-    -out "$OUTDIR/client.crt" 2>/dev/null
+    -out "$OUTDIR/client.crt" \
+    -extfile "$OUTDIR/client-ext.cnf" -extensions v3_client 2>/dev/null
 echo "Client: $OUTDIR/client.crt"
 
 # Cleanup CSRs and temp files

@@ -47,7 +47,17 @@ func (hh *HealthHandler) Healthz(w http.ResponseWriter, _ *http.Request) {
 // a constant.
 const readyCacheTTL = time.Second
 
-// Readyz checks both upstreams are reachable.
+// Readyz reports whether the bridge can do its job, which is to put clients
+// in front of the real vault.
+//
+// It used to require the honeypot as well. The honeypot is the one component
+// here an unauthenticated caller is meant to be able to hurt: six requests
+// killed it at the chart's memory limit, readiness then failed, the only
+// bridge pod left its Service, and nobody reached a real vault that was
+// perfectly healthy (R2-BRG-3). With the honeypot down a flagged caller gets
+// 502 and is never served by the real vault, so nothing fails open; everyone
+// else is unaffected, and readiness says so. The honeypot's state is still
+// probed and still shown to a caller with the admin token.
 //
 // detailed is true only for a caller that presented the admin token. An
 // anonymous caller gets the status code and an empty body: the per-upstream
@@ -58,9 +68,11 @@ func (hh *HealthHandler) Readyz(w http.ResponseWriter, _ *http.Request, detailed
 
 	status := "ready"
 	code := http.StatusOK
-	if !realOK || !honeypotOK {
+	if !realOK {
 		status = "not_ready"
 		code = http.StatusServiceUnavailable
+	} else if !honeypotOK {
+		status = "degraded"
 	}
 
 	if !detailed {

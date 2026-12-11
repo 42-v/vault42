@@ -108,7 +108,7 @@ func TestMFAVerify_ChallengeCompletionIsTheWholeResponse(t *testing.T) {
 		}
 		c := &mocks.MockCache{
 			GetAndDeleteFn: func(_ context.Context, key string) (string, error) {
-				if key == "email_otp:user-1" {
+				if key == "email_otp:user-1:chal-email" {
 					return signature, nil
 				}
 				return "", cache.ErrNotFound

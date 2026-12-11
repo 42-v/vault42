@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -48,8 +50,11 @@ func TestSendVerificationEmailSuccess(t *testing.T) {
 	var cachedKey string
 	var cachedValue string
 	mockCache.SetFn = func(_ context.Context, key, value string, _ time.Duration) error {
-		cachedKey = key
-		cachedValue = value
+		// The token key; the verify_user: reverse key is written after it.
+		if strings.HasPrefix(key, "verify:") {
+			cachedKey = key
+			cachedValue = value
+		}
 		return nil
 	}
 
@@ -753,6 +758,7 @@ func TestLoginRefreshTokenCreationError(t *testing.T) {
 
 func TestLoginMFANoMethodsProceeds(t *testing.T) {
 	hash := validPasswordHash(t)
+	lastLogin := time.Now().Add(-time.Hour)
 	mfaSvc := NewMFAService(
 		&mocks.MockTOTPRepo{},
 		&mocks.MockWebAuthnRepo{},
@@ -765,6 +771,9 @@ func TestLoginMFANoMethodsProceeds(t *testing.T) {
 			return &model.User{
 				ID: "user-1", Email: "nomethods@example.com",
 				PasswordHash: hash, EmailVerified: true,
+				// Has signed in before: a first login owes a mailed code even
+				// with MFA optional (mailboxProofOwed).
+				LastLoginAt: &lastLogin,
 			}, nil
 		}
 	})
@@ -783,31 +792,65 @@ func TestLoginMFANoMethodsProceeds(t *testing.T) {
 	}
 }
 
-func TestLoginClientIDPropagated(t *testing.T) {
+// TestLoginSignsOnlyTheVerifiedClientID is the service half of the client_id
+// rule: the body field (ClientID) is text the caller chose and reaches neither
+// the token nor the refresh row, and VerifiedClientID, which only the transport
+// sets after checking a client secret, reaches both.
+//
+// The body field used to be what was signed, so a user could put any registered
+// client's id into their own access token.
+func TestLoginSignsOnlyTheVerifiedClientID(t *testing.T) {
 	hash := validPasswordHash(t)
-	var storedClientID string
-	svc, _ := newMockAuthService(t, func(o *mockAuthOpts) {
-		o.userRepo.GetByEmailFn = func(_ context.Context, _ string) (*model.User, error) {
-			return &model.User{
-				ID: "user-1", Email: "client@example.com",
-				PasswordHash: hash, EmailVerified: true,
-			}, nil
-		}
-		o.tokenRepo.CreateFn = func(_ context.Context, rt *model.RefreshToken) error {
-			storedClientID = rt.ClientID
-			return nil
-		}
-	})
-
-	_, err := svc.Login(context.Background(), LoginInput{
-		Email: "client@example.com", Password: "correct-horse-battery-staple",
-		ClientID: "frontend-app",
-	}, "1.2.3.4", "TestAgent")
-	if err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name     string
+		body     string
+		verified string
+		want     string
+	}{
+		{"body field alone is not recorded", "someone-elses-client", "", ""},
+		{"verified client is recorded", "", "frontend-app", "frontend-app"},
+		{"verified client wins over the body", "someone-elses-client", "frontend-app", "frontend-app"},
 	}
-	if storedClientID != "frontend-app" {
-		t.Errorf("stored client_id = %q, want frontend-app", storedClientID)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var storedClientID string
+			svc, _ := newMockAuthService(t, func(o *mockAuthOpts) {
+				o.userRepo.GetByEmailFn = func(_ context.Context, _ string) (*model.User, error) {
+					return &model.User{
+						ID: "user-1", Email: "client@example.com",
+						PasswordHash: hash, EmailVerified: true,
+					}, nil
+				}
+				o.tokenRepo.CreateFn = func(_ context.Context, rt *model.RefreshToken) error {
+					storedClientID = rt.ClientID
+					return nil
+				}
+			})
+
+			result, err := svc.Login(context.Background(), LoginInput{
+				Email: "client@example.com", Password: "correct-horse-battery-staple",
+				ClientID: tt.body, VerifiedClientID: tt.verified,
+			}, "1.2.3.4", "TestAgent")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if storedClientID != tt.want {
+				t.Errorf("refresh row client_id = %q, want %q", storedClientID, tt.want)
+			}
+			payload, err := base64.RawURLEncoding.DecodeString(strings.Split(result.AccessToken, ".")[1])
+			if err != nil {
+				t.Fatalf("decode access token: %v", err)
+			}
+			var claims struct {
+				ClientID string `json:"client_id"`
+			}
+			if err := json.Unmarshal(payload, &claims); err != nil {
+				t.Fatalf("parse access token: %v", err)
+			}
+			if claims.ClientID != tt.want {
+				t.Errorf("client_id claim = %q, want %q", claims.ClientID, tt.want)
+			}
+		})
 	}
 }
 
@@ -1224,7 +1267,9 @@ func TestRegisterSuccessFullFlow(t *testing.T) {
 func TestRegisterDuplicateEmailWithMock(t *testing.T) {
 	svc, _ := newMockAuthService(t, func(o *mockAuthOpts) {
 		o.userRepo.GetByEmailFn = func(_ context.Context, _ string) (*model.User, error) {
-			return &model.User{ID: "existing"}, nil
+			// Verified: a registration that was never verified is replaced, not
+			// refused (replacePendingRegistration).
+			return &model.User{ID: "existing", EmailVerified: true}, nil
 		}
 	})
 

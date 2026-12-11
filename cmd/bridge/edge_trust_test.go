@@ -216,19 +216,19 @@ func TestBridgeDoesNotFlagACoercedBrowser(t *testing.T) {
 			"to put an <img> tag on any page to route a third party to the honeypot")
 	}
 
-	// A scanner walking the same path directly still flags.
-	direct := httptest.NewRequest(http.MethodGet, "/wp-admin/x.png", nil)
+	// Submitting the decoy's login form directly still flags at once.
+	direct := httptest.NewRequest(http.MethodPost, "/wp-login.php", strings.NewReader("log=admin&pwd=x"))
 	direct.RemoteAddr = "198.51.100.4:5000"
 	direct.Header.Set("User-Agent", "curl/8.0")
 	b.ServeHTTP(httptest.NewRecorder(), direct)
 
 	if !b.flags.IsFlagged("198.51.100.4") {
-		t.Fatal("a direct decoy hit was not flagged; the coercion check must not disable detection")
+		t.Fatal("a direct decoy form submission was not flagged; the coercion check must not disable detection")
 	}
 
-	// A cross-site NAVIGATION still flags: the visitor sees the page, so it is
-	// not the silent coercion the check exists for, and it is what a scanner
-	// following links produces.
+	// A cross-site NAVIGATION no longer flags (R2-BRG-1). It used to, on the
+	// grounds that the visitor sees the page; but the visitor chose a link,
+	// not its destination, and a navigation is as easy to cause as an image.
 	nav := httptest.NewRequest(http.MethodGet, "/wp-admin/", nil)
 	nav.RemoteAddr = "198.51.100.5:5000"
 	nav.Header.Set("User-Agent", "Mozilla/5.0")
@@ -237,24 +237,8 @@ func TestBridgeDoesNotFlagACoercedBrowser(t *testing.T) {
 	nav.Header.Set("Sec-Fetch-Dest", "document")
 	b.ServeHTTP(httptest.NewRecorder(), nav)
 
-	if !b.flags.IsFlagged("198.51.100.5") {
-		t.Fatal("a cross-site navigation to a decoy was not flagged; only forced subresource " +
-			"loads are meant to be exempt")
-	}
-
-	// no-cors with a document destination is not a shape a browser produces for
-	// a subresource, so it does not earn the exemption either.
-	odd := httptest.NewRequest(http.MethodGet, "/wp-admin/", nil)
-	odd.RemoteAddr = "198.51.100.6:5000"
-	odd.Header.Set("User-Agent", "Mozilla/5.0")
-	odd.Header.Set("Sec-Fetch-Site", "cross-site")
-	odd.Header.Set("Sec-Fetch-Mode", "no-cors")
-	odd.Header.Set("Sec-Fetch-Dest", "document")
-	b.ServeHTTP(httptest.NewRecorder(), odd)
-
-	if !b.flags.IsFlagged("198.51.100.6") {
-		t.Fatal("no-cors with a document destination was exempted; the exemption is for " +
-			"subresource destinations only")
+	if b.flags.IsFlagged("198.51.100.5") {
+		t.Fatal("a cross-site navigation to a decoy flagged the visitor")
 	}
 }
 
@@ -264,7 +248,7 @@ func TestBridgeTruncatesTheDecoyReason(t *testing.T) {
 	b, _ := testBridge(t, nil)
 
 	long := "/wp-admin/" + strings.Repeat("a", 200_000)
-	req := httptest.NewRequest(http.MethodGet, long, nil)
+	req := httptest.NewRequest(http.MethodPost, long, nil)
 	req.RemoteAddr = "198.51.100.9:5000"
 	req.Header.Set("User-Agent", "curl/8.0")
 	b.ServeHTTP(httptest.NewRecorder(), req)
@@ -273,9 +257,9 @@ func TestBridgeTruncatesTheDecoyReason(t *testing.T) {
 	if len(entries) != 1 {
 		t.Fatalf("flag entries = %d, want the decoy hit to be flagged once", len(entries))
 	}
-	if len(entries[0].Reason) > maxReasonPathLen+len("decoy:...") {
+	if len(entries[0].Reason) > maxFlagReasonLen+len("decoy:...") {
 		t.Fatalf("flag reason is %d bytes, want it truncated near %d — it is held for FlagTTL in "+
-			"memory and in Redis, and copied into the webhook body", len(entries[0].Reason), maxReasonPathLen)
+			"memory and in Redis", len(entries[0].Reason), maxFlagReasonLen)
 	}
 }
 

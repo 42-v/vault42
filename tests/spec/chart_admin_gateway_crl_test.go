@@ -110,6 +110,7 @@ func helmTemplate(t *testing.T, extra ...string) (string, string, error) {
 		"the rendered manifests cannot be produced and the admin-gateway CRL wiring goes unasserted")
 
 	cmd := exec.Command(helm, "template", "release", chartDir, "--namespace", "vault") // #nosec G204 -- fixed args over paths inside this repo
+	cmd.Args = append(cmd.Args, chartRenderBaseline...)
 	cmd.Args = append(cmd.Args, extra...)
 	cmd.Dir = repoRoot(t)
 	var stdout, stderr bytes.Buffer

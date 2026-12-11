@@ -99,7 +99,13 @@ func runCallbackForCode(t *testing.T, browser callbackHeaders) *exchangeFingerpr
 	h := NewOAuthHandler(
 		map[string]oauth2.Provider{"google": &mockProvider{name: "google"}},
 		hmacSecret, shared, "https://vault.test",
-		users, &mocks.MockSocialAccountRepo{}, &mocks.MockRefreshTokenRepo{},
+		users, &mocks.MockSocialAccountRepo{
+			// A returning identity. One that is not linked yet no longer ends
+			// in a code when the address belongs to an existing account.
+			GetByProviderAndIDFn: func(_ context.Context, provider, providerUserID string) (*model.SocialAccount, error) {
+				return &model.SocialAccount{ID: "sa-exchange", UserID: "user-exchange", Provider: provider, ProviderUserID: providerUserID}, nil
+			},
+		}, &mocks.MockRefreshTokenRepo{},
 		nil, tokenSvc, nil, newTestAuditLogger(), false,
 	)
 

@@ -63,6 +63,36 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- if .Values.autoMigrate }}
+      # Schema migrations run here, before the serving container starts, as the
+      # migration role. This container alone mounts db-mig-password; the
+      # internet-facing container below gets neither the key nor the variable
+      # (L-44). VAULT_MIGRATE_ONLY makes the binary apply the migrations and
+      # exit 0 before it reads or checks any other credential, so this
+      # container is handed the migration password and nothing else.
+      initContainers:
+        - name: migrate
+          image: "{{ include "vault.image" (dict "image" .Values.image "tag" .Chart.AppVersion) }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "vault.fullname" . }}
+          env:
+            - name: DB_MIG_PASSWORD_FILE
+              value: "{{ .Values.secrets.mountPath }}/{{ .Values.secrets.keys.dbMigPassword }}"
+            - name: VAULT_AUTO_MIGRATE
+              value: "true"
+            - name: VAULT_MIGRATE_ONLY
+              value: "true"
+          volumeMounts:
+            - name: migrate-secrets
+              mountPath: {{ .Values.secrets.mountPath }}
+              readOnly: true
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      {{- end }}
       containers:
         - name: {{ .Chart.Name }}
           image: "{{ include "vault.image" (dict "image" .Values.image "tag" .Chart.AppVersion) }}"
@@ -82,8 +112,6 @@ spec:
           env:
             - name: MASTER_KEY_FILE
               value: "{{ .Values.secrets.mountPath }}/{{ .Values.secrets.keys.masterKey }}"
-            - name: DB_MIG_PASSWORD_FILE
-              value: "{{ .Values.secrets.mountPath }}/{{ .Values.secrets.keys.dbMigPassword }}"
             - name: DB_APP_PASSWORD_FILE
               value: "{{ .Values.secrets.mountPath }}/{{ .Values.secrets.keys.dbAppPassword }}"
             - name: HMAC_SECRET_FILE
@@ -173,6 +201,13 @@ spec:
             - name: VAULT_TLS_KEY_FILE
               value: {{ .Values.tls.keyFile | quote }}
             {{- end }}
+            {{- if .Values.autoMigrate }}
+            # Migrations run in the migrate init container, which alone holds
+            # the migration role's password (L-44). This overrides the
+            # ConfigMap's VAULT_AUTO_MIGRATE for the serving container only.
+            - name: VAULT_AUTO_MIGRATE
+              value: "false"
+            {{- end }}
           volumeMounts:
             {{- include "vault.firstBootCredentialMount" . | nindent 12 }}
             - name: secrets
@@ -212,6 +247,21 @@ spec:
         - name: secrets
           secret:
             secretName: {{ include "vault.secretName" . }}
+            # Only the keys the serving container reads (L-44). A projected key
+            # the Secret lacks would otherwise stop the volume from mounting;
+            # optional keeps the old behaviour of a missing file, which the
+            # binary's own startup checks report by name.
+            optional: true
+            items:
+              {{- include "vault.serverSecretItems" . | trim | nindent 14 }}
+        {{- if .Values.autoMigrate }}
+        - name: migrate-secrets
+          secret:
+            secretName: {{ include "vault.secretName" . }}
+            items:
+              - key: {{ .Values.secrets.keys.dbMigPassword }}
+                path: {{ .Values.secrets.keys.dbMigPassword }}
+        {{- end }}
         {{- if and .Values.tls.enabled .Values.tls.secretName }}
         - name: tls
           secret:

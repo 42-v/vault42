@@ -25,13 +25,253 @@ executed, it says so.
 
 ---
 
+## 1.1.3 to the next release
+
+**Chart.** `trustedProxies` must be set when `profile` is `production`: list the address or
+CIDR of the ingress, tunnel or load balancer in front of vault42, or set it to `none` when
+clients reach the pod directly. `helm template` fails with a one-line message otherwise.
+`spec.selector` is unchanged.
+
+**Secret.** No new keys. The bridge can read a Redis password from
+`BRIDGE_REDIS_PASSWORD_FILE`.
+
+**Bridge.** `BRIDGE_TRUSTED_PROXIES` (chart: `bridge.trustedProxies`) is read with the vault's
+parser and width rule, in every profile: an entry wider than an IPv4 /8 or an IPv6 /32
+(`0.0.0.0/0`, `::/0`, `::ffff:0.0.0.0/96`) or with a leading zero (`0.0.0.0/00`,
+`10.0.0.0/08`) stops the bridge at startup, and `helm template` fails on it. A bare address
+(`10.0.0.1`) is now accepted as a /32 (it used to be refused). Empty is unchanged and still
+right when clients connect to the bridge directly: no forwarding header is read.
+
+**Configuration.** The production profile refuses to start, CLI subcommands included, when
+`TRUSTED_PROXIES` is unset (`TRUSTED_PROXIES=none` is the explicit opt-out). `TRUSTED_PROXIES`,
+`IP_ALLOWLIST` and `IP_BLOCKLIST` entries are parsed with one strict parser: a prefix length
+or IPv4 octet with a leading zero (`10.0.0.0/08`) is refused at startup, and an IPv4-mapped
+range is read as the IPv4 range it maps. A generic OIDC provider named `google`, `github` or
+`facebook` in `VAULT_OIDC_PROVIDERS` (or the chart's `oidcProviders`) is refused at startup: it
+used to replace the built-in provider and inherit its first-party treatment. Rename it, and its
+`VAULT_OIDC_<NAME>_*` keys and the IdP's redirect URI with it. The admin gateway
+writes only `/admin/config` keys matching `ADMIN_GW_CONFIG_KEY_ALLOWLIST` (default `ops.*`), and
+requires the `clientAuth` extended key usage on client certificates: reissue them with
+`scripts/generate-admin-certs.sh`, or set `ADMIN_GW_ALLOW_CLIENT_CERT_WITHOUT_EKU=true` for
+leaves that carry no EKU at all.
+
+**Schema.** v1.1.3 shipped 43 migrations; this release ships 49, so an upgrade applies 6.
+Apply them before the new binaries start: both planes read `sessions_valid_after` and
+`auth.global_session_epoch` on every user lookup.
+
+045 adds two triggers and changes no row. On `auth.clients` it refuses an `id` that is a
+user's id and an admin-tier role name from any writer, and a role outside `service` /
+`frontend` from `vault_app`. On `auth.users` it refuses an `id` that is a client's id, and an
+INSERT by `vault_app` carrying roles other than `user`. It prints a `WARNING` for every
+existing client that shares an id with a user or holds a role outside the list: read the
+migration log, and revoke any client it reports as sharing a user's id.
+
+046 adds `auth.users.sessions_valid_after` (nullable, no default: a catalog-only change, no
+rewrite), a trigger that replaces any value written to it with the server clock, and
+`UPDATE (sessions_valid_after)` for `vault_app` and `vault_admin`. Apply it before the new
+binaries start: both read the column on every user lookup. Existing rows read NULL, so the
+upgrade signs nobody out.
+
+047 creates `auth.mfa_lockouts`, the durable count of consecutive failed second-factor
+attempts. It adds a table and grants and touches no existing row.
+
+048 adds a trigger on `auth.admin_config`: outside the admin plane, `hmac_secret_fingerprint`
+may be claimed once and never rewritten, and `first_admin_bootstrapped_at` may not be written
+at all. `admin_token_hash` and other keys are unchanged. It touches no row.
+
+049 creates `auth.global_session_epoch`, one row whose `valid_after` is the instant before
+which no token issued to anyone is honoured, with the same server-clock trigger as 046 and
+`SELECT, UPDATE (valid_after)` for `vault_app` and `vault_admin`. `POST
+/admin/sessions/revoke-all` and `vault revoke-all-sessions` write that row instead of every
+row of `auth.users`, so the control is one statement at any number of accounts and takes no
+lock a login waits on. The row is created with `valid_after` NULL, so the upgrade signs
+nobody out. Both halves are always attempted: if the row cannot be written (049 not yet
+applied, a missing grant), every refresh token is still revoked, so every session ends
+within one access-token lifetime. The admin route now answers `500 revoke_all_incomplete`
+with `access_tokens_ended` and `refresh_tokens_ended` when either half failed, and both
+fields on success; the CLI names the half that failed.
+
+050 (breaking, M-14) takes `EXECUTE` on `auth.erase_user_identity()` away from `vault_app`
+and `vault_admin`. Both erase through `auth.erase_user_identity_escrowed(user, tombstone,
+escrow_id)`, which tombstones an account only against an `auth.account_recovery` row inserted
+in the last 15 minutes (a new `inserted_at` column, stamped by a trigger) and not already spent
+on another erasure (`auth.erasure_escrow_claims`), and leaves an already-tombstoned account
+alone. Apply it before the new binaries start; the old binaries' erasure is refused once it is
+applied. **Deployments without `VAULT_RECOVERY_PUBLIC_KEY_FILE`** write no escrow, so every
+erasure is refused until the operator, as the migration role, runs
+`UPDATE auth.erasure_policy SET escrow_required = FALSE;` (neither app role can). Rows written
+before 050 have `inserted_at` NULL and cannot be spent.
+
+`cmd/recover` (M-15) reads two more tables: run it as a role with SELECT on
+`auth.erasure_escrow_claims` and `auth.users` (the migration role has both). Every output line
+gains `attribution` (`verified` / `unverified`) and, when unverified, `attribution_note`. A
+`bound` record is no longer a verified one: only `attribution: verified` is. Records written
+before 050 are all `unverified`; check them by hand. `--require-verified` drops unverified
+records. A consumer that decodes the output strictly must accept the two new fields.
+
+`cmd/recover` (L-43): a row whose `deleted_at` is `infinity`, `-infinity` or outside years
+1 to 9999 is now skipped and counted (exit 3) instead of ending the run with exit 1 and no
+output. When a run does fail fatally after writing records with `--out FILE`, those records
+are kept in `FILE.partial` (never overwritten) instead of being deleted; `FILE` itself is
+still removed.
+
+**Cache binding (M-24).** Values under `reset:`, `verify:` and `confirm:` are now sealed with an
+HMAC under the server HMAC secret over key and value, and an entry without a valid seal reads
+as absent. Write access to Redis no longer resets a password, verifies an address or opens a
+step-up window. During a rolling upgrade, entries written by the previous version are not
+sealed and are refused: a password-reset link (1 hour), a verification link (24 hours) or a
+step-up confirmation (5 minutes) issued by an old pod must be requested again. Nothing else in
+the cache changes.
+
+**Cache at startup (M-22).** In the production profile a vault pod that cannot reach Redis when it
+starts no longer falls back to a per-process memory cache. Until Redis is reached (retried every
+5 seconds) `/readyz` answers 503 `not_ready` with `cache=unavailable` and the fail-closed limiters
+(login, register, password reset and confirm, TOTP, step-up, client token, account delete, KMS
+unwrap) answer 503. A rollout whose Redis is not up therefore waits instead of serving with
+per-pod limits. Other profiles are unchanged.
+
+**Generic OIDC providers (L-30).** A code exchange that returns no `id_token` is now refused
+(`502 provider_error`) instead of being read through userinfo, which skipped the nonce check.
+An `id_token` must carry `iat`, not more than 2 minutes ahead of the vault's clock; when its
+`aud` lists several audiences it must carry `azp` equal to the vault's client id, and an `azp`
+naming another client is refused. An IdP that omits the `id_token` or `iat` stops working: OIDC
+Core requires both. Google, GitHub and Facebook are unchanged.
+
+**Chart: the vault pod no longer holds the migration password (L-44).** The serving container's
+`secrets` volume now projects only the keys it reads (`items:` with `optional: true`) instead
+of the whole Secret, so `db-mig-password` and, with the admin gateway on, the vault_admin
+password are no longer files in the internet-facing pod. With `autoMigrate: true` (the default)
+migrations run in a new `migrate` init container that mounts `db-mig-password` alone and runs
+the binary with `VAULT_MIGRATE_ONLY=true` (apply migrations, exit 0, skip the serving
+configuration checks); the serving container gets `VAULT_AUTO_MIGRATE=false` and no
+`DB_MIG_PASSWORD_FILE`. Visible differences: pods show an `Init:0/1` phase while migrations
+run, and the startup probe no longer has to cover the migration. A key you added to the Secret
+and read through a custom env entry pointing into `/run/secrets` is no longer mounted; add it to
+a `secrets.keys` value the chart knows, or mount it yourself. The admin gateway likewise
+projects only `master-key`, `hmac-secret`, its admin DB password key and `db-mig-password`.
+The binary, outside the chart, drops its copy of the migration password once migrations are done.
+The dev profile now honours an explicit `VAULT_AUTO_MIGRATE=false` (unset still means on).
+
+**Chart: example trusted proxies narrowed (M-23).** `values-dev.yaml`, `values-local.yaml` and
+`values-bridge.yaml` (both `trustedProxies` and `bridge.trustedProxies`) trusted `10.0.0.0/8`
+(bridge also `172.16.0.0/12,192.168.0.0/16`), so any pod could forge `X-Forwarded-For`. They
+now ship `10.42.0.0/16` (the k3s default pod CIDR) as an example to narrow further. If your
+cluster's pod CIDR is not 10.42.0.0/16 and you install with one of these files unchanged, the
+vault stops reading the proxy's forwarded address (every client shares the proxy's bucket):
+set `trustedProxies` to your proxy's address.
+
+**`scripts/generate-secrets.sh` (L-72).** Runs under `umask 077` and makes its output
+directory mode 0700, including a directory that already existed. A workflow that relied on
+other users reading that directory has to copy the files out instead.
+
+**Token issuance.** Four differences an integrator can see. The first one breaks a relying party
+that accepts service tokens.
+
+1. **Client-credentials tokens are `token_type: client`, not `Bearer`.** A token from
+   `POST /client/token` is now refused by every `/user/*` and `/auth/*` route, and
+   `/kms/unwrap`, `/mint` and `/service/documents/*` accept that type only. Nothing changes
+   for a client calling those three. A **relying party** that accepted client tokens, which
+   `Vault42.AspNetCore` up to 1.0.1 did without being asked, stops accepting them: upgrade the
+   package and add `VaultTokenTypes.Client` to `AcceptedTokenTypes` where a service is meant to
+   call you, or make the equivalent change in your own validator
+   ([relying-parties.md](relying-parties.md)). During a rolling upgrade a client token issued
+   by an old pod is refused by a new one and the reverse, with `401 invalid_token_type`, until
+   the client fetches a new token; a client that re-requests on 401 does not notice.
+2. **A token with no `token_type` claim is refused.** vault42 has stamped the claim on every
+   token since before 1.0, so this affects only tokens minted by hand in tests.
+3. **`client_id` in the `POST /auth/login` body is honoured only with that client's
+   credentials.** Without them the login still succeeds and the token carries no `client_id`.
+4. **Client roles are a fixed list**, `service` and `frontend`. `POST /admin/clients` answers
+   `400 invalid_role` for anything else, and a `VAULT_SEED_FILE` or `vault add-client` naming
+   another role is refused. A seed file whose `users[]` entry lists roles beyond `user` now
+   fails at startup (migration 045, above); assign roles through `POST /admin/users/import` or
+   `PUT /admin/users/{id}/roles`. Federated sign-in now issues the roles the account holds
+   where it used to issue `["user"]`.
+
+**Revocation.** Four differences a client or operator can see:
+
+- **Signed out means signed out.** Logout, sign-out-everywhere, a password change or reset,
+  and the admin lock, ban, forced reset and revoke-all now end the access tokens already
+  issued, not only the refresh tokens. A client holding one gets `401` on its next request
+  (within 10 seconds for an admin-plane action on a read route or an ordinary write route; at
+  once on the step-up, factor-enrolment, password-change and second-factor routes, which read
+  the row) and its refresh fails, so it
+  returns to the login screen at once rather than up to 15 minutes later. After `POST
+  /user/password` the session that changed the password must log in again immediately; it
+  always had to at its next refresh.
+- **`DELETE /user/account` requires step-up.** Call `POST /auth/confirm` first, as for the
+  other destructive routes; without it the answer is `403 requires_confirmation`. The password
+  in the body is still required, and wrong ones count against the `/auth/confirm` lockout.
+- **A revoked client stops at once.** `/mint` and `/kms/unwrap` refuse its outstanding token
+  immediately, `/service/documents` within 10 seconds. Previously all three honoured it for
+  the rest of its 15 minutes.
+- **Client-credentials tokens are refused on user routes** (`401`). They were admitted as a
+  user that did not exist and saw empty collections. The token-type rule above refuses them
+  first; the account check refuses any subject that is not a user as well.
+
+Every authenticated user request now costs one cache GET, and one `auth.users` read per
+account per 10 seconds. With `CACHE_BACKEND=memory` and more than one replica, a logout is
+seen at once by the replica that handled it and within 10 seconds by the others. The stamp is
+PostgreSQL's clock and covers the whole second of the event, so logout, sign-out-everywhere
+and a password change or reset now take up to a second longer to answer: they wait for that
+second to end so the next login is not issued an already-revoked token. Keep replica clocks
+within a second of PostgreSQL's, as token expiry already requires; a replica running behind
+it issues tokens that stay refused for the length of the skew after a revocation, and a
+replica running ahead of it can issue, just before a revocation lands, a token whose `iat`
+falls in the stamped second and is still accepted.
+
+**Second factor and registration.** Seven differences a client or integrator can see.
+During a rolling upgrade a login code mailed by an old pod is looked up under a different
+key by a new pod: it is refused and counted as a second-factor failure. Ask the user to
+request a new code.
+
+- **A login completed with the emailed code is `urn:vault42:aal:1`, and its `amr` no longer
+  carries `mfa`.** It was `aal:2` with `["pwd","otp","mfa"]`. The code goes to the mailbox the
+  reset link goes to, so it is not an independent second factor. A relying party that
+  requires `aal:2` will refuse users who have not enrolled TOTP or a passkey.
+- **The emailed code is bound to the challenge that requested it.** A code mailed for one
+  login attempt no longer completes another. A client that calls `/auth/login` twice must
+  use the newest challenge with the newest code, or call
+  `POST /auth/2fa/email-otp/resend` on the challenge it holds.
+- **Second-factor verification can answer `second_factor_locked`.** `429` with
+  `Retry-After` after 10, 20, 30 and 40 consecutive failed TOTP, backup-code or emailed-code
+  attempts (15 minutes, 1 hour, 4 hours, 24 hours), and `403` at 50, which no wait lifts.
+  The account holder's way out is a password reset from their mailbox, at most twice
+  between successful second factors; after that, `POST /admin/users/{id}/unlock`. Passkey
+  sign-in is not affected by the lock.
+- **With `VAULT_MFA_REQUIRED=false`, the first login to an account answers with a
+  challenge and mails a code**, as it does for every login when the setting is on. Later
+  logins are single-step as before. Deployments without a mail provider are unchanged.
+- **Registering an address whose earlier registration was never verified replaces it** and
+  mails a new link; the earlier link stops working. It used to be dropped silently.
+- **`POST /auth/2fa/totp/verify` with a challenge token answers `404 totp_not_setup` for a
+  secret that was never confirmed**, and an unconfirmed setup expires after 15 minutes.
+- **`POST /auth/password/reset/confirm` has its own rate limit**, 3 per hour per address,
+  and a new password equal to the current one is `400 password_recently_used`.
+
+One admin route is new: `POST /admin/users/{id}/reset-mfa` (`users:unenroll`, `super_admin`).
+
+**Federation and admin plane.**
+
+- **Signing in with a provider whose identity is not yet linked to an existing account no
+  longer links or signs in.** The owner is mailed a single-use confirmation link that works
+  only in the browser that started the sign-in. The SPA receives
+  `#error=link_confirmation_required` whatever the account's state (locked, banned and
+  disabled accounts used to get `403 account_*` here). New accounts are unchanged.
+- **A completed password reset removes every provider link** from the account.
+- **An admin lock no longer ends live admin sessions,** and `POST /admin/admins/{id}/unlock`
+  clears it.
+- **A request carrying a forwarding header that vault42 does not read** is counted in
+  `vault_unread_forwarding_headers_total`; a steady rate means a proxy is in front of a
+  deployment configured with `TRUSTED_PROXIES=none`.
+
 ## 1.1.2 to 1.1.3
 
 **Chart.** Nothing to do. `spec.selector` is unchanged.
 
 **Secret.** No new keys.
 
-**Schema.** v1.1.2 shipped 43 migrations; this release ships 43, so an upgrade applies 0.
+**Schema.** 1.1.3 added no migrations to the 43 that v1.1.2 carried.
 
 **Behaviour.** No route, configuration key or response changes. Built with Go 1.27.3, whose
 crypto/x509 refuses any chain through one of a list of known compromised intermediate

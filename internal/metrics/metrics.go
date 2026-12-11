@@ -82,8 +82,45 @@ type Collector struct {
 var (
 	auditBufferFull    atomic.Int64
 	auditEventsDropped atomic.Int64
+	auditWriteFailures atomic.Int64
 	securityAlerts     atomic.Int64
+	backgroundPanics   atomic.Int64
+	unreadForwarding   atomic.Int64
+	overrideRefused    atomic.Int64
 )
+
+// RecordAuditWriteFailure counts one audit entry the store refused on a
+// synchronous write.
+//
+// A third series, not a third meaning for one of the two above. Those count
+// what the buffer lost; this counts what never reached a buffer, which is
+// every entry in the default configuration (flush interval 0) and every
+// critical or required entry in the buffered one. It did not exist, and the
+// call sites discard the error, so a store refusing every audit insert was
+// indistinguishable from a healthy one from outside the process.
+func RecordAuditWriteFailure() { auditWriteFailures.Add(1) }
+
+// RecordBackgroundPanic counts a panic recovered on a goroutine that serves no
+// request: a deferred job or the audit flush loop. net/http recovers a panic on
+// a request goroutine; nothing recovers one anywhere else, and an unrecovered
+// panic on any goroutine ends the process. The worker survives and this counts
+// the job that did not.
+func RecordBackgroundPanic() { backgroundPanics.Add(1) }
+
+// RecordUnreadForwardingHeader counts a request that carried X-Forwarded-For,
+// X-Real-IP or Forwarded while TRUSTED_PROXIES named no proxy. On a vault42
+// that really is the first hop this stays near zero. A steady rate means a
+// proxy is in front of it and every client is being limited and locked out as
+// one address.
+func RecordUnreadForwardingHeader() { unreadForwarding.Add(1) }
+
+// RecordEmailOverrideRefused counts a message whose per-app template override
+// the send-time guard refused. The recipient got the built-in template; any
+// non-zero rate means an app's branding is not being sent.
+func RecordEmailOverrideRefused() { overrideRefused.Add(1) }
+
+// EmailOverrideRefusedCount reads the counter behind vault_email_override_refused_total.
+func EmailOverrideRefusedCount() int64 { return overrideRefused.Load() }
 
 // RecordAuditBufferFull counts an audit event that arrived to a full in-memory
 // buffer. Critical event types are written straight to the store instead of
@@ -269,9 +306,25 @@ func (c *Collector) Handler() http.HandlerFunc {
 		fmt.Fprintf(w, "# TYPE vault_audit_events_dropped_total counter\n")
 		fmt.Fprintf(w, "vault_audit_events_dropped_total %d\n", auditEventsDropped.Load())
 
+		fmt.Fprintf(w, "# HELP vault_audit_write_failures_total Audit entries the store refused on a synchronous write. Each one is a missing audit record.\n")
+		fmt.Fprintf(w, "# TYPE vault_audit_write_failures_total counter\n")
+		fmt.Fprintf(w, "vault_audit_write_failures_total %d\n", auditWriteFailures.Load())
+
+		fmt.Fprintf(w, "# HELP vault_background_panics_total Panics recovered in a deferred job or the audit flush loop. The worker survived; the job did not finish.\n")
+		fmt.Fprintf(w, "# TYPE vault_background_panics_total counter\n")
+		fmt.Fprintf(w, "vault_background_panics_total %d\n", backgroundPanics.Load())
+
 		fmt.Fprintf(w, "# HELP vault_security_alerts_total Security alerts raised from the audit trail by internal/alert. Any non-zero rate is a detection that fired.\n")
 		fmt.Fprintf(w, "# TYPE vault_security_alerts_total counter\n")
 		fmt.Fprintf(w, "vault_security_alerts_total %d\n", securityAlerts.Load())
+
+		fmt.Fprintf(w, "# HELP vault_unread_forwarding_headers_total Requests that carried a forwarding header while TRUSTED_PROXIES named no proxy. A steady rate means a proxy is in front of vault42 and every client shares one rate-limit bucket.\n")
+		fmt.Fprintf(w, "# TYPE vault_unread_forwarding_headers_total counter\n")
+		fmt.Fprintf(w, "vault_unread_forwarding_headers_total %d\n", unreadForwarding.Load())
+
+		fmt.Fprintf(w, "# HELP vault_email_override_refused_total Messages whose per-app template override was refused at send; the built-in template was sent instead.\n")
+		fmt.Fprintf(w, "# TYPE vault_email_override_refused_total counter\n")
+		fmt.Fprintf(w, "vault_email_override_refused_total %d\n", overrideRefused.Load())
 
 		fmt.Fprintf(w, "# HELP vault_login_failed_total Total failed logins.\n")
 		fmt.Fprintf(w, "# TYPE vault_login_failed_total counter\n")

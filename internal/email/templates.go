@@ -38,6 +38,13 @@ const (
 	// country only and has no field for an IP, so the notice cannot carry one
 	// (docs/PRIVACY.md P4, data minimisation to country granularity).
 	TemplateNewLocation = "new_location"
+	// TemplateSocialLinkConfirm asks the owner of an existing account to
+	// confirm connecting an external identity provider to it. The link it
+	// carries is the proof of control the OAuth callback no longer assumes.
+	TemplateSocialLinkConfirm = "social_link_confirm"
+	// TemplateSocialLinkAdded tells the owner a provider identity was connected
+	// to their account. It carries no link and no secret.
+	TemplateSocialLinkAdded = "social_link_added"
 )
 
 //go:embed templates/*.html
@@ -57,6 +64,9 @@ type TemplateData struct {
 	IP      string
 	Device  string
 	Code    string
+	// Provider is the configured identity-provider name shown in the two
+	// social-link templates (google, github, an OIDC provider's key).
+	Provider string
 	// Country is the ISO 3166-1 alpha-2 country code shown in the new-location
 	// notice. It is the ONLY location field that template carries: the notice is
 	// reduced to country granularity so it can never quote the login IP.
@@ -145,6 +155,7 @@ func NewTemplateRenderer(overrideDir string) (*TemplateRenderer, error) {
 		TemplateVerification, TemplatePasswordReset, TemplateNewDevice,
 		TemplateAccountLocked, Template2FASetup, TemplateSuspiciousActivity,
 		TemplateEmailOTP, TemplateNewLocation,
+		TemplateSocialLinkConfirm, TemplateSocialLinkAdded,
 	}
 
 	for _, name := range names {

@@ -97,3 +97,48 @@ func (r *BackupCodeRepo) PurgeAllForUser(ctx context.Context, userID string) err
 	}
 	return nil
 }
+
+// backupCodeLockClass namespaces this store's per-user advisory locks, the way
+// refreshFamilyLockClass does for the session cap. It is the first argument to
+// the two-int pg_advisory_xact_lock; the second is hashtext(user_id).
+const backupCodeLockClass int32 = 0x42434b52 // "BCKR"
+
+// ReplaceAllForUser invalidates every unused code the user holds and inserts
+// the new set, in one transaction under a per-user advisory lock.
+//
+// SECURITY INVARIANT: regenerating backup codes leaves exactly one valid set.
+// Invalidate-then-insert as two statements could not hold that. Under READ
+// COMMITTED a regeneration's UPDATE sees only the rows committed before it ran,
+// so two requests in flight together each retired the old set and each inserted
+// ten codes: twenty valid codes, of which the user was shown the last ten and
+// believed the rest were gone. The transaction alone does not fix it either,
+// because the second UPDATE still cannot see the first transaction's
+// uncommitted inserts. The lock is what serializes them: the second
+// regeneration waits, then takes a fresh snapshot that includes the first set
+// and retires it.
+func (r *BackupCodeRepo) ReplaceAllForUser(ctx context.Context, userID string, codes []*model.BackupCode) error {
+	tx, err := r.db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("replace backup codes: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op after commit
+
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, backupCodeLockClass, userID); err != nil {
+		return fmt.Errorf("lock backup codes: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE auth.backup_codes SET used=true, used_at=NOW() WHERE user_id=$1 AND used=false`, userID); err != nil {
+		return fmt.Errorf("invalidate backup codes: %w", err)
+	}
+	for _, c := range codes {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO auth.backup_codes (id, user_id, code_hash, used, created_at) VALUES ($1,$2,$3,$4,$5)`,
+			c.ID, userID, c.CodeHash, false, c.CreatedAt); err != nil {
+			return fmt.Errorf("create backup codes: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("replace backup codes: %w", err)
+	}
+	return nil
+}

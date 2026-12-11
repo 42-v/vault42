@@ -60,3 +60,15 @@ func (r *TOTPRepo) DeleteByUserID(ctx context.Context, userID string) error {
 	}
 	return nil
 }
+
+// DeleteUnverifiedByUserID removes the user's TOTP secret only if its setup was
+// never confirmed. The verified predicate is in the statement, not read first:
+// a setup confirmed between a read and a delete would otherwise cost the user
+// the factor they had just enrolled.
+func (r *TOTPRepo) DeleteUnverifiedByUserID(ctx context.Context, userID string) error {
+	_, err := r.db.Pool.Exec(ctx, `DELETE FROM auth.totp_secrets WHERE user_id=$1 AND verified=false`, userID)
+	if err != nil {
+		return fmt.Errorf("delete unverified totp: %w", err)
+	}
+	return nil
+}

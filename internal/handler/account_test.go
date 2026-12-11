@@ -19,7 +19,7 @@ func newTestAccountHandler(users *mocks.MockUserRepo) *AccountHandler {
 		&mocks.MockTOTPRepo{}, &mocks.MockWebAuthnRepo{}, &mocks.MockBackupCodeRepo{},
 		&mocks.MockAccountRecoveryRepo{}, newTestAuditLogger(), nil, nil,
 	)
-	return NewAccountHandler(erasure, users, newTestAuditLogger(), "")
+	return NewAccountHandler(erasure, users, newTestAuditLogger(), "", nil)
 }
 
 func TestAccountDelete_Success(t *testing.T) {

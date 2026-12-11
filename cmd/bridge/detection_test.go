@@ -14,13 +14,18 @@ func TestScoreAutomationUA(t *testing.T) {
 		score int
 	}{
 		{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", 0},
-		{"curl/7.68.0", 30},
+		// R2-BRG-2: an HTTP library's default User-Agent is what every relying
+		// party backend and service client sends. Scoring it flagged them.
+		{"curl/7.68.0", 0},
 		{"sqlmap/1.5", 30},
-		{"python-requests/2.28.0", 30},
+		{"python-requests/2.28.0", 0},
+		{"Python-urllib/3.12", 0},
+		{"Java/21.0.2", 0},
 		{"Nikto/2.1.6", 30},
-		{"Mozilla/5.0 (compatible; Googlebot/2.1)", 30},
+		{"Mozilla/5.0 (compatible; Googlebot/2.1)", 0},
 		{"", 0},
-		{"Go-http-client/1.1", 30},
+		{"Go-http-client/1.1", 0},
+		{"Go-http-client/2.0", 0},
 		{"Nuclei - Open-source scanner", 30},
 	}
 
@@ -134,24 +139,22 @@ func TestScoreAutomationUALeavesRealBrowsersAlone(t *testing.T) {
 }
 
 // TestScoreAutomationUAMatchesOnBareSubstrings records that matching is
-// substring based with no word boundary, which is what makes some of the shorter
-// patterns broad. Anything containing "bot", "zap" or "nmap" anywhere in its
-// user agent scores thirty, so a product name that happens to contain one of
-// them is scored as a scanner. At thirty points against a default threshold of a
-// hundred that takes four requests to become a flag, which ordinary browsing
-// reaches easily.
-//
-// The behavior is deliberate for the long patterns and simply a consequence for
-// the short ones. The test pins it so that tightening the match, for instance by
-// requiring a delimiter, shows up here.
+// substring based with no word boundary. That is what made the short generic
+// patterns broad: "bot", "zap" and "spider" anywhere in a product name scored
+// it as a scanner, four requests from a flag. Those patterns are gone
+// (R2-BRG-2) and "zap" now needs its version delimiter; what is left are tool
+// names, where a bare substring is the point.
 func TestScoreAutomationUAMatchesOnBareSubstrings(t *testing.T) {
 	tests := []struct {
 		ua    string
 		score int
 	}{
-		{"Elabot/2.1 (a product name)", 30},
-		{"ZapReader/4.0", 30},
-		{"Mozilla/5.0 SpiderMonkeyShell/1.0", 30},
+		{"Elabot/2.1 (a product name)", 0},
+		{"ZapReader/4.0", 0},
+		{"Zapier", 0},
+		{"Mozilla/5.0 SpiderMonkeyShell/1.0", 0},
+		{"Mozilla/5.0 (X11; Linux x86_64) ZAP/2.14", 30},
+		{"Fuzz Faster U Fool v2.1.0 ffuf", 30},
 		// The patterns carrying a delimiter are not this broad.
 		{"JavaScript-Runtime/1.0", 0},
 		{"Mozilla/5.0 (Java Edition)", 0},

@@ -74,6 +74,16 @@ func (h *Handler) BanUser(w http.ResponseWriter, r *http.Request) {
 	} else if err := h.tokens.RevokeAllForUser(r.Context(), user.ID); err != nil {
 		revoked = false
 	}
+	// The refresh rows are the part of a session the database holds. The access
+	// tokens already issued are not rows, and kept working -- reads and writes --
+	// for the rest of their lifetime after the operator had been told the
+	// account was contained. Stamping sessions_valid_after is what reaches them;
+	// the web server sees it within revocation.CacheTTL, and at once on its
+	// write, step-up and second-factor routes. A stamp that failed is reported
+	// the way a failed revocation is: sessions_revoked=false.
+	if _, err := h.users.InvalidateSessions(r.Context(), user.ID); err != nil {
+		revoked = false
+	}
 
 	admin := GetAdmin(r.Context())
 	_ = h.auditLog.Log(r.Context(), audit.AdminUserBan, admin.ID, "", r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{

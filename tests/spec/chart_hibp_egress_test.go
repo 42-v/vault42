@@ -66,6 +66,7 @@ func renderChart(t *testing.T, sets ...string) []byte {
 		"template", "release", chartDir, "--namespace", "vault",
 		"--set", "adminGateway.tls.secretName=admin-tls",
 	)
+	args = append(args, chartRenderBaseline...)
 	for _, s := range sets {
 		args = append(args, "--set", s)
 	}

@@ -156,7 +156,7 @@ func TestVaultAppRolePrivileges(t *testing.T) {
 	t.Run("SoftDeleteScrub is permitted", func(t *testing.T) {
 		repo := postgres.NewUserRepo(db)
 		tombstone := "deleted-" + user.ID + "@deleted.invalid"
-		if err := repo.SoftDeleteScrub(ctx, user.ID, tombstone); err != nil {
+		if err := repo.SoftDeleteScrub(ctx, user.ID, tombstone, appendTestEscrow(t, db)); err != nil {
 			if strings.Contains(err.Error(), "42501") || strings.Contains(err.Error(), "permission denied") {
 				t.Fatalf("vault_app cannot tombstone a user — account erasure is dead in production: %v", err)
 			}
@@ -308,10 +308,11 @@ func writePathsUnderVaultApp(t *testing.T, adminPool *pgxpool.Pool) {
 		// asserts vault_app is now refused the column.
 		{"users.VerifyEmail", func() error { return users.VerifyEmail(ctx, user.ID) }},
 		{"users.SetLastLogin", func() error { return users.SetLastLogin(ctx, user.ID) }},
+		{"users.InvalidateSessions", func() error { _, err := users.InvalidateSessions(ctx, user.ID); return err }},
 
-		{"devices.UpdateLastSeen", func() error { return devices.UpdateLastSeen(ctx, deviceID, "203.0.113.5") }},
-		{"devices.UpdateFriendlyName", func() error { return devices.UpdateFriendlyName(ctx, deviceID, "laptop") }},
-		{"devices.Trust", func() error { return devices.Trust(ctx, deviceID, now.Add(time.Hour)) }},
+		{"devices.UpdateLastSeen", func() error { return devices.UpdateLastSeen(ctx, deviceID, user.ID, "203.0.113.5") }},
+		{"devices.UpdateFriendlyName", func() error { return devices.UpdateFriendlyName(ctx, deviceID, user.ID, "laptop") }},
+		{"devices.Trust", func() error { return devices.Trust(ctx, deviceID, user.ID, now.Add(time.Hour)) }},
 
 		{"tokens.MarkUsed", func() error { _, err := tokens.MarkUsed(ctx, tokenID); return err }},
 		{"tokens.RevokeByID", func() error { return tokens.RevokeByID(ctx, tokenID) }},
@@ -339,7 +340,7 @@ func writePathsUnderVaultApp(t *testing.T, adminPool *pgxpool.Pool) {
 
 		// The erasure tail, in the order DeleteAccount runs it.
 		{"users.SoftDeleteScrub", func() error {
-			return users.SoftDeleteScrub(ctx, user.ID, "deleted-"+user.ID+"@deleted.invalid")
+			return users.SoftDeleteScrub(ctx, user.ID, "deleted-"+user.ID+"@deleted.invalid", appendTestEscrow(t, db))
 		}},
 		{"tokens.DeleteAllForUser", func() error { return tokens.DeleteAllForUser(ctx, user.ID) }},
 		{"devices.DeleteAllForUser", func() error { return devices.DeleteAllForUser(ctx, user.ID) }},

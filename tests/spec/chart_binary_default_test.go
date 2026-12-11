@@ -275,6 +275,12 @@ func TestTheChartRendersTheBinarysDefaults(t *testing.T) {
 	data := renderedConfigMap(t)
 
 	for env, rendered := range data {
+		if env == "TRUSTED_PROXIES" {
+			// The chart has no default to compare: at default values the
+			// production render fails on an empty trustedProxies, and the
+			// value here is chartRenderBaseline's, supplied by this package.
+			continue
+		}
 		want, known := binaryDefault(t, env)
 		if !known {
 			// Either internal/config does not read it, or it reads it through a

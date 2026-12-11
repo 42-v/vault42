@@ -21,6 +21,17 @@ data:
   {{- if .Values.bridge.webhookURL }}
   BRIDGE_WEBHOOK_URL: {{ .Values.bridge.webhookURL | quote }}
   {{- end }}
+  {{- /* The bridge reads BRIDGE_TRUSTED_PROXIES with the vault's parser and refuses an entry it cannot read or one wider than an IPv4 /8 or an IPv6 /32, in every profile (R7 V3-2). Empty is legitimate: the bridge then trusts no forwarding header, which is right when clients connect to it directly. */}}
+  {{- range $e := splitList "," (toString (.Values.bridge.trustedProxies | default "")) }}
+  {{- if trim $e }}
+  {{- $problem := include "vault.trustedProxyProblem" (lower (trim $e)) }}
+  {{- if eq $problem "wide" }}
+  {{- fail (printf "bridge.trustedProxies entry %q is wider than an IPv4 /8 or an IPv6 /32 (an IPv4-mapped range is judged as the IPv4 range it maps). Every client inside it could name any address in X-Forwarded-For and have the bridge flag it; the bridge refuses to start on it. List the ingress, tunnel or load balancer itself, or leave bridge.trustedProxies empty when clients connect to the bridge directly." (trim $e)) }}
+  {{- else if $problem }}
+  {{- fail (printf "bridge.trustedProxies entry %q is not an IP address or CIDR range the bridge reads (a prefix length or IPv4 octet may not have a leading zero); the bridge refuses to start on it." (trim $e)) }}
+  {{- end }}
+  {{- end }}
+  {{- end }}
   {{- if .Values.bridge.trustedProxies }}
   BRIDGE_TRUSTED_PROXIES: {{ .Values.bridge.trustedProxies | quote }}
   {{- end }}

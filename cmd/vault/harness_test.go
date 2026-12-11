@@ -342,6 +342,12 @@ func bootEnv(t *testing.T, stub *pgStub, listen string) map[string]string {
 		"MASTER_KEY_FILE":          secretFile(t, dir, "master", strings.Repeat("m", 32)),
 		"CACHE_BACKEND":            "memory",
 		"VAULT_HIBP_CHECK":         "false",
+		// The child listens on loopback with nothing in front of it, which is
+		// what TRUSTED_PROXIES=none says. Validate refuses a production profile
+		// with the key unset, the CLI subcommands included: they run through the
+		// same Validate as the server, like every other production-only check
+		// this map satisfies.
+		"TRUSTED_PROXIES": "none",
 	}
 }
 

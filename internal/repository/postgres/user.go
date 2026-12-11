@@ -158,7 +158,7 @@ func (r *UserRepo) GetByID(ctx context.Context, id string) (*model.User, error) 
 		       locale, mfa_required, locked_until, failed_login_count, created_at, updated_at, roles,
 		       disabled, banned, COALESCE(ban_reason, ''), last_login_at, deleted, deleted_at,
 		       import_pending, COALESCE(imported_from, ''), COALESCE(legacy_id::text, ''),
-		       must_reset_password
+		       must_reset_password, `+effectiveSessionsValidAfter+`
 		FROM auth.users WHERE id = $1`, id))
 }
 
@@ -169,7 +169,7 @@ func (r *UserRepo) GetByEmail(ctx context.Context, email string) (*model.User, e
 		       locale, mfa_required, locked_until, failed_login_count, created_at, updated_at, roles,
 		       disabled, banned, COALESCE(ban_reason, ''), last_login_at, deleted, deleted_at,
 		       import_pending, COALESCE(imported_from, ''), COALESCE(legacy_id::text, ''),
-		       must_reset_password
+		       must_reset_password, `+effectiveSessionsValidAfter+`
 		FROM auth.users WHERE email = $1`, email))
 }
 
@@ -240,24 +240,24 @@ func (r *UserRepo) SetRoles(ctx context.Context, id string, roles []string) erro
 // legacy_id — and marks the row deleted. The real email survives only in the
 // encrypted account-recovery log. The row is kept (not removed) so foreign keys
 // stay valid; the account-state gate rejects deleted=true users at login and
-// refresh.
+// refresh. The column list is migration 031's, not 015's.
 //
-// The column list is migration 031's, not 015's. 015 scrubbed the six columns
-// that were the whole of the personal data on auth.users when it was written;
-// migrations 003, 004 and 006 had already added six more, and the password hash
-// among them outlived every erasure until 031 widened the function.
-//
-// The write goes through auth.erase_user_identity() rather than an UPDATE of its
-// own. Running it inline needed column-level UPDATE on email, display_name and
-// avatar_url, and a column grant is standing: it also authorizes
-// `UPDATE auth.users SET email=... WHERE id=<anyone>`, which is an account
-// takeover because password reset follows the address. The function is SECURITY
-// DEFINER, owned by the migration role, and writes nothing but a tombstone, so
-// the roles keep erasure and lose arbitrary identity writes (migration 015).
-// tombstoneEmail must be deleted-<id>@<domain>.invalid; the function refuses
-// anything else.
-func (r *UserRepo) SoftDeleteScrub(ctx context.Context, id, tombstoneEmail string) error {
-	_, err := r.db.Pool.Exec(ctx, `SELECT auth.erase_user_identity($1, $2)`, id, tombstoneEmail)
+// The write goes through a SECURITY DEFINER function rather than an UPDATE of
+// its own: a column grant on email would also authorize
+// `UPDATE auth.users SET email=... WHERE id=<anyone>`, an account takeover
+// because password reset follows the address (migration 015). Since migration
+// 050 the app roles cannot execute auth.erase_user_identity() itself (M-14: a
+// bare call erased any account with no recoverable copy); they call
+// auth.erase_user_identity_escrowed(), which tombstones only against escrowID,
+// the auth.account_recovery row this erasure appended moments earlier, and
+// refuses it when missing, older than 15 minutes or already spent, and refuses
+// an account already tombstoned. escrowID "" sends NULL, accepted only when the
+// operator set auth.erasure_policy.escrow_required = FALSE (no recovery key).
+// The database cannot read the escrow it is shown (sealed to the offline key,
+// keyed by an HMAC it does not hold); cmd/recover cross-checks it (M-15).
+// tombstoneEmail must be deleted-<id>@<domain>.invalid; refused otherwise.
+func (r *UserRepo) SoftDeleteScrub(ctx context.Context, id, tombstoneEmail, escrowID string) error {
+	_, err := r.db.Pool.Exec(ctx, `SELECT auth.erase_user_identity_escrowed($1, $2, $3)`, id, tombstoneEmail, nullStr(escrowID))
 	if err != nil {
 		return fmt.Errorf("soft-delete scrub user: %w", err)
 	}
@@ -342,6 +342,129 @@ func (r *UserRepo) VerifyEmail(ctx context.Context, id string) error {
 	return nil
 }
 
+// UpdatePasswordRemovingSocialLinks is UpdatePassword and
+// SocialAccountRepo.DeleteAllForUser in one transaction, for a completed
+// password reset: either the new hash is stored and every federated link is
+// gone, or neither happened (R6 V2-3). A failed delete is
+// repository.ErrSocialUnlinkFailed; a tombstoned row is ErrUserNotUpdatable,
+// and the links are left alone then too.
+func (r *UserRepo) UpdatePasswordRemovingSocialLinks(ctx context.Context, id, passwordHash string) error {
+	tx, err := r.db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("update password: begin: %w", err)
+	}
+	defer tx.Rollback(ctx) // #nosec G104 -- no-op after Commit
+
+	if _, err := tx.Exec(ctx, `DELETE FROM auth.social_accounts WHERE user_id=$1`, id); err != nil {
+		return fmt.Errorf("%w: %w", repository.ErrSocialUnlinkFailed, err)
+	}
+	tag, err := tx.Exec(ctx,
+		`UPDATE auth.users SET password_hash=$2, updated_at=NOW() WHERE id=$1 AND deleted = FALSE`,
+		id, passwordHash)
+	if err != nil {
+		return fmt.Errorf("update password: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return repository.ErrUserNotUpdatable
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("update password: commit: %w", err)
+	}
+	return nil
+}
+
+// ReplacePendingPassword is UpdatePassword for a signup nobody has completed.
+// The pending test is part of the UPDATE, so it and a concurrent
+// VerifyEmailForPassword are serialised by the row lock: whichever commits
+// first wins and the other changes nothing. Reading "pending" first and
+// writing unconditionally later let a verification click land in between, and
+// the account ended up verified with the second registrant's password
+// (R5-AUTH-4).
+func (r *UserRepo) ReplacePendingPassword(ctx context.Context, id, passwordHash string) (bool, error) {
+	tag, err := r.db.Pool.Exec(ctx,
+		`UPDATE auth.users SET password_hash=$2, updated_at=NOW()
+		  WHERE id=$1 AND deleted = FALSE AND email_verified = FALSE AND last_login_at IS NULL
+		    AND banned = FALSE AND disabled = FALSE AND import_pending = FALSE AND must_reset_password = FALSE`,
+		id, passwordHash)
+	if err != nil {
+		return false, fmt.Errorf("replace pending password: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// VerifyEmailForPassword marks the address verified if the password is still
+// the one whose digest the link carries. See ReplacePendingPassword.
+func (r *UserRepo) VerifyEmailForPassword(ctx context.Context, id, passwordDigest string) (bool, error) {
+	tag, err := r.db.Pool.Exec(ctx,
+		`UPDATE auth.users SET email_verified=TRUE, updated_at=NOW()
+		  WHERE id=$1 AND encode(sha256(convert_to(COALESCE(password_hash, ''), 'UTF8')), 'hex') = $2`,
+		id, passwordDigest)
+	if err != nil {
+		return false, fmt.Errorf("verify email: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// effectiveSessionsValidAfter is the instant before which no token issued to
+// the account is honoured: its own stamp or the fleet-wide one (migration 049),
+// whichever is later. GREATEST ignores a NULL.
+const effectiveSessionsValidAfter = `GREATEST(sessions_valid_after, (SELECT valid_after FROM auth.global_session_epoch WHERE singleton))`
+
+// InvalidateSessions stamps sessions_valid_after, the instant before which no
+// access or 2fa_challenge token issued to the account is honoured (migration
+// 046). Logout, sign-out-everywhere, a password change or reset and the
+// operator's lock, ban and forced reset all call it, next to the refresh-token
+// revocation each of them already performed: that revocation ends the rows the
+// database holds, this ends the signed tokens it never saw.
+//
+// The statement names sessions_valid_after and nothing else, for the reason
+// SetMustResetPassword gives: vault_admin holds a handful of columns on this
+// table and PostgreSQL checks the privilege against every target an UPDATE
+// names, so stamping updated_at here would fail the operator's ban with 42501.
+//
+// The value written is not what is stored. 046's trigger replaces it with the
+// start of the database clock's next second, so the instant comes from one
+// clock whichever plane and whichever replica asked, and no caller of this role
+// can move it backwards. What was stored is returned: every token whose iat is
+// earlier is now refused, and revocation.EndSessions waits that instant out so
+// that a login following the revocation is not issued one of them.
+//
+// An id that matches nothing is not an error: the account is gone, and there is
+// nothing left for a token to be honoured against. The zero time is returned.
+func (r *UserRepo) InvalidateSessions(ctx context.Context, id string) (time.Time, error) {
+	var validAfter time.Time
+	err := r.db.Pool.QueryRow(ctx,
+		`UPDATE auth.users SET sessions_valid_after = clock_timestamp() WHERE id=$1 RETURNING sessions_valid_after`, id).Scan(&validAfter)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("invalidate sessions: %w", err)
+	}
+	return validAfter, nil
+}
+
+// InvalidateAllSessions is InvalidateSessions for every account at once. Its
+// one caller is POST /admin/sessions/revoke-all, the fleet-wide containment
+// control, which revoked every refresh token and left every access token
+// working for the rest of its lifetime.
+//
+// It writes one row, auth.global_session_epoch (migration 049), which the
+// account lookups fold into sessions_valid_after. It used to stamp every row
+// of auth.users in one statement, which at half a million accounts held a lock
+// on all of them for longer than the gateway's statement timeout and was then
+// cancelled (R5-AUTH-5).
+func (r *UserRepo) InvalidateAllSessions(ctx context.Context) error {
+	tag, err := r.db.Pool.Exec(ctx, `UPDATE auth.global_session_epoch SET valid_after = clock_timestamp() WHERE singleton`)
+	if err != nil {
+		return fmt.Errorf("invalidate all sessions: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("invalidate all sessions: auth.global_session_epoch has no row (migration 049 not applied?)")
+	}
+	return nil
+}
+
 func (r *UserRepo) scanUser(row pgx.Row) (*model.User, error) {
 	var u model.User
 	var displayName, avatarURL *string
@@ -352,7 +475,7 @@ func (r *UserRepo) scanUser(row pgx.Row) (*model.User, error) {
 		&u.Roles,
 		&u.Disabled, &u.Banned, &u.BanReason, &u.LastLoginAt, &u.Deleted, &u.DeletedAt,
 		&u.ImportPending, &u.ImportedFrom, &u.LegacyID,
-		&u.MustResetPassword,
+		&u.MustResetPassword, &u.SessionsValidAfter,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -400,7 +523,14 @@ const userAgentColumn = 1024
 // a byte slice would both cut in the wrong place and, worse, split a multi-byte
 // rune and hand the driver invalid UTF-8 -- turning a value-too-long into an
 // encoding error, which is the same lost row with a more confusing reason.
+//
+// The encoding is repaired first, by pgText, for the reason this function
+// exists at all: a User-Agent that is not valid UTF-8, or that carries a NUL,
+// is refused by the same three columns and loses the same row. Repair comes
+// before the cut because a repaired value can be longer in bytes than the one
+// that arrived, never in characters.
 func clampUserAgent(ua string) string {
+	ua = pgText(ua)
 	if len(ua) <= userAgentColumn {
 		// Fast path: a byte length within the limit means the rune count is too.
 		return ua

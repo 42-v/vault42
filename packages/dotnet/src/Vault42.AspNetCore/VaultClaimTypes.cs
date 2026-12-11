@@ -58,13 +58,20 @@ public static class VaultClaimTypes
     /// The <c>token_type</c> claim: the class of credential the token represents.
     /// </summary>
     /// <remarks>
-    /// The Vault server issues <c>Bearer</c> for a fully authenticated access token and
-    /// <c>2fa_challenge</c> for the short-lived token handed out after a correct password but
-    /// before the second factor. <see cref="VaultAuthenticationHandler"/> requires exactly
-    /// <c>Bearer</c>, so a challenge token authenticates nothing; a missing claim is rejected the
-    /// same way rather than defaulted.
+    /// The values are listed in <see cref="VaultTokenTypes"/>. <see cref="VaultAuthenticationHandler"/>
+    /// accepts only <c>Bearer</c> unless configured otherwise, so a challenge token authenticates
+    /// nothing; a missing claim is rejected the same way rather than defaulted.
     /// </remarks>
     public const string TokenType = "token_type";
+
+    /// <summary>
+    /// The <c>minted_by</c> claim: the client that requested a <c>POST /mint</c> token.
+    /// </summary>
+    /// <remarks>
+    /// Present only on a minted token. It is attribution, not a credential: it says which service
+    /// asserted the subject, and the subject was never authenticated by the Vault.
+    /// </remarks>
+    public const string MintedBy = "minted_by";
 
     /// <summary>
     /// The <c>cnf</c> confirmation claim: the DPoP proof-of-possession binding (RFC 9449 §6.1).

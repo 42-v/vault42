@@ -261,6 +261,7 @@ func renderWithMetrics(t *testing.T, extra ...string) []map[string]any {
 		"--set", "metrics.serviceMonitor.enabled=true",
 		"--set", "networkPolicy.enabled=true",
 	)
+	cmd.Args = append(cmd.Args, chartRenderBaseline...)
 	cmd.Args = append(cmd.Args, extra...)
 	cmd.Dir = repoRoot(t)
 	var stdout, stderr bytes.Buffer

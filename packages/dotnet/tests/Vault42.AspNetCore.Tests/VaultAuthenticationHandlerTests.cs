@@ -222,11 +222,114 @@ public class VaultAuthenticationHandlerTests
     [InlineData("")]
     [InlineData("2fa_challenge")]
     [InlineData("bearer")]
+    [InlineData("client")]
+    [InlineData("mint")]
     public async Task TokensThatAreNotBearerAccessTokens_AreRefused(string tokenType)
     {
         var h = await Fixture.CreateAsync();
 
         var (result, _) = await h.AuthenticateAsync($"Bearer {h.Signer.Token(tokenType: tokenType)}");
+
+        Assert.Equal("Invalid token type", result.Failure?.Message);
+    }
+
+    // A client-credentials token has a client id for its subject. The server issued these as
+    // Bearer through 1.1.3 and this handler accepted them on every [Authorize] endpoint as if
+    // they were users. They are their own type now, and accepting one is a decision.
+    [Fact]
+    public async Task AClientCredentialsToken_IsAcceptedOnlyWhenTheApplicationOptsIn()
+    {
+        var h = await Fixture.CreateAsync(o => o.AcceptedTokenTypes.Add(VaultTokenTypes.Client));
+        var token = h.Signer.Token(
+            tokenType: VaultTokenTypes.Client,
+            extraClaims: [new Claim(VaultClaimTypes.ClientId, "client-1")]);
+
+        var (result, _) = await h.AuthenticateAsync($"Bearer {token}");
+
+        Assert.True(result.Succeeded, result.Failure?.Message);
+        Assert.True(result.Principal.IsClientCredentials());
+        Assert.False(result.Principal.IsMinted());
+        Assert.Equal(VaultTokenTypes.Client, result.Principal.GetTokenType());
+        Assert.Equal("client-1", result.Principal.GetClientId());
+    }
+
+    // The challenge token proves the password and nothing else. No configuration may turn it
+    // into a session, including the one that names it.
+    [Fact]
+    public async Task AChallengeToken_IsRefusedEvenWhenItIsAddedToTheAcceptedTypes()
+    {
+        var h = await Fixture.CreateAsync(o =>
+        {
+            o.AcceptedTokenTypes.Add(VaultTokenTypes.Challenge);
+            o.AcceptedTokenTypes.Add(VaultTokenTypes.Mint);
+        });
+
+        var (challenge, _) = await h.AuthenticateAsync($"Bearer {h.Signer.Token(tokenType: VaultTokenTypes.Challenge)}");
+        Assert.Equal("Invalid token type", challenge.Failure?.Message);
+
+        // Mint is governed by MintAudience alone. Naming it here does not make a token
+        // typed "mint" in the Vault's own audience, which the server never issues, acceptable.
+        var (mint, _) = await h.AuthenticateAsync($"Bearer {h.Signer.Token(tokenType: VaultTokenTypes.Mint)}");
+        Assert.Equal("Invalid token type", mint.Failure?.Message);
+    }
+
+    private const string MintAudience = "https://api.example.com";
+
+    // docs/relying-parties.md told relying parties to accept /mint tokens and this handler
+    // could not: one audience, and token_type had to be Bearer.
+    [Fact]
+    public async Task AMintedToken_IsAcceptedWhenTheMintAudienceIsConfigured()
+    {
+        var h = await Fixture.CreateAsync(o => o.MintAudience = MintAudience);
+        var token = h.Signer.Token(
+            audience: MintAudience,
+            tokenType: VaultTokenTypes.Mint,
+            extraClaims: [new Claim(VaultClaimTypes.MintedBy, "minting-client")]);
+
+        var (result, _) = await h.AuthenticateAsync($"Bearer {token}");
+
+        Assert.True(result.Succeeded, result.Failure?.Message);
+        Assert.True(result.Principal.IsMinted());
+        Assert.False(result.Principal.IsClientCredentials());
+        Assert.Equal("minting-client", result.Principal.GetMintedBy());
+
+        // Configuring the mint audience does not stop ordinary access tokens working.
+        var (user, _) = await h.AuthenticateAsync($"Bearer {h.Signer.Token()}");
+        Assert.True(user.Succeeded, user.Failure?.Message);
+        Assert.False(user.Principal.IsMinted());
+        Assert.Null(user.Principal.GetMintedBy());
+    }
+
+    [Fact]
+    public async Task AMintedToken_IsRefusedWithoutAMintAudience()
+    {
+        var h = await Fixture.CreateAsync();
+
+        var (result, _) = await h.AuthenticateAsync(
+            $"Bearer {h.Signer.Token(audience: MintAudience, tokenType: VaultTokenTypes.Mint)}");
+
+        // The audience is not one this application validates, so it fails before the type is read.
+        Assert.Equal("invalid_token", result.Failure?.Message);
+    }
+
+    // Type and audience are one decision. Each kind of token has exactly one audience, and a
+    // token of one kind carrying the other's audience is something the server never issues.
+    [Theory]
+    [InlineData("Bearer", MintAudience)]
+    [InlineData("2fa_challenge", MintAudience)]
+    [InlineData("client", MintAudience)]
+    [InlineData("", MintAudience)]
+    [InlineData("mint", TestSigner.Issuer)]
+    public async Task TypeAndAudienceMustMatchAsAPair(string tokenType, string audience)
+    {
+        var h = await Fixture.CreateAsync(o =>
+        {
+            o.MintAudience = MintAudience;
+            o.AcceptedTokenTypes.Add(VaultTokenTypes.Client);
+        });
+
+        var (result, _) = await h.AuthenticateAsync(
+            $"Bearer {h.Signer.Token(audience: audience, tokenType: tokenType)}");
 
         Assert.Equal("Invalid token type", result.Failure?.Message);
     }

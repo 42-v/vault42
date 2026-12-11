@@ -33,7 +33,7 @@ func eraseAccount(t *testing.T, pool *pgxpool.Pool, userID string) {
 	db := &postgres.DB{Pool: pool}
 	ctx := context.Background()
 
-	if err := postgres.NewUserRepo(db).SoftDeleteScrub(ctx, userID, "deleted-"+userID+"@deleted.invalid"); err != nil {
+	if err := postgres.NewUserRepo(db).SoftDeleteScrub(ctx, userID, "deleted-"+userID+"@deleted.invalid", appendTestEscrow(t, db)); err != nil {
 		t.Fatalf("tombstone the user row: %v", err)
 	}
 	if err := postgres.NewRefreshTokenRepo(db).DeleteAllForUser(ctx, userID); err != nil {

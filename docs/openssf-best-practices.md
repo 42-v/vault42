@@ -98,7 +98,7 @@ read on 2026-08-20.
 | `crypto_keylength` (MUST) | Met | RSA 2048 minimum, enforced — the JWKS reader rejects any key with a modulus under 256 bytes (CS-6), and the .NET SDK does the same. AES-256, SHA-256. |
 | `crypto_working` (MUST) | Met | No broken primitives. SHA-1 appears only where RFC 6238 mandates it for TOTP, and that constraint is documented at `internal/crypto/totp.go`. |
 | `crypto_weaknesses` (SHOULD) | Met | See above: the one SHA-1 use is protocol-mandated, not a default. |
-| `crypto_pfs` (SHOULD) | Met | The server sets `MinVersion: tls.VersionTLS13` (`internal/server/server.go:232`). Every TLS 1.3 cipher suite is forward-secret by construction, so this is not a preference that can be negotiated away. |
+| `crypto_pfs` (SHOULD) | Met | The server sets `MinVersion: tls.VersionTLS13` (`internal/server/server.go:238`). Every TLS 1.3 cipher suite is forward-secret by construction, so this is not a preference that can be negotiated away. |
 | `crypto_password_storage` (MUST) | Met | Argon2id, 46 MiB / 1 iteration / 1 parallelism, per-user salt plus a server-side pepper. Never reversible, never logged. |
 | `crypto_random` (MUST) | Met | `crypto/rand` throughout; the register's NIST SP 800-63B-4 §3.2.12 row covers the DRBG requirement with a test. |
 | `delivery_mitm` (MUST) | Met | HTTPS from GitHub and GHCR, container images and the Helm chart signed keylessly with cosign by digest, release archives covered by a signature over `SHA256SUMS`, and build provenance attested. |

@@ -49,7 +49,7 @@ func NewAuthHandler(auth *service.AuthService, users repository.UserRepository, 
 	return &AuthHandler{auth: auth, users: users, cache: c, auditLog: auditLog, pepper: pepper, secureCookies: secureCookies, clients: clients}
 }
 
-// clientMayLearnLoginStatus authenticates the OPTIONAL client credentials on a
+// authenticateLoginClient authenticates the OPTIONAL client credentials on a
 // login request and reports whether the caller may be told the distinct refusal
 // (service.ErrPasswordResetRequired) instead of the ordinary invalid_credentials.
 //
@@ -77,42 +77,49 @@ func NewAuthHandler(auth *service.AuthService, users repository.UserRepository, 
 //   - No burn happens when the request carries no credentials at all. A public
 //     login costs what it always cost; only a caller that chose to present a
 //     credential pays for verifying it.
-func (h *AuthHandler) clientMayLearnLoginStatus(r *http.Request) bool {
+//
+// It also answers which client, if any, the request authenticated as. That is
+// the only client id a login may be recorded and signed for
+// (LoginInput.VerifiedClientID): the body's client_id field is text the caller
+// chose. The id is returned whenever the secret verified, with or without the
+// login:status scope, because the scope governs what the caller is told and not
+// who the caller is.
+func (h *AuthHandler) authenticateLoginClient(r *http.Request) (verifiedClientID string, discloseStatus bool) {
 	if h.clients == nil {
-		return false
+		return "", false
 	}
 	clientID, clientSecret, ok := parseClientCredentials(r)
 	if !ok {
-		return false
+		return "", false
 	}
 
 	client, err := h.clients.GetByID(r.Context(), clientID)
 	if err != nil || client == nil {
 		if _, dummyErr := vaultcrypto.VerifyPassword("dummy", vaultcrypto.DummyHash); errors.Is(dummyErr, vaultcrypto.ErrArgon2Overloaded) {
-			return false
+			return "", false
 		}
 		auditClientAuthFailure(h.auditLog, r, clientID, "unknown_client")
-		return false
+		return "", false
 	}
 	if !client.Active {
 		if _, dummyErr := vaultcrypto.VerifyPassword(clientSecret, client.SecretHash); errors.Is(dummyErr, vaultcrypto.ErrArgon2Overloaded) {
-			return false
+			return "", false
 		}
 		auditClientAuthFailure(h.auditLog, r, client.ID, "inactive_client")
-		return false
+		return "", false
 	}
 	valid, verifyErr := vaultcrypto.VerifyPassword(clientSecret, client.SecretHash)
 	if errors.Is(verifyErr, vaultcrypto.ErrArgon2Overloaded) {
-		return false
+		return "", false
 	}
 	if verifyErr != nil || !valid {
 		auditClientAuthFailure(h.auditLog, r, client.ID, "wrong_secret")
-		return false
+		return "", false
 	}
 
 	for _, s := range client.Scopes {
 		if s == LoginStatusScope {
-			return true
+			return client.ID, true
 		}
 	}
 	// Authenticated but not authorized. Audited under its own reason: a
@@ -120,7 +127,7 @@ func (h *AuthHandler) clientMayLearnLoginStatus(r *http.Request) bool {
 	// is either misconfigured or not the client it claims to be, and neither is
 	// visible in the response, which is identical to the public one.
 	auditClientAuthFailure(h.auditLog, r, client.ID, "scope_not_granted")
-	return false
+	return client.ID, false
 }
 
 // Register handles POST /auth/register.
@@ -181,7 +188,17 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	// whether the login succeeds, and the body cannot assert it -- DiscloseStatus
 	// is json:"-" and the decoder above rejects unknown fields, so the only way
 	// in is a verified client secret carrying LoginStatusScope.
-	input.DiscloseStatus = h.clientMayLearnLoginStatus(r)
+	//
+	// The same verification yields the one client id this login may carry. The
+	// body's client_id is kept only when it names that client; anything else,
+	// including a registered client's id sent with no credentials, is dropped
+	// rather than refused, so a caller that has always sent the field still
+	// logs in and simply receives a token without the claim.
+	var verifiedClientID string
+	verifiedClientID, input.DiscloseStatus = h.authenticateLoginClient(r)
+	if verifiedClientID != "" && (input.ClientID == "" || input.ClientID == verifiedClientID) {
+		input.VerifiedClientID = verifiedClientID
+	}
 
 	result, err := h.auth.Login(r.Context(), input, ip, ua)
 	if err != nil {
@@ -306,16 +323,37 @@ func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 	cacheKey := "verify:" + tokenHash
 
 	// Atomic get-and-delete to prevent TOCTOU race on token reuse
-	userID, err := h.cache.GetAndDelete(r.Context(), cacheKey)
+	stored, err := h.cache.GetAndDelete(r.Context(), cacheKey)
+	userID, digest := service.ParseVerificationLinkValue(stored)
 	if err != nil || userID == "" {
 		WriteError(w, http.StatusBadRequest, "invalid_or_expired_token")
 		return
 	}
+	// Only the newest link verifies. A registration made after this link was
+	// mailed replaced the pending password, and this link must not activate a
+	// password its recipient has never seen.
+	if !service.CurrentVerificationToken(r.Context(), h.cache, userID, tokenHash) {
+		WriteError(w, http.StatusBadRequest, "invalid_or_expired_token")
+		return
+	}
 
-	if err := h.users.VerifyEmail(r.Context(), userID); err != nil {
+	// The password is checked in the statement that verifies: a registration
+	// that replaced it after this link was mailed (and before its own link
+	// retired this one) leaves nothing for this link to verify (R5-AUTH-4).
+	if digest == "" {
+		err = h.users.VerifyEmail(r.Context(), userID)
+	} else {
+		var ok bool
+		if ok, err = h.users.VerifyEmailForPassword(r.Context(), userID, digest); err == nil && !ok {
+			WriteError(w, http.StatusBadRequest, "invalid_or_expired_token")
+			return
+		}
+	}
+	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
+	service.RetireVerificationToken(r.Context(), h.cache, userID)
 
 	if h.auditLog != nil {
 		h.auditLog.Log(r.Context(), audit.Registration, userID, "", middleware.ClientIP(r), // #nosec G104 -- audit is best-effort, never blocks auth flow

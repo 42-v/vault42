@@ -265,6 +265,7 @@ func helmOrSkip(t *testing.T) string {
 
 func renderDocs(t *testing.T, helm, root string, args []string) []map[string]any {
 	t.Helper()
+	args = append(append([]string(nil), args...), chartRenderBaseline...)
 	cmd := exec.Command(helm, args...) // #nosec G204 -- fixed args over paths inside this repo
 	cmd.Dir = root
 	var stdout, stderr bytes.Buffer
