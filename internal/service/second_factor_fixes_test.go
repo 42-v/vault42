@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/42-v/vault42/internal/audit"
 	"github.com/42-v/vault42/internal/cache"
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/model"
@@ -328,6 +329,165 @@ func TestSecondFactorLock_ResetLinkLiftsItOnlyAFewTimes(t *testing.T) {
 	if st := svc.SecondFactorLock(ctx, "user-1"); !st.Terminal {
 		t.Fatalf("lock should hold after the limit, got %+v", st)
 	}
+}
+
+// A count past the last configured tier earns the longest tier, not an index
+// past the end of the table.
+func TestMFALockUntil_PastTheLastTierHoldsTheLongest(t *testing.T) {
+	saved := mfaLockTiers
+	t.Cleanup(func() { mfaLockTiers = saved })
+	mfaLockTiers = []time.Duration{time.Minute, time.Hour}
+	now := time.Now()
+
+	for _, n := range []int{3 * mfaLockStep, 4 * mfaLockStep} {
+		if got := mfaLockUntil(n, now); !got.Equal(now.Add(time.Hour)) {
+			t.Errorf("mfaLockUntil(%d) = %v, want the last tier %v", n, got, now.Add(time.Hour))
+		}
+	}
+}
+
+// A failure the store cannot record is logged: it is a lock that will not engage.
+func TestSecondFactorLock_AFailureThatCannotBeRecordedIsLogged(t *testing.T) {
+	svc, repo := lockoutAuthService(t)
+	repo.Err = errors.New("db down")
+	logs := captureServiceLog(t)
+
+	svc.recordSecondFactorFailure(context.Background(), "user-1", "203.0.113.7", "UA")
+
+	if want := "auth: failed to record second-factor failure for user-1: db down"; !strings.Contains(logs.String(), want) {
+		t.Fatalf("log does not carry %q: %q", want, logs.String())
+	}
+}
+
+// The lock mail goes to the account's address only when the account can be read
+// and is not erased.
+func TestSecondFactorLock_TheLockMailSkipsAnAccountItCannotUse(t *testing.T) {
+	for name, tc := range map[string]struct {
+		user   *model.User
+		err    error
+		mailed bool
+	}{
+		"live":        {user: &model.User{ID: "user-1", Email: "owner@example.com"}, mailed: true},
+		"read failed": {user: &model.User{ID: "user-1", Email: "owner@example.com"}, err: errors.New("db down")},
+		"erased":      {user: &model.User{ID: "user-1", Email: "owner@example.com", Deleted: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			looked := make(chan struct{}, 1)
+			mailed := make(chan string, 1)
+			svc, _ := newMockAuthService(t, func(o *mockAuthOpts) {
+				o.userRepo.GetByIDFn = func(context.Context, string) (*model.User, error) {
+					looked <- struct{}{}
+					return tc.user, tc.err
+				}
+				o.emailSender.SendFn = func(_ context.Context, to, _, _, _ string) error {
+					mailed <- to
+					return nil
+				}
+			})
+			svc.SetMFALockouts(&mocks.MockMFALockoutRepo{})
+			ctx := context.Background()
+
+			for i := 0; i < mfaLockStep; i++ {
+				svc.recordSecondFactorFailure(ctx, "user-1", "203.0.113.7", "UA")
+			}
+
+			select {
+			case <-looked:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the lock mail never looked the account up")
+			}
+			select {
+			case to := <-mailed:
+				if !tc.mailed {
+					t.Fatalf("mailed %s", to)
+				}
+			case <-time.After(300 * time.Millisecond):
+				if tc.mailed {
+					t.Fatal("the live account was not mailed")
+				}
+			}
+		})
+	}
+}
+
+// A count that cannot be cleared after a proven factor is logged.
+func TestSecondFactorLock_AClearThatFailsIsLogged(t *testing.T) {
+	svc, repo := lockoutAuthService(t)
+	repo.Err = errors.New("db down")
+	logs := captureServiceLog(t)
+
+	svc.clearSecondFactorFailures(context.Background(), "user-1")
+
+	if want := "auth: failed to clear second-factor failures for user-1: db down"; !strings.Contains(logs.String(), want) {
+		t.Fatalf("log does not carry %q: %q", want, logs.String())
+	}
+}
+
+// unlockRefusingLockouts is a lockout store whose reset unlock fails.
+type unlockRefusingLockouts struct{ *mocks.MockMFALockoutRepo }
+
+func (unlockRefusingLockouts) ResetUnlock(context.Context, string, int, int) (bool, error) {
+	return false, errors.New("update failed")
+}
+
+// A reset with no lock standing spends nothing: no unlock is used and nothing
+// is audited. An unlock the store refused is logged, reported as not lifted and
+// not audited as a kept lock.
+func TestLiftSecondFactorLockAfterReset_SpendsNothingAndReportsAFailure(t *testing.T) {
+	newSvc := func(t *testing.T) (*AuthService, *atomic.Int32) {
+		var audited atomic.Int32
+		svc, _ := newMockAuthService(t, func(o *mockAuthOpts) {
+			o.auditRepo.InsertFn = func(_ context.Context, e *model.AuditEntry) error {
+				if e.EventType == audit.PasswordReset {
+					audited.Add(1)
+				}
+				return nil
+			}
+		})
+		return svc, &audited
+	}
+	ctx := context.Background()
+
+	t.Run("no row", func(t *testing.T) {
+		svc, audited := newSvc(t)
+		svc.SetMFALockouts(&mocks.MockMFALockoutRepo{})
+		if !svc.LiftSecondFactorLockAfterReset(ctx, "user-1") || audited.Load() != 0 {
+			t.Fatalf("want usable and unaudited, audited %d", audited.Load())
+		}
+	})
+	t.Run("count below a lock", func(t *testing.T) {
+		svc, audited := newSvc(t)
+		repo := &mocks.MockMFALockoutRepo{}
+		svc.SetMFALockouts(repo)
+		for i := 0; i < 3; i++ {
+			svc.recordSecondFactorFailure(ctx, "user-1", "203.0.113.7", "UA")
+		}
+		if !svc.LiftSecondFactorLockAfterReset(ctx, "user-1") || audited.Load() != 0 {
+			t.Fatalf("want usable and unaudited, audited %d", audited.Load())
+		}
+		if row, _ := repo.Get(ctx, "user-1"); row == nil || row.FailedCount != 3 || row.ResetUnlocks != 0 {
+			t.Fatalf("a reset with no lock standing changed the row: %+v", row)
+		}
+	})
+	t.Run("unlock refused", func(t *testing.T) {
+		svc, audited := newSvc(t)
+		repo := &mocks.MockMFALockoutRepo{}
+		svc.SetMFALockouts(unlockRefusingLockouts{repo})
+		for i := 0; i < mfaHardLockThreshold; i++ {
+			svc.recordSecondFactorFailure(ctx, "user-1", "203.0.113.7", "UA")
+		}
+		audited.Store(0)
+		logs := captureServiceLog(t)
+		if svc.LiftSecondFactorLockAfterReset(ctx, "user-1") {
+			t.Fatal("a refused unlock reported the factors usable")
+		}
+		if want := "auth: failed to lift the second-factor lock for user-1 after password reset: update failed"; !strings.Contains(logs.String(), want) {
+			t.Fatalf("log does not carry %q: %q", want, logs.String())
+		}
+		if audited.Load() != 0 {
+			t.Fatal("a refused unlock was audited as a decision")
+		}
+	})
 }
 
 // A store that cannot answer is treated as a lock. Failing open here would
