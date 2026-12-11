@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"github.com/42-v/vault42/internal/email"
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/oauth2"
+	"github.com/42-v/vault42/internal/service"
 	"github.com/42-v/vault42/tests/mocks"
 )
 
@@ -542,5 +544,247 @@ func TestOAuth_Callback_GenericProviderWithoutDomainsOffersNoLink(t *testing.T) 
 	n := newLinkFlow(t, nil, liar)
 	if rec := n.callback(t, "partner"); !strings.Contains(rec.Header().Get("Location"), "#code=") {
 		t.Fatalf("a generic provider could no longer create an account: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+// linkFaultCache is a flow's cache with one of two faults: the pending-link
+// write refused, or the pending link taken by a concurrent confirmation between
+// this confirmation's read and its consume.
+type linkFaultCache struct {
+	cache.Cache
+	refuseLinkWrite bool
+	loseConsume     bool
+}
+
+func (c *linkFaultCache) Set(ctx context.Context, key, value string, ttl time.Duration) error {
+	if c.refuseLinkWrite && strings.HasPrefix(key, oauthLinkKeyPrefix) {
+		return errors.New("cache: write refused")
+	}
+	return c.Cache.Set(ctx, key, value, ttl)
+}
+
+func (c *linkFaultCache) GetAndDelete(ctx context.Context, key string) (string, error) {
+	if c.loseConsume && strings.HasPrefix(key, oauthLinkKeyPrefix) {
+		c.Delete(ctx, key)
+	}
+	return c.Cache.GetAndDelete(ctx, key)
+}
+
+func assertLinkConfirmationInvalid(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if loc := rec.Header().Get("Location"); rec.Code != http.StatusFound ||
+		loc != "https://vault.test/oauth/callback#error=link_confirmation_invalid" {
+		t.Fatalf("%d %q, want a redirect to link_confirmation_invalid", rec.Code, loc)
+	}
+}
+
+// startedLink runs the callback for the account acct and returns the mailed
+// token and the browser-binding cookie.
+func (f *linkFlow) startedLink(t *testing.T) (string, *http.Cookie) {
+	t.Helper()
+	rec := f.callback(t, "google")
+	token := linkTokenFrom(t, f.mailbox.wait(t, 1)[0])
+	browser := linkCookieFrom(rec)
+	if browser == nil {
+		t.Fatal("no browser-binding cookie")
+	}
+	return token, browser
+}
+
+// A restricted provider admits an address only by the domain after its "@".
+// A string with no "@" is not an address in the domain it spells.
+func TestOAuth_EmailDomainAllowed_NeedsADomainAfterTheAt(t *testing.T) {
+	h := &OAuthHandler{}
+	h.SetAllowedEmailDomains(map[string][]string{"partner": {"partner.example"}})
+	for _, addr := range []string{"partner.example", "someone@"} {
+		if h.emailDomainAllowed("partner", addr) {
+			t.Errorf("%q was admitted as an address in partner.example", addr)
+		}
+	}
+	if !h.emailDomainAllowed("partner", "someone@partner.example") {
+		t.Error("an address in the allowed domain was refused")
+	}
+}
+
+// A locked account is mailed no link; the callback answers as for any other.
+func TestOAuth_Callback_LockedAccountIsMailedNoLink(t *testing.T) {
+	until := time.Now().Add(time.Hour)
+	f := newLinkFlow(t, &model.User{ID: "locked", Email: "oauth@example.com", EmailVerified: true, LockedUntil: &until}, nil)
+
+	rec := f.callback(t, "google")
+
+	assertLinkConfirmationRequired(t, rec)
+	if n := f.mailbox.settle(); n != 0 {
+		t.Fatalf("mailed %d link confirmation(s) to a locked account", n)
+	}
+	if linkCookieFrom(rec) != nil {
+		t.Error("set a link cookie with no pending link behind it")
+	}
+}
+
+// A pending link the cache would not store is not offered: no cookie, no mail,
+// the usual answer, and the failure in the log.
+func TestOAuth_Callback_UnstoredPendingLinkIsNotOffered(t *testing.T) {
+	f := newLinkFlow(t, &model.User{ID: "victim", Email: "oauth@example.com", EmailVerified: true}, nil)
+	f.h.cache = &linkFaultCache{Cache: f.h.cache, refuseLinkWrite: true}
+	logs := captureLog(t)
+
+	rec := f.callback(t, "google")
+
+	assertLinkConfirmationRequired(t, rec)
+	if linkCookieFrom(rec) != nil {
+		t.Error("bound the browser to a pending link that was never stored")
+	}
+	if n := f.mailbox.settle(); n != 0 {
+		t.Errorf("mailed %d link(s) that cannot be confirmed", n)
+	}
+	if !strings.Contains(logs.String(), "oauth: could not start link confirmation for victim: cache: write refused") {
+		t.Errorf("the failed start was not logged: %q", logs.String())
+	}
+}
+
+// No token, or no link store wired: refused, and the pending link is not spent.
+func TestOAuth_ConfirmLink_RefusesWithoutATokenOrALinkStore(t *testing.T) {
+	f := newLinkFlow(t, &model.User{ID: "victim", Email: "oauth@example.com", EmailVerified: true}, nil)
+	token, browser := f.startedLink(t)
+
+	assertLinkConfirmationInvalid(t, f.confirm("", browser))
+	social := f.h.social
+	f.h.social = nil
+	assertLinkConfirmationInvalid(t, f.confirm(token, browser))
+	f.h.social = social
+	if len(f.linked) != 0 {
+		t.Fatalf("linked without a token or a link store: %+v", f.linked)
+	}
+
+	if out := f.confirm(token, browser); out.Header().Get("Location") != "https://vault.test/login" {
+		t.Fatalf("the refusals spent the link: %d %q", out.Code, out.Header().Get("Location"))
+	}
+}
+
+// A pending record that does not decode is refused whole, even when the fields
+// that did decode would pass every later check.
+func TestOAuth_ConfirmLink_RefusesARecordThatDoesNotDecode(t *testing.T) {
+	f := newLinkFlow(t, &model.User{ID: "victim", Email: "oauth@example.com", EmailVerified: true}, nil)
+	const token, browser = "undecodable-link", "browser-value"
+	record := fmt.Sprintf(`{"user_id":"victim","provider":7,"provider_user_id":"provider-user-123",`+
+		`"email":"oauth@example.com","browser_hash":%q}`, vaultcrypto.SHA256Hex(browser))
+	if err := f.h.cache.Set(context.Background(), oauthLinkKeyPrefix+vaultcrypto.SHA256Hex(token), record, time.Minute); err != nil {
+		t.Fatalf("seed the pending link: %v", err)
+	}
+
+	assertLinkConfirmationInvalid(t, f.confirm(token, &http.Cookie{Name: oauthLinkCookie, Value: browser}))
+	if len(f.linked) != 0 {
+		t.Fatalf("linked from a record that did not decode: %+v", f.linked)
+	}
+}
+
+// Of two confirmations of one link, the one that does not consume it is refused.
+func TestOAuth_ConfirmLink_LosesToAConcurrentConfirmation(t *testing.T) {
+	f := newLinkFlow(t, &model.User{ID: "victim", Email: "oauth@example.com", EmailVerified: true}, nil)
+	token, browser := f.startedLink(t)
+	f.h.cache = &linkFaultCache{Cache: f.h.cache, loseConsume: true}
+
+	assertLinkConfirmationInvalid(t, f.confirm(token, browser))
+	if len(f.linked) != 0 {
+		t.Fatalf("a confirmation that did not consume the link wrote one: %+v", f.linked)
+	}
+}
+
+// An account locked out of its second factor takes no new way in.
+func TestOAuth_ConfirmLink_RefusesAnAccountLockedOutOfItsSecondFactor(t *testing.T) {
+	for name, want := range map[string]string{
+		"locked":     "https://vault.test/oauth/callback#error=link_confirmation_invalid",
+		"not locked": "https://vault.test/login",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newLinkFlow(t, &model.User{ID: "victim", Email: "oauth@example.com", EmailVerified: true}, nil)
+			token, browser := f.startedLink(t)
+			tokenSvc, _ := newTestTokenService(t)
+			f.h.authSvc = service.NewAuthService(f.h.users, &mocks.MockRefreshTokenRepo{}, &mocks.MockDeviceRepo{},
+				&mocks.MockPasswordHistoryRepo{}, tokenSvc, nil, newTestAuditLogger(), service.NewHIBPClient(),
+				f.h.cache, &mocks.MockEmailSender{}, "https://vault.test", "TestVault", "", 12, false, nil)
+			if name == "locked" {
+				// The account-wide failure counter at its threshold.
+				if err := f.h.cache.Set(context.Background(), "lockout:victim", "50", time.Hour); err != nil {
+					t.Fatalf("seed the lockout: %v", err)
+				}
+			}
+
+			out := f.confirm(token, browser)
+
+			if loc := out.Header().Get("Location"); loc != want {
+				t.Fatalf("redirect %q, want %q", loc, want)
+			}
+			if wantLinked := name != "locked"; (len(f.linked) == 1) != wantLinked {
+				t.Fatalf("linked=%d, want a row: %v", len(f.linked), wantLinked)
+			}
+		})
+	}
+}
+
+// The identity may be linked while the mail sits unread. To another account,
+// or when the lookup fails, the confirmation writes nothing.
+func TestOAuth_ConfirmLink_RefusesAnIdentityLinkedElsewhereMeanwhile(t *testing.T) {
+	for name, lookup := range map[string]func(context.Context, string, string) (*model.SocialAccount, error){
+		"linked to another account": func(_ context.Context, p, id string) (*model.SocialAccount, error) {
+			return &model.SocialAccount{ID: "other-link", UserID: "someone-else", Provider: p, ProviderUserID: id}, nil
+		},
+		"lookup failed": func(context.Context, string, string) (*model.SocialAccount, error) {
+			return nil, errors.New("database unavailable")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newLinkFlow(t, &model.User{ID: "victim", Email: "oauth@example.com", EmailVerified: true}, nil)
+			token, browser := f.startedLink(t)
+			f.h.social.(*mocks.MockSocialAccountRepo).GetByProviderAndIDFn = lookup
+
+			assertLinkConfirmationInvalid(t, f.confirm(token, browser))
+			if len(f.linked) != 0 {
+				t.Fatalf("wrote a link: %+v", f.linked)
+			}
+		})
+	}
+}
+
+// A link row that cannot be written is a refusal, logged, and the owner is not
+// told of a link that does not exist.
+func TestOAuth_ConfirmLink_AnUnwrittenLinkIsRefusedAndLogged(t *testing.T) {
+	f := newLinkFlow(t, &model.User{ID: "victim", Email: "oauth@example.com", EmailVerified: true}, nil)
+	token, browser := f.startedLink(t)
+	f.h.social.(*mocks.MockSocialAccountRepo).CreateFn = func(context.Context, *model.SocialAccount) error {
+		return errors.New("insert failed")
+	}
+	logs := captureLog(t)
+
+	assertLinkConfirmationInvalid(t, f.confirm(token, browser))
+	if n := f.mailbox.settle(); n != 1 {
+		t.Errorf("%d mails, want only the confirmation: no link notice for a link that was not written", n)
+	}
+	if !strings.Contains(logs.String(), "oauth: failed to link social account for victim") {
+		t.Errorf("the failed write was not logged: %q", logs.String())
+	}
+}
+
+// The import claim is not part of the link: when it fails the link stands, the
+// confirmation succeeds, and the failure is logged.
+func TestOAuth_ConfirmLink_AFailedImportClaimLeavesTheLinkAndIsLogged(t *testing.T) {
+	f := newLinkFlow(t, &model.User{ID: "imported", Email: "oauth@example.com", EmailVerified: true, ImportPending: true}, nil)
+	token, browser := f.startedLink(t)
+	f.h.users.(*mocks.MockUserRepo).ClearImportPendingFn = func(context.Context, string) error {
+		return errors.New("update failed")
+	}
+	logs := captureLog(t)
+
+	out := f.confirm(token, browser)
+
+	if out.Header().Get("Location") != "https://vault.test/login" {
+		t.Fatalf("a failed claim refused the confirmation: %d %q", out.Code, out.Header().Get("Location"))
+	}
+	if len(f.linked) != 1 || f.linked[0].UserID != "imported" {
+		t.Fatalf("the link was not written: %+v", f.linked)
+	}
+	if !strings.Contains(logs.String(), "oauth: failed to clear import_pending for imported after link confirmation: update failed") {
+		t.Errorf("the failed claim was not logged: %q", logs.String())
 	}
 }
