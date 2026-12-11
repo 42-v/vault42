@@ -94,7 +94,7 @@ func TestUserRepo_SurfacesDatabaseFailures(t *testing.T) {
 		t.Errorf("VerifyEmailForPassword = %v, %v against an unreachable database", ok, err)
 	}
 	if _, err := repo.InvalidateSessions(ctx, "u-1"); err == nil {
-		t.Error("InvalidateSessions reported success — tokens believed revoked would still be honoured")
+		t.Error("InvalidateSessions reported success — tokens believed revoked would still be accepted")
 	}
 	if err := repo.InvalidateAllSessions(ctx); err == nil {
 		t.Error("InvalidateAllSessions reported success — the fleet-wide revocation would not have happened")

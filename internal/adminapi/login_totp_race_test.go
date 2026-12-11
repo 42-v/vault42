@@ -87,7 +87,9 @@ func TestAdminLogin_RacedSessionThatCannotBeWithdrawnIsLogged(t *testing.T) {
 // the account's ID.
 type vanishedDuringLogin struct{ *fakeAdminRepo }
 
-func (vanishedDuringLogin) GetByID(context.Context, string) (*model.AdminUser, error) { return nil, nil }
+func (vanishedDuringLogin) GetByID(context.Context, string) (*model.AdminUser, error) {
+	return nil, nil
+}
 
 // A session whose account cannot be read back is not handed out: the session
 // is withdrawn and the login answers 500, not a password-only success.
