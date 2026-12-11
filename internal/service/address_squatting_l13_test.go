@@ -243,11 +243,18 @@ func TestSendSignupVerification_AnUntrackableLinkIsNotSent(t *testing.T) {
 		return set(ctx, key, value, ttl)
 	}
 	var sent atomic.Int32
+	reasons := make(chan any, 4)
 	logs := captureServiceLog(t)
 	svc, _ := newMockAuthService(t, func(o *mockAuthOpts) {
 		o.cache = mc
 		o.emailSender.SendFn = func(context.Context, string, string, string, string) error {
 			sent.Add(1)
+			return nil
+		}
+		o.auditRepo.InsertFn = func(_ context.Context, e *model.AuditEntry) error {
+			if e.Metadata["action"] == "verification_email_not_sent" {
+				reasons <- e.Metadata["reason"]
+			}
 			return nil
 		}
 	})
@@ -266,5 +273,13 @@ func TestSendSignupVerification_AnUntrackableLinkIsNotSent(t *testing.T) {
 	}
 	if n := sent.Load(); n != 0 {
 		t.Errorf("mailed %d link(s) nothing can retire", n)
+	}
+	select {
+	case reason := <-reasons:
+		if reason != "token_store_failed" {
+			t.Errorf("the unsent mail is audited with reason %v", reason)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the unsent mail was not audited")
 	}
 }
