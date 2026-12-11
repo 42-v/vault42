@@ -2,8 +2,12 @@ package service
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
@@ -85,5 +89,182 @@ func TestRegister_SquattedAddressWithAnExpiredLinkIsStillTheOwners_L13(t *testin
 	defer mu.Unlock()
 	if mailedTo[0] != "owner@example.com" {
 		t.Fatalf("verification mailed to %q", mailedTo[0])
+	}
+}
+
+// replacingService is a service whose address belongs to a pending row the
+// next registration replaces. edit adjusts the options before it is built.
+func replacingService(t *testing.T, edit func(*mockAuthOpts)) *AuthService {
+	t.Helper()
+	pending := &model.User{ID: "squatted-1", Email: "owner@example.com", CreatedAt: time.Now().Add(-time.Hour)}
+	svc, _ := newMockAuthService(t, func(o *mockAuthOpts) {
+		o.userRepo.GetByEmailFn = func(context.Context, string) (*model.User, error) { return pending, nil }
+		o.userRepo.ReplacePendingPasswordFn = func(context.Context, string, string) (bool, error) { return true, nil }
+		edit(o)
+	})
+	return svc
+}
+
+func registerOwner(svc *AuthService) (*RegisterResult, error) {
+	return svc.Register(context.Background(), RegisterInput{
+		Email: "owner@example.com", Password: "the-owners-own-long-password",
+	}, "203.0.113.7")
+}
+
+// A replacement that could not be written is the registration's error, not the
+// taken-address answer that a lost race gets.
+func TestRegister_AFailedReplacementOfAPendingRowIsTheError(t *testing.T) {
+	dbDown := errors.New("database unavailable")
+	updated := false
+	svc := replacingService(t, func(o *mockAuthOpts) {
+		o.userRepo.ReplacePendingPasswordFn = func(context.Context, string, string) (bool, error) { return false, dbDown }
+		o.userRepo.UpdateFn = func(context.Context, *model.User) error {
+			updated = true
+			return nil
+		}
+	})
+
+	res, err := registerOwner(svc)
+
+	if !errors.Is(err, dbDown) || res != nil {
+		t.Fatalf("Register = %+v, %v; want the replacement's error", res, err)
+	}
+	if updated {
+		t.Error("the profile fields were rewritten although the password was not replaced")
+	}
+}
+
+// Once the password is replaced the registration stands. The profile fields and
+// the history around it are best effort: a failure in any of them is logged and
+// the registration still succeeds.
+func TestRegister_AReplacedPendingRowSurvivesItsBestEffortWrites(t *testing.T) {
+	failing := errors.New("write refused")
+	for name, tc := range map[string]struct {
+		edit func(*testing.T, *mockAuthOpts, *atomic.Bool)
+		log  string
+	}{
+		"profile update": {
+			edit: func(_ *testing.T, o *mockAuthOpts, _ *atomic.Bool) {
+				o.userRepo.UpdateFn = func(context.Context, *model.User) error { return failing }
+			},
+			log: "auth: failed to replace pending profile fields for squatted-1: write refused",
+		},
+		"history delete": {
+			edit: func(_ *testing.T, o *mockAuthOpts, _ *atomic.Bool) {
+				o.pwHistory.DeleteAllForUserFn = func(context.Context, string) error { return failing }
+			},
+			log: "auth: failed to clear password history for squatted-1: write refused",
+		},
+		"history insert": {
+			edit: func(_ *testing.T, o *mockAuthOpts, _ *atomic.Bool) {
+				o.pwHistory.CreateFn = func(context.Context, *model.PasswordHistory) error { return failing }
+			},
+			log: "auth: failed to store password history: write refused",
+		},
+		"history ID": {
+			edit: func(t *testing.T, o *mockAuthOpts, created *atomic.Bool) {
+				// The entropy source fails from the moment the password is
+				// replaced, which is after the hash and before the history ID.
+				o.userRepo.ReplacePendingPasswordFn = func(context.Context, string, string) (bool, error) {
+					serviceRandUse(t, iotest.ErrReader(errors.New("entropy source exhausted")))
+					return true, nil
+				}
+				o.pwHistory.CreateFn = func(context.Context, *model.PasswordHistory) error {
+					created.Store(true)
+					return nil
+				}
+			},
+			log: "auth: failed to generate a history ID for the replaced registration",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var created atomic.Bool
+			logs := captureServiceLog(t)
+			svc := replacingService(t, func(o *mockAuthOpts) { tc.edit(t, o, &created) })
+
+			res, err := registerOwner(svc)
+
+			if err != nil || res == nil || res.UserID != "squatted-1" {
+				t.Fatalf("Register = %+v, %v; want the replaced row", res, err)
+			}
+			if !strings.Contains(logs.String(), tc.log) {
+				t.Errorf("log does not carry %q: %q", tc.log, logs.String())
+			}
+			if created.Load() {
+				t.Error("a history row was written without an ID")
+			}
+		})
+	}
+}
+
+// With no cache there is no verification link to retire, and nothing to do.
+func TestRetireVerificationToken_WithoutACacheDoesNothing(t *testing.T) {
+	RetireVerificationToken(context.Background(), nil, "user-1")
+}
+
+// SendSignupVerification mails a link to the address, records it as the
+// account's current one, and carries the return path.
+func TestSendSignupVerification_MailsTheLinkAndRecordsIt(t *testing.T) {
+	mc, store := newMapCache()
+	mailed := make(chan string, 1)
+	svc, _ := newMockAuthService(t, func(o *mockAuthOpts) {
+		o.cache = mc
+		o.emailSender.SendFn = func(_ context.Context, to, _, body, _ string) error {
+			mailed <- to + "\n" + body
+			return nil
+		}
+	})
+
+	svc.SendSignupVerification(context.Background(), "new@example.com", "user-9", "/welcome")
+
+	select {
+	case got := <-mailed:
+		if !strings.HasPrefix(got, "new@example.com\n") || !strings.Contains(got, "/verify-email?token=") ||
+			!strings.Contains(got, "redirect=%2Fwelcome") {
+			t.Fatalf("mail: %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no verification mail")
+	}
+	if len(store.keysWithPrefix("verify:")) != 1 || len(store.keysWithPrefix("verify_user:user-9")) != 1 {
+		t.Fatalf("link not recorded: %v", store.keysWithPrefix("verify"))
+	}
+}
+
+// A link the account cannot track is not sent: the stored token is deleted,
+// nothing is mailed, and the failure is logged.
+func TestSendSignupVerification_AnUntrackableLinkIsNotSent(t *testing.T) {
+	mc, store := newMapCache()
+	set := mc.SetFn
+	mc.SetFn = func(ctx context.Context, key, value string, ttl time.Duration) error {
+		if strings.HasPrefix(key, "verify_user:") {
+			return errors.New("cache full")
+		}
+		return set(ctx, key, value, ttl)
+	}
+	var sent atomic.Int32
+	logs := captureServiceLog(t)
+	svc, _ := newMockAuthService(t, func(o *mockAuthOpts) {
+		o.cache = mc
+		o.emailSender.SendFn = func(context.Context, string, string, string, string) error {
+			sent.Add(1)
+			return nil
+		}
+	})
+
+	svc.SendSignupVerification(context.Background(), "new@example.com", "user-9", "")
+
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(logs.String(), "auth: failed to track verification token: cache full") {
+		if time.Now().After(deadline) {
+			t.Fatalf("the failure was not logged: %q", logs.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if keys := store.keysWithPrefix("verify:"); len(keys) != 0 {
+		t.Errorf("the untracked token was left in the cache: %v", keys)
+	}
+	if n := sent.Load(); n != 0 {
+		t.Errorf("mailed %d link(s) nothing can retire", n)
 	}
 }

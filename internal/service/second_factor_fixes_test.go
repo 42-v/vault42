@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -79,6 +80,69 @@ func (mc *mapCache) keysWithPrefix(prefix string) []string {
 		}
 	}
 	return out
+}
+
+// emailOTPService is a service that mails codes into sent, with MFA required
+// or optional as given.
+func emailOTPService(t *testing.T, required bool, edit func(*mockAuthOpts)) (*AuthService, *mapCache, *atomic.Int32) {
+	t.Helper()
+	mc, store := newMapCache()
+	var sent atomic.Int32
+	svc, _ := newMockAuthService(t, func(o *mockAuthOpts) {
+		o.cache = mc
+		o.mfaSvc = NewMFAService(&mocks.MockTOTPRepo{}, &mocks.MockWebAuthnRepo{}, &mocks.MockBackupCodeRepo{}, required)
+		o.emailSender.SendFn = func(context.Context, string, string, string, string) error {
+			sent.Add(1)
+			return nil
+		}
+		if edit != nil {
+			edit(o)
+		}
+	})
+	svc.hmacSecret = []byte("test-email-otp-hmac-secret")
+	return svc, store, &sent
+}
+
+// A mailed code completes the login it was minted for, so a request that names
+// no challenge is refused and nothing is mailed or stored.
+func TestEmailOTP_NotSentWithoutAChallenge(t *testing.T) {
+	svc, store, sent := emailOTPService(t, true, nil)
+
+	err := svc.SendEmailOTP(context.Background(), "user-1", "user@example.com", "")
+
+	if !errors.Is(err, ErrEmailOTPNotAllowed) {
+		t.Fatalf("err = %v, want ErrEmailOTPNotAllowed", err)
+	}
+	if sent.Load() != 0 || len(store.keysWithPrefix("email_otp:")) != 0 {
+		t.Fatalf("mailed %d code(s), stored %v, for no challenge", sent.Load(), store.keysWithPrefix("email_otp:"))
+	}
+}
+
+// With MFA optional the code is only the first-login mailbox proof, decided on
+// the account row. A row that cannot be read refuses, whatever came back with
+// the error; the same row read cleanly is mailed a code.
+func TestEmailOTP_OptionalMFARefusesWhenTheAccountCannotBeRead(t *testing.T) {
+	for name, readErr := range map[string]error{"read failed": errors.New("database unavailable"), "read ok": nil} {
+		t.Run(name, func(t *testing.T) {
+			svc, _, sent := emailOTPService(t, false, func(o *mockAuthOpts) {
+				o.userRepo.GetByIDFn = func(_ context.Context, id string) (*model.User, error) {
+					return &model.User{ID: id, Email: "user@example.com"}, readErr
+				}
+			})
+
+			err := svc.SendEmailOTP(context.Background(), "user-1", "user@example.com", "challenge-A")
+
+			if readErr != nil {
+				if !errors.Is(err, ErrEmailOTPNotAllowed) || sent.Load() != 0 {
+					t.Fatalf("err = %v, sent = %d; want a refusal and no mail", err, sent.Load())
+				}
+				return
+			}
+			if err != nil || sent.Load() != 1 {
+				t.Fatalf("err = %v, sent = %d; want the mailbox proof mailed", err, sent.Load())
+			}
+		})
+	}
 }
 
 // AUTH-1: the mailed code belonged to the user, not to the login that asked
