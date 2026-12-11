@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -59,5 +60,34 @@ func TestLoadOIDCProviders_NoneConfigured(t *testing.T) {
 	c.loadOIDCProviders()
 	if c.OIDCProviders != nil {
 		t.Fatalf("expected no providers, got %+v", c.OIDCProviders)
+	}
+}
+
+// The allowlist per provider: a built-in provider's from its own variable,
+// lower-cased with a leading @ dropped and empty entries skipped; a generic
+// provider's from its block. A provider with no entries is unrestricted and
+// absent from the map.
+func TestOAuthAllowedEmailDomains(t *testing.T) {
+	t.Setenv("VAULT_OAUTH_GOOGLE_ALLOWED_EMAIL_DOMAINS", " @Corp.Example , ,partner.example")
+	t.Setenv("VAULT_OAUTH_GITHUB_ALLOWED_EMAIL_DOMAINS", " , ")
+	t.Setenv("VAULT_OAUTH_FACEBOOK_ALLOWED_EMAIL_DOMAINS", "")
+	c := &Config{OIDCProviders: []OIDCProviderConfig{
+		{Name: "okta", AllowedEmailDomains: []string{"acme.example"}},
+		{Name: "open-idp"},
+	}}
+
+	got := c.OAuthAllowedEmailDomains()
+
+	want := map[string][]string{
+		"google": {"corp.example", "partner.example"},
+		"okta":   {"acme.example"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("OAuthAllowedEmailDomains() = %v, want %v", got, want)
+	}
+	for name, domains := range want {
+		if strings.Join(got[name], ",") != strings.Join(domains, ",") {
+			t.Errorf("%s: %v, want %v", name, got[name], domains)
+		}
 	}
 }
