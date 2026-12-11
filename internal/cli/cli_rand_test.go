@@ -43,7 +43,7 @@ func swapRandReader(t *testing.T, r io.Reader) {
 
 func TestAddClient_EntropyFailureAborts(t *testing.T) {
 	ctx := context.Background()
-	args := []string{"--name", "frontend", "--role", "web", "--scopes", "user:read"}
+	args := []string{"--name", "frontend", "--role", "frontend", "--scopes", "user:read"}
 
 	t.Run("client ID generation fails", func(t *testing.T) {
 		c, clients, _, _, _ := newTestCLI()

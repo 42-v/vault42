@@ -10,7 +10,7 @@ import (
 
 // FuzzSanitizeEmail is the tests/fuzz entry the CI "Fuzz Tests" job will run.
 // It exercises the real sanitiser, internal/sanitize.Email, which is what
-// internal/service/auth.go:413 calls.
+// internal/service/auth.go:417 calls.
 //
 // It replaced fuzz_email_test.go rather than sitting beside it. That file
 // fuzzed a local isValidEmail defined in the same file, under a comment reading

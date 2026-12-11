@@ -37,7 +37,8 @@ func signTestToken(t *testing.T, key *rsa.PrivateKey, kid, issuer, audience, sub
 			IssuedAt:  vjwt.NewNumericDate(time.Now()),
 			ID:        "test-jti",
 		},
-		Roles: []string{"user"},
+		Roles:     []string{"user"},
+		TokenType: vaultcrypto.TokenTypeBearer,
 	}
 	tokenStr, err := vaultcrypto.SignToken(claims, key, kid)
 	if err != nil {

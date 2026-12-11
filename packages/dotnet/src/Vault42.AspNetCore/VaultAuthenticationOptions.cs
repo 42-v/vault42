@@ -24,6 +24,40 @@ public class VaultAuthenticationOptions : AuthenticationSchemeOptions
     public string? Audience { get; set; }
 
     /// <summary>
+    /// Gets the <c>token_type</c> values accepted for a token carrying the Vault's own audience.
+    /// Default: <see cref="VaultTokenTypes.Bearer"/> only, so only end-user access tokens
+    /// authenticate.
+    /// </summary>
+    /// <remarks>
+    /// <para>Add <see cref="VaultTokenTypes.Client"/> to also accept client-credentials tokens
+    /// from <c>POST /client/token</c>, for an API that service clients call directly. On such a
+    /// token <c>sub</c> is a client id, not a user id; tell the two apart with
+    /// <see cref="VaultClaimsPrincipalExtensions.IsClientCredentials"/> before treating the
+    /// subject as a user.</para>
+    /// <para>The comparison is ordinal. <see cref="VaultTokenTypes.Challenge"/> is refused even if
+    /// it is added here, and <see cref="VaultTokenTypes.Mint"/> is governed by
+    /// <see cref="MintAudience"/> instead, because a minted token never carries this
+    /// audience.</para>
+    /// </remarks>
+    public ISet<string> AcceptedTokenTypes { get; } =
+        new HashSet<string>(StringComparer.Ordinal) { VaultTokenTypes.Bearer };
+
+    /// <summary>
+    /// Gets or sets the audience of <c>POST /mint</c> tokens this application accepts: the
+    /// server's <c>VAULT_MINT_AUDIENCE</c>. Default: <see langword="null"/>, which refuses every
+    /// minted token.
+    /// </summary>
+    /// <remarks>
+    /// A minted token is accepted only when its <c>token_type</c> is
+    /// <see cref="VaultTokenTypes.Mint"/> and its audience is this value; every other token must
+    /// carry <see cref="Audience"/>. The two are never interchangeable, so setting this does not
+    /// let a minted token pass as an access token or the reverse. Tell them apart afterwards with
+    /// <see cref="VaultClaimsPrincipalExtensions.IsMinted"/>: a minted token asserts a subject on
+    /// the minting client's word.
+    /// </remarks>
+    public string? MintAudience { get; set; }
+
+    /// <summary>
     /// Gets or sets how often to refresh the JWKS key set. Default: 5 minutes.
     /// </summary>
     public TimeSpan JwksRefreshInterval { get; set; } = TimeSpan.FromMinutes(5);

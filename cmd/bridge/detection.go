@@ -6,17 +6,25 @@ import (
 	"time"
 )
 
-// automationPatterns are user-agent substrings that indicate automated tools.
+// automationPatterns are user-agent substrings that name an attack tool.
+//
+// The list used to hold every HTTP library's default as well: curl, wget,
+// python-requests, python-urllib, httpie, go-http-client, java/, libwww-perl,
+// and the words bot, crawler and spider. Those are what a relying party's
+// backend, a service client calling /client/token, an uptime check and a JWKS
+// refresh all send. Each request scored, the score never decayed, and the
+// fourth one flagged the caller: every Go, Python or Java integration was
+// routed to the honeypot for a day, repeatedly, and handed it its client
+// secret (R2-BRG-2). A library name says the caller is a program, which on an
+// API is the normal case. Only names nobody sends by accident are left, and a
+// caller that wants to hide changes its User-Agent either way.
 var automationPatterns = []string{
-	"curl", "wget", "python-requests", "python-urllib",
-	"httpie", "go-http-client", "java/", "libwww-perl",
-	"scrapy", "bot", "crawler", "spider", "nikto",
-	"sqlmap", "nmap", "masscan", "zap", "burp",
+	"nikto", "sqlmap", "nmap", "masscan", "zap/", "burp",
 	"dirbuster", "gobuster", "ffuf", "feroxbuster",
 	"nuclei", "wfuzz", "hydra", "medusa",
 }
 
-// ScoreAutomationUA returns a score if the User-Agent matches automation patterns.
+// ScoreAutomationUA returns a score if the User-Agent names an attack tool.
 func ScoreAutomationUA(ua string) int {
 	lower := strings.ToLower(ua)
 	for _, p := range automationPatterns {

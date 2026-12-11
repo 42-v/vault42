@@ -511,7 +511,7 @@ func deadAddr(t *testing.T) string {
 func TestRedisClientRoundTrip(t *testing.T) {
 	f := newFakeRedis(t)
 
-	rc, err := newRedisClient(f.addr())
+	rc, err := newRedisClient(f.addr(), "")
 	if err != nil {
 		t.Fatalf("newRedisClient: %v", err)
 	}
@@ -583,7 +583,7 @@ func TestRedisClientSetEncodesTTLAsWholeSeconds(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.ttl.String(), func(t *testing.T) {
 			f := newFakeRedis(t)
-			rc, err := newRedisClient(f.addr())
+			rc, err := newRedisClient(f.addr(), "")
 			if err != nil {
 				t.Fatalf("newRedisClient: %v", err)
 			}
@@ -613,7 +613,7 @@ func rawReplyResult(t *testing.T, raw string, closeAfter bool) (string, error) {
 		return redisReply{raw: raw, close: closeAfter}
 	})
 
-	rc, err := newRedisClient(f.addr())
+	rc, err := newRedisClient(f.addr(), "")
 	if err != nil {
 		t.Fatalf("newRedisClient: %v", err)
 	}
@@ -756,7 +756,7 @@ func TestRedisClientReplyDecoding(t *testing.T) {
 func TestRedisClientWriteFailureIsReported(t *testing.T) {
 	f := newFakeRedis(t)
 
-	rc, err := newRedisClient(f.addr())
+	rc, err := newRedisClient(f.addr(), "")
 	if err != nil {
 		t.Fatalf("newRedisClient: %v", err)
 	}
@@ -771,7 +771,7 @@ func TestRedisClientWriteFailureIsReported(t *testing.T) {
 	if err := rc.Del("k"); err == nil {
 		t.Error("Del on a closed client returned no error")
 	}
-	if _, err := rc.Scan("bridge:flag:*"); err == nil {
+	if _, err := rc.Scan("bridge:flag:*", maxFlaggedIPs); err == nil {
 		t.Error("Scan on a closed client returned no error")
 	}
 }
@@ -780,7 +780,7 @@ func TestRedisClientWriteFailureIsReported(t *testing.T) {
 // boundary. NewFlagStore depends on getting an error here to fall back to
 // memory-only operation instead of holding a half-built client.
 func TestNewRedisClientDialFailure(t *testing.T) {
-	rc, err := newRedisClient(deadAddr(t))
+	rc, err := newRedisClient(deadAddr(t), "")
 	if err == nil {
 		rc.Close()
 		t.Fatal("newRedisClient against a closed port returned no error")
@@ -824,13 +824,13 @@ func TestRedisScanPaginates(t *testing.T) {
 		return redisReply{raw: respScanPage(pages[idx].cursor, pages[idx].keys)}
 	})
 
-	rc, err := newRedisClient(f.addr())
+	rc, err := newRedisClient(f.addr(), "")
 	if err != nil {
 		t.Fatalf("newRedisClient: %v", err)
 	}
 	defer rc.Close()
 
-	keys, err := rc.Scan("bridge:flag:*")
+	keys, err := rc.Scan("bridge:flag:*", maxFlaggedIPs)
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
@@ -864,13 +864,13 @@ func TestRedisScanPaginates(t *testing.T) {
 func TestRedisScanEmptyResult(t *testing.T) {
 	f := newFakeRedis(t)
 
-	rc, err := newRedisClient(f.addr())
+	rc, err := newRedisClient(f.addr(), "")
 	if err != nil {
 		t.Fatalf("newRedisClient: %v", err)
 	}
 	defer rc.Close()
 
-	keys, err := rc.Scan("bridge:flag:*")
+	keys, err := rc.Scan("bridge:flag:*", maxFlaggedIPs)
 	if err != nil {
 		t.Fatalf("Scan: %v", err)
 	}
@@ -888,13 +888,13 @@ func TestRedisScanErrorPropagates(t *testing.T) {
 		return redisReply{raw: "-ERR no permission\r\n"}
 	})
 
-	rc, err := newRedisClient(f.addr())
+	rc, err := newRedisClient(f.addr(), "")
 	if err != nil {
 		t.Fatalf("newRedisClient: %v", err)
 	}
 	defer rc.Close()
 
-	keys, err := rc.Scan("bridge:flag:*")
+	keys, err := rc.Scan("bridge:flag:*", maxFlaggedIPs)
 	if err == nil {
 		t.Fatalf("Scan = %q, want an error", keys)
 	}
@@ -911,7 +911,7 @@ func TestRedisScanErrorPropagates(t *testing.T) {
 func TestRedisClientSerializesConcurrentCommands(t *testing.T) {
 	f := newFakeRedis(t)
 
-	rc, err := newRedisClient(f.addr())
+	rc, err := newRedisClient(f.addr(), "")
 	if err != nil {
 		t.Fatalf("newRedisClient: %v", err)
 	}
@@ -1081,8 +1081,11 @@ func TestNewFlagStoreFallsBackToMemoryWhenRedisIsDown(t *testing.T) {
 	fs := NewFlagStore(time.Hour, deadAddr(t))
 	defer fs.Close()
 
-	if fs.redis != nil {
-		t.Error("FlagStore attached a client despite the dial failing")
+	// The client is kept so that it can reconnect when Redis comes back; it
+	// used to be dropped, and persistence stayed off until the bridge itself
+	// was restarted.
+	if fs.redis == nil {
+		t.Error("FlagStore kept no client to reconnect with after the dial failed")
 	}
 
 	fs.Flag("192.0.2.1", "test", 100)
@@ -1202,7 +1205,7 @@ func TestFlagStoreLoadSurvivesScanFailure(t *testing.T) {
 
 	f.script(func(args []string) redisReply {
 		if strings.EqualFold(args[0], "SCAN") {
-			return redisReply{raw: "-NOPERM this user has no permissions to run the 'scan' command\r\n"}
+			return redisReply{raw: "-ERR unknown command 'scan'\r\n"}
 		}
 		return f.defaultReply(args)
 	})

@@ -133,6 +133,10 @@ func (p *OIDCProvider) VerifyIDToken(ctx context.Context, idToken, expectedNonce
 		return nil, fmt.Errorf("oidc id_token: nonce mismatch")
 	}
 
+	if err := checkAuthorizedPartyAndIssuedAt(claims, p.clientID, time.Now()); err != nil {
+		return nil, err
+	}
+
 	sub, _ := claims["sub"].(string)
 	if sub == "" {
 		return nil, fmt.Errorf("oidc id_token: missing sub")
@@ -287,4 +291,43 @@ func rsaPublicKeyFromJWK(nB64, eB64 string) (*rsa.PublicKey, error) {
 		return nil, fmt.Errorf("invalid RSA exponent")
 	}
 	return &rsa.PublicKey{N: n, E: int(e.Int64())}, nil
+}
+
+// idTokenIATSkew is how far ahead of this server's clock an id_token's iat may
+// be. A token issued "later" than that was minted by a clock that is wrong, or
+// minted in advance to be replayed (L-30 / R2-FLOW-5).
+const idTokenIATSkew = 2 * time.Minute
+
+// checkAuthorizedPartyAndIssuedAt applies the two OIDC Core 3.1.3.7 checks the
+// JWT library does not (L-30 / R2-FLOW-5):
+//
+//   - azp. When aud names more than one audience the token was issued for a
+//     group of clients, and only azp says which of them it was issued TO: it
+//     must be present and equal this client's id. An azp that is present is
+//     checked even with a single audience.
+//   - iat. REQUIRED by OIDC Core 2, and refused when it lies more than
+//     idTokenIATSkew in the future.
+func checkAuthorizedPartyAndIssuedAt(claims map[string]any, clientID string, now time.Time) error {
+	multi := false
+	if auds, ok := claims["aud"].([]any); ok && len(auds) > 1 {
+		multi = true
+	}
+	azp, hasAZP := claims["azp"]
+	if multi && !hasAZP {
+		return fmt.Errorf("oidc id_token: several audiences and no azp")
+	}
+	if hasAZP {
+		if s, _ := azp.(string); s != clientID {
+			return fmt.Errorf("oidc id_token: azp is not this client")
+		}
+	}
+
+	iat, ok := claims["iat"].(float64)
+	if !ok {
+		return fmt.Errorf("oidc id_token: missing iat")
+	}
+	if iat > float64(now.Add(idTokenIATSkew).Unix()) {
+		return fmt.Errorf("oidc id_token: iat is in the future")
+	}
+	return nil
 }

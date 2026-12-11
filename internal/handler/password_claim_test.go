@@ -49,7 +49,7 @@ func TestResetConfirm_ImportClaimFailureIsNotReportedAsSuccess(t *testing.T) {
 			}
 			return "", nil
 		},
-		GetFn: func(context.Context, string) (string, error) { return "user-import", nil },
+		GetFn: resetLookup("user-import"),
 		SetFn: func(context.Context, string, string, time.Duration) error { return nil },
 	}
 

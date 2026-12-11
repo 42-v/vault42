@@ -20,7 +20,7 @@ import (
 // assessed separately." Four independent facts refute it. internal/frontend
 // embeds dist/* into cmd/vault; Dockerfile:32 and .goreleaser.yaml:26-29 put a
 // real Vue build there before compiling, so the shipped image and the shipped
-// release archives both contain one; internal/server/server.go:641 serves it at
+// release archives both contain one; internal/server/server.go:725 serves it at
 // the catch-all route; and charts/vault/templates/frontend.yaml ships a
 // separate nginx deployment that serves the same SPA cross-origin to the API.
 // middleware.SecurityHeaders is even parameterised on serveFrontend and carries

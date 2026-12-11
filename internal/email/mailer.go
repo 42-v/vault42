@@ -3,10 +3,13 @@ package email
 import (
 	"context"
 	"errors"
+	"log"
 	"net/mail"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/42-v/vault42/internal/metrics"
 )
 
 // defaultOverrideTTL bounds how long a resolved per-app branding/template is
@@ -34,6 +37,41 @@ type Mailer struct {
 	allowedFromDomains map[string]bool
 	ttl                time.Duration
 	cache              *overrideCache
+	onRefused          func(ctx context.Context, app, templateName string)
+	refusedMu          sync.Mutex
+	refusedAt          map[string]time.Time
+}
+
+// refusalReportInterval bounds how often one app/template refusal reaches the
+// hook: a refused override is refused for every message until someone fixes
+// it, and one record per interval is enough to say so.
+const refusalReportInterval = time.Hour
+
+// OnOverrideRefused registers fn to be told when a per-app override is refused
+// at send (at most once per app/template per hour). It is how the refusal
+// reaches the audit trail, where an operator who does not read logs sees it.
+func (m *Mailer) OnOverrideRefused(fn func(ctx context.Context, app, templateName string)) {
+	m.refusedMu.Lock()
+	m.onRefused = fn
+	m.refusedMu.Unlock()
+}
+
+func (m *Mailer) reportRefusal(ctx context.Context, app, templateName string) {
+	metrics.RecordEmailOverrideRefused()
+	m.refusedMu.Lock()
+	fn := m.onRefused
+	key := app + "/" + templateName
+	now := time.Now()
+	if fn == nil || now.Sub(m.refusedAt[key]) < refusalReportInterval {
+		m.refusedMu.Unlock()
+		return
+	}
+	if m.refusedAt == nil {
+		m.refusedAt = make(map[string]time.Time)
+	}
+	m.refusedAt[key] = now
+	m.refusedMu.Unlock()
+	fn(ctx, app, templateName)
 }
 
 // NewMailer builds a Mailer. A nil renderer uses the package default renderer
@@ -70,6 +108,9 @@ func (m *Mailer) Enabled() bool { return m != nil && m.sender != nil }
 // renderer. Used to upgrade a constructor-built default mailer at wiring time.
 func (m *Mailer) WithStore(store OverrideStore, defaults Branding, allowedFromDomains []string) *Mailer {
 	upgraded := NewMailer(m.renderer, m.sender, store, defaults, allowedFromDomains)
+	m.refusedMu.Lock()
+	upgraded.onRefused = m.onRefused
+	m.refusedMu.Unlock()
 	return upgraded
 }
 
@@ -151,6 +192,15 @@ func (m *Mailer) renderOverride(ctx context.Context, app, templateName string, d
 
 	subject, html, text, err := c.compiled.render(data)
 	if err != nil {
+		// Includes the send-time guard refusing this message (see
+		// CompiledOverride.guardRender). The recipient still gets their mail,
+		// from the built-in template; the operator gets a line saying an
+		// override that passed validation was refused for a real message,
+		// which is what a template built to behave differently under
+		// validation looks like. app is a validated slug and templateName is
+		// one of the fixed names, so neither needs escaping.
+		log.Printf("email: override %s/%s refused at send, built-in template used instead: %v", app, templateName, err)
+		m.reportRefusal(ctx, app, templateName)
 		return "", "", "", false
 	}
 	return subject, html, text, true

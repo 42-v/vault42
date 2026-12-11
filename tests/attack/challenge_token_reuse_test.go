@@ -201,8 +201,10 @@ func TestChallengeToken_BearerTokenOnChallengeEndpoint(t *testing.T) {
 
 	keys := map[string]*rsa.PublicKey{kid: &key.PublicKey}
 
-	// Normal Bearer token (empty token_type = Bearer by default)
+	// A normal access token. It says so: a token with no token_type is no longer
+	// read as one, by this middleware or any other.
 	tokenStr, err := vaultcrypto.SignToken(vaultcrypto.VaultClaims{
+		TokenType: vaultcrypto.TokenTypeBearer,
 		RegisteredClaims: vjwt.RegisteredClaims{
 			Subject:   "user-123",
 			Issuer:    "vault",

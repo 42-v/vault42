@@ -332,7 +332,7 @@ jobs:
           provenance: true
           sbom: true
 
-      # charts/vault/values.yaml:357 has always pointed bridge mode at
+      # charts/vault/values.yaml:360 has always pointed bridge mode at
       # ghcr.io/42-v/vault42-bridge, which no release ever pushed, so
       # values-bridge.yaml was undeployable from published artifacts.
       - name: Build and push bridge
@@ -590,7 +590,10 @@ jobs:
         run: |
           set -eu
           helm lint charts/vault
-          helm template release charts/vault > /dev/null
+          if helm template release charts/vault > /dev/null 2>&1; then # must fail
+            echo "the default production render succeeded with trustedProxies empty"; exit 1
+          fi
+          helm template release charts/vault --set trustedProxies=none > /dev/null
           for values in charts/vault/values-*.yaml; do
             helm template release charts/vault -f "$values" > /dev/null
           done
@@ -842,7 +845,9 @@ jobs:
             docker pull ghcr.io/42-v/vault42:${{ needs.detect.outputs.version }}
             docker pull ghcr.io/42-v/vault42-admin-gateway:${{ needs.detect.outputs.version }}
             docker pull ghcr.io/42-v/vault42-bridge:${{ needs.detect.outputs.version }}
-            helm install vault oci://ghcr.io/42-v/charts/vault-auth --version ${{ needs.detect.outputs.version }}
+            # trustedProxies is required: the CIDR of the hop in front of the pod, or none
+            helm install vault oci://ghcr.io/42-v/charts/vault-auth --version ${{ needs.detect.outputs.version }} \
+              --set trustedProxies=<ingress CIDR, or none>
             ```
 
             ### Verifying this release

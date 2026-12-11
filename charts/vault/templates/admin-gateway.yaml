@@ -210,6 +210,14 @@ spec:
         - name: secrets
           secret:
             secretName: {{ include "vault.secretName" . }}
+            # Only the four keys this container names above (L-44), not the
+            # vault's application, Redis, signing or pepper secrets.
+            optional: true
+            items:
+              {{- range uniq (list .Values.secrets.keys.masterKey .Values.secrets.keys.hmacSecret .Values.adminGateway.dbAdminPasswordKey .Values.secrets.keys.dbMigPassword) }}
+              - key: {{ . }}
+                path: {{ . }}
+              {{- end }}
         - name: tls
           secret:
             secretName: {{ required "adminGateway.tls.secretName is required when adminGateway is enabled" .Values.adminGateway.tls.secretName }}

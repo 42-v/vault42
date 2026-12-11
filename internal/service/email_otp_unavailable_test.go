@@ -57,14 +57,14 @@ func TestEmailOTPDeniedWhenMFAStatusUnavailable(t *testing.T) {
 		t.Fatal("email OTP was allowed while the MFA status was unknown")
 	}
 
-	if err := svc.SendEmailOTP(context.Background(), "user-1", "otp@example.com"); !errors.Is(err, ErrEmailOTPNotAllowed) {
+	if err := svc.SendEmailOTP(context.Background(), "user-1", "otp@example.com", "challenge-1"); !errors.Is(err, ErrEmailOTPNotAllowed) {
 		t.Errorf("SendEmailOTP err = %v, want ErrEmailOTPNotAllowed", err)
 	}
 	if cached.Load() || sent.Load() {
 		t.Error("an OTP was minted for an account whose enrolled factors could not be read")
 	}
 
-	if err := svc.VerifyEmailOTP(context.Background(), "user-1", "000000"); !errors.Is(err, ErrInvalidCredentials) {
+	if err := svc.VerifyEmailOTP(context.Background(), "user-1", "challenge-1", "000000"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Errorf("VerifyEmailOTP err = %v, want ErrInvalidCredentials", err)
 	}
 	if consumed.Load() {
@@ -80,7 +80,7 @@ func TestVerifyEmailOTPDeniedWithoutCache(t *testing.T) {
 	if !svc.emailOTPAllowed(context.Background(), "user-1") {
 		t.Fatal("test setup: email OTP should be the permitted factor here")
 	}
-	if err := svc.VerifyEmailOTP(context.Background(), "user-1", "000000"); !errors.Is(err, ErrInvalidCredentials) {
+	if err := svc.VerifyEmailOTP(context.Background(), "user-1", "challenge-1", "000000"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Errorf("VerifyEmailOTP err = %v, want ErrInvalidCredentials when single-use storage is unavailable", err)
 	}
 }

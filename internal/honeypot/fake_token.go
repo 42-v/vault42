@@ -229,9 +229,9 @@ func ConfigureFakeJWT(issuer, audience string, accessTTL time.Duration) {
 type TrapCaller struct {
 	// Identity is the address the caller logged in with. It fixes sub.
 	Identity string
-	// ClientID is the client_id they sent. A real token echoes it and omits the
-	// claim entirely when none was sent, so a trap token that always omits it is
-	// a payload one member short of the real thing for any caller who sends one.
+	// ClientID is the client the login authenticated as. A real token carries it
+	// and omits the claim entirely otherwise, so a trap token that always omits it
+	// is a payload one member short of the real thing for a caller who has one.
 	ClientID string
 	// Fingerprint is crypto.ComputeFingerprint over the request. A real one moves
 	// when the caller's IP or User-Agent moves; one value for every client the

@@ -173,7 +173,7 @@ func TestCommands_HashFailureMintsNoCredential(t *testing.T) {
 		var stdout string
 		stderr := captureStderr(t, func() {
 			stdout = captureStdout(t, func() {
-				if !c.addClient(ctx, []string{"--name", "frontend", "--role", "web", "--scopes", "user:read"}) {
+				if !c.addClient(ctx, []string{"--name", "frontend", "--role", "frontend", "--scopes", "user:read"}) {
 					t.Error("expected handled=true")
 				}
 			})

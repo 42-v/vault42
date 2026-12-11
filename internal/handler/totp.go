@@ -15,6 +15,15 @@ import (
 	"github.com/42-v/vault42/internal/service"
 )
 
+// totpSetupTTL is how long a TOTP secret may sit unconfirmed after POST
+// /auth/2fa/totp/setup before it stops being accepted.
+//
+// Enrollment is one sitting: scan the code, type the six digits. A secret still
+// unconfirmed after this long was abandoned, and an abandoned secret is a
+// screenshot, an old phone or a browser tab somebody else had open. It used to
+// be accepted for ever.
+const totpSetupTTL = 15 * time.Minute
+
 // TOTPHandler handles TOTP 2FA endpoints.
 type TOTPHandler struct {
 	totpRepo      repository.TOTPRepository
@@ -109,6 +118,15 @@ func (h *TOTPHandler) Setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Setup is recorded in its own right. The row only begins to guard the
+	// account at the first verified code, and that is the "enrolled" event, but
+	// a secret was handed out here and the trail used to show nothing until it
+	// was used: a setup that was started and left pending was invisible.
+	h.logEvent(r, audit.TwoFASetup, claims.Subject, map[string]interface{}{
+		"method": "totp",
+		"action": "setup_started",
+	})
+
 	if err := revokeSessionsAfterFactorChange(r, h.authSvc, claims.Subject, "totp", "enrolled"); err != nil {
 		WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
@@ -137,6 +155,9 @@ func (h *TOTPHandler) Verify(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusTooManyRequests, "account_locked")
 		return
 	}
+	if refuseIfSecondFactorLocked(w, r, h.authSvc, claims.Subject) {
+		return
+	}
 
 	var input struct {
 		// Code is the 6-digit TOTP value from the authenticator.
@@ -157,6 +178,40 @@ func (h *TOTPHandler) Verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// SECURITY INVARIANT: only a verified secret satisfies a login challenge.
+	//
+	// This route serves two callers. A full session confirms a setup it started
+	// (the secret is unverified, and the first good code enrolls it); a
+	// 2fa_challenge token finishes a login. Nothing kept them apart, so a
+	// challenge token, which is issued on the password alone, could present a
+	// code for a secret that had never been confirmed: the row was marked
+	// verified and the login completed in the same request.
+	//
+	// So a secret that was set up and never confirmed was a working second
+	// factor that GET /auth/2fa/status, the profile and the login response's
+	// mfa_methods all reported as absent, because every reader counts verified
+	// rows only. Anyone who had held one confirmed session could plant one and
+	// come back later with the password alone, past whatever passkey the owner
+	// had enrolled since, and the first audit row was written at that login.
+	//
+	// The answer is the one a missing secret gets, and it is counted as a
+	// failed second factor like any other wrong guess.
+	if !totp.Verified && claims.TokenType == "2fa_challenge" {
+		recordSecondFactorMiss(r, h.authSvc, claims)
+		WriteError(w, http.StatusNotFound, "totp_not_setup")
+		return
+	}
+	// A setup left unconfirmed past totpSetupTTL is gone. The row is removed
+	// here rather than by a sweeper so the bound holds on the request that
+	// would have used it; DeleteUnverifiedByUserID cannot take a secret that
+	// was confirmed in the meantime.
+	if !totp.Verified && !totp.CreatedAt.IsZero() && time.Since(totp.CreatedAt) > totpSetupTTL {
+		// Cleanup of an expired setup; the refusal below does not depend on it.
+		_ = h.totpRepo.DeleteUnverifiedByUserID(r.Context(), claims.Subject)
+		WriteError(w, http.StatusNotFound, "totp_not_setup")
+		return
+	}
+
 	// Decrypt secret
 	encBytes, err := hex.DecodeString(totp.SecretEnc)
 	if err != nil {
@@ -173,9 +228,7 @@ func (h *TOTPHandler) Verify(w http.ResponseWriter, r *http.Request) {
 	// Validate code
 	step, err := vaultcrypto.ValidateTOTPCode(secret, input.Code, time.Now())
 	if err != nil || step < 0 {
-		if h.authSvc != nil {
-			h.authSvc.RecordMFAFailure(r.Context(), claims.Subject, middleware.ClientIP(r), r.Header.Get("User-Agent"))
-		}
+		recordSecondFactorMiss(r, h.authSvc, claims)
 		WriteError(w, http.StatusUnauthorized, "invalid_code")
 		return
 	}
@@ -270,4 +323,20 @@ func isValidTOTPCode(code string) bool {
 		}
 	}
 	return true
+}
+
+// recordSecondFactorMiss records a wrong second factor. Only a miss made with
+// a 2fa_challenge token, which exists only after the password was proven,
+// advances the durable second-factor lock (R5-AUTH-3); a miss made with an
+// access token is counted by the limits that lift on their own.
+func recordSecondFactorMiss(r *http.Request, authSvc *service.AuthService, claims *vaultcrypto.VaultClaims) {
+	if authSvc == nil {
+		return
+	}
+	ip, ua := middleware.ClientIP(r), r.Header.Get("User-Agent")
+	if claims.TokenType == vaultcrypto.TokenTypeChallenge {
+		authSvc.RecordMFAFailure(r.Context(), claims.Subject, ip, ua)
+		return
+	}
+	authSvc.RecordSessionMFAFailure(r.Context(), claims.Subject, ip, ua)
 }

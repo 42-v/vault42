@@ -61,7 +61,7 @@ func TestRegister_EmailTakenDoesNotLeakByTiming(t *testing.T) {
 	created := false
 	users := &mocks.MockUserRepo{
 		GetByEmailFn: func(_ context.Context, email string) (*model.User, error) {
-			return &model.User{ID: "existing", Email: email}, nil
+			return &model.User{ID: "existing", Email: email, EmailVerified: true}, nil
 		},
 		CreateFn: func(context.Context, *model.User) error {
 			created = true

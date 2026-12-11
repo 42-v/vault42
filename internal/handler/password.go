@@ -18,6 +18,7 @@ import (
 	"github.com/42-v/vault42/internal/middleware"
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/repository"
+	"github.com/42-v/vault42/internal/revocation"
 	"github.com/42-v/vault42/internal/service"
 )
 
@@ -41,6 +42,13 @@ type PasswordHandler struct {
 	minLength   int
 	hibp        *service.HIBPClient
 	hibpEnabled bool
+	// authSvc reaches the second-factor state a password reset or change has
+	// to touch: the durable second-factor lock and a pending TOTP setup. Nil
+	// leaves both alone; see SetAuthService.
+	authSvc *service.AuthService
+	// social is optional. When wired, completing a password reset disconnects
+	// every external identity from the account (see ResetConfirm).
+	social repository.SocialAccountRepository
 }
 
 // PasswordResetRequestInput represents the reset request payload.
@@ -100,12 +108,64 @@ func NewPasswordHandler(
 	}
 }
 
+// SetSocialAccounts wires the federated-identity links, so that a completed
+// password reset removes them. A nil repository is ignored.
+func (h *PasswordHandler) SetSocialAccounts(s repository.SocialAccountRepository) {
+	if s != nil {
+		h.social = s
+	}
+}
+
 // SetMailer upgrades the handler's mailer to enable per-app white-label branding
 // and template overrides. Called once at wiring time; a nil mailer is ignored.
 func (h *PasswordHandler) SetMailer(m *email.Mailer) {
 	if m != nil {
 		h.mailer = m
 	}
+}
+
+// SetAuthService attaches the auth service, so a completed reset can lift the
+// second-factor lock and a password change can discard a TOTP setup that was
+// never confirmed. Called once at wiring time; a nil service is ignored.
+func (h *PasswordHandler) SetAuthService(a *service.AuthService) {
+	if a != nil {
+		h.authSvc = a
+	}
+}
+
+// resetLinksSpent is written to the account's reverse key when its password
+// changes. It is not the hash of any token, so no outstanding link matches it.
+const resetLinksSpent = "spent"
+
+// currentResetToken reports whether tokenHash is the reset link currently
+// valid for the account.
+//
+// SECURITY INVARIANT: one live reset link per account, and none outlives a
+// password change. Issuing a link is several cache calls (retire the old hash,
+// store the token, store the reverse key), so two requests in flight together
+// each stored a token and only the last was tracked. The other stayed
+// redeemable for its hour and was out of reach of the invalidation in
+// updatePassword: it could reset the password again after the account holder
+// had already reset it.
+//
+// Making the issuing sequence atomic would need a primitive the cache does not
+// have. Making redemption depend on the reverse key needs none. Only the token
+// that key names is honoured, so the last write to it wins whatever the
+// interleaving was; and updatePassword overwrites it with resetLinksSpent for
+// as long as any link issued before it could still be alive, so every other
+// link is dead from that moment whether or not anything tracked it.
+//
+// A missing reverse key is accepted, as CurrentVerificationToken accepts one.
+// Every issuer writes the key after the token with the same lifetime, so it
+// outlives the token it names and any token it superseded; absent means no
+// write of it was ever made, which is a cache fault at issue time and not a
+// state a racing request can produce.
+func (h *PasswordHandler) currentResetToken(ctx context.Context, userID, tokenHash string) bool {
+	current, err := h.cache.Get(ctx, "pwreset_user:"+userID)
+	if errors.Is(err, cache.ErrNotFound) || (err == nil && current == "") {
+		return true
+	}
+	return err == nil && vaultcrypto.SecureCompare(current, tokenHash)
 }
 
 // refusedByAccountState reports whether the password-reset flow must decline to
@@ -250,9 +310,17 @@ func (h *PasswordHandler) ResetConfirm(w http.ResponseWriter, r *http.Request) {
 	// meant a password refused as breached or recently used (or a hash refused
 	// for capacity) cost the user the link, and the only way on was to request
 	// another mail. Single use comes from the GetAndDelete further down.
-	tokenKey := "reset:" + vaultcrypto.SHA256Hex(input.Token)
+	tokenHash := vaultcrypto.SHA256Hex(input.Token)
+	tokenKey := "reset:" + tokenHash
 	userID, err := h.cache.Get(r.Context(), tokenKey)
 	if err != nil || userID == "" {
+		WriteError(w, http.StatusBadRequest, "invalid_or_expired_token")
+		return
+	}
+	// The token resolved, but it must also be the one link the account
+	// currently has. A superseded link that lost a race at issue time gets the
+	// same answer as one that never existed.
+	if !h.currentResetToken(r.Context(), userID, tokenHash) {
 		WriteError(w, http.StatusBadRequest, "invalid_or_expired_token")
 		return
 	}
@@ -292,11 +360,10 @@ func (h *PasswordHandler) ResetConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.checkNewPassword(r.Context(), user.ID, input.Password); err != nil {
-		writeSetPasswordError(w, err)
-		return
-	}
-	hash, err := vaultcrypto.HashPassword(input.Password, h.pepper)
+	// Every check that can refuse the new password runs first, and the hash is
+	// computed, before anything is changed (R6 V2-3): an ordinary 400 or 503
+	// must leave the password and every federated link as they were.
+	hash, err := h.checkAndHashPassword(r.Context(), user.ID, user.PasswordHash, input.Password)
 	if err != nil {
 		writeSetPasswordError(w, err)
 		return
@@ -314,9 +381,89 @@ func (h *PasswordHandler) ResetConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.storePasswordHash(r.Context(), user.ID, hash); err != nil {
+	// Disconnect every external sign-in method, with the password write.
+	//
+	// A reset is what the owner of an account does when they believe somebody
+	// else can get into it, and it used to leave one way in untouched: a row in
+	// auth.social_accounts is a standing passwordless login, matched on
+	// (provider, subject) alone, and neither the new password nor the refresh
+	// revocation updatePassword just performed reaches it. Whoever had attached
+	// a provider identity to the account kept signing in as its owner through
+	// every reset the owner performed.
+	//
+	// All of them, not the suspicious ones: nothing here can tell which link the
+	// owner still trusts, and reconnecting one is a sign-in followed by a
+	// confirmation mail. Fail closed like the claim steps below, for the same
+	// reason: answering "reset complete" while the link stands tells the owner
+	// they are safe when they are not.
+	//
+	// The links and the password change together (R5-PLAT-8, R6 V2-3). Written
+	// after the password, a failed delete answered 500 with the new password
+	// already set; written before it, a refusal left the account with its old
+	// password and no links. The PostgreSQL user repository does both in one
+	// transaction. Any other repository (tests, a wrapper) deletes the links
+	// immediately before the single password UPDATE, once every refusal above
+	// has passed, so only a database error on that UPDATE can separate them.
+	// The token is spent either way: it was consumed above, as for any refusal.
+	if h.social != nil {
+		var unlinkErr error
+		if tx, ok := h.users.(passwordAndLinksWriter); ok {
+			err = tx.UpdatePasswordRemovingSocialLinks(r.Context(), user.ID, hash)
+			if errors.Is(err, repository.ErrSocialUnlinkFailed) {
+				unlinkErr = err
+			}
+		} else if unlinkErr = h.social.DeleteAllForUser(r.Context(), user.ID); unlinkErr == nil {
+			err = h.users.UpdatePassword(r.Context(), user.ID, hash)
+		}
+		if unlinkErr != nil {
+			log.Printf("CRITICAL: failed to remove federated links during password reset for user %s: %v", user.ID, unlinkErr)
+			WriteError(w, http.StatusInternalServerError, "social_unlink_failed")
+			return
+		}
+		if err == nil && h.auditLog != nil {
+			h.auditLog.Log(r.Context(), "social_unlink", user.ID, "", middleware.ClientIP(r), // #nosec G104 -- audit is best-effort
+				r.Header.Get("User-Agent"), "", "", map[string]interface{}{"reason": "password_reset", "all": true})
+		}
+	} else {
+		err = h.users.UpdatePassword(r.Context(), user.ID, hash)
+	}
+	if err == nil {
+		err = h.finishPasswordChange(r.Context(), user.ID, hash)
+	}
+	if err != nil {
 		writeSetPasswordError(w, err)
 		return
+	}
+
+	// A completed reset verifies the address. The link was mailed to it and the
+	// caller has just presented the token from that mail, which is the proof a
+	// verification link is, and it arrived with a password this caller chose.
+	//
+	// Without this an unverified account was a trap. Reset mailed it a link and
+	// accepted the new password, and login then refused that password with the
+	// error a wrong one gets, because the address was still unverified and no
+	// route would ever mail another verification link. Anyone could put an
+	// address in that state with one POST /auth/register.
+	//
+	// The pending verification link is retired with it: it belongs to a
+	// registration this reset has just overwritten.
+	if !user.EmailVerified {
+		if err := h.users.VerifyEmail(r.Context(), user.ID); err != nil {
+			log.Printf("password: failed to mark the address verified for user %s after password reset: %v", user.ID, err)
+		} else if h.auditLog != nil {
+			h.auditLog.Log(r.Context(), audit.Registration, user.ID, "", middleware.ClientIP(r), // #nosec G104 -- audit is best-effort, never blocks auth flow
+				r.Header.Get("User-Agent"), "", "",
+				map[string]interface{}{"action": "email_verified", "via": "password_reset"})
+		}
+		service.RetireVerificationToken(r.Context(), h.cache, user.ID)
+	}
+
+	// Lift a lock on the account's second factors (service/mfa_lockout.go).
+	// The reset is the account holder's way out of it, within the limit that
+	// function documents; past the limit the lock stays for an operator, and
+	// the reset itself has still succeeded.
+	if h.authSvc != nil {
+		h.authSvc.LiftSecondFactorLockAfterReset(r.Context(), user.ID)
 	}
 
 	// Clear every lockout standing against this account, so the reset is a way
@@ -447,7 +594,7 @@ func (h *PasswordHandler) ChangePassword(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if err := h.updatePassword(r.Context(), user.ID, input.NewPassword); err != nil {
+	if err := h.updatePassword(r.Context(), user.ID, user.PasswordHash, input.NewPassword); err != nil {
 		writeSetPasswordError(w, err)
 		return
 	}
@@ -461,8 +608,8 @@ func (h *PasswordHandler) ChangePassword(w http.ResponseWriter, r *http.Request)
 	WriteJSON(w, http.StatusOK, StatusResponse{Status: "password_changed"})
 }
 
-// writeSetPasswordError answers a refusal from checkNewPassword, HashPassword
-// or storePasswordHash with the same codes on every route that sets a password.
+// writeSetPasswordError answers a refusal from checkAndHashPassword or
+// storePasswordHash with the same codes on every route that sets a password.
 func writeSetPasswordError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errPasswordBreached):
@@ -476,25 +623,59 @@ func writeSetPasswordError(w http.ResponseWriter, err error) {
 	}
 }
 
+// passwordAndLinksWriter is a user repository that can replace the password
+// hash and delete every federated link in one transaction. The PostgreSQL
+// repository is one; ResetConfirm uses it when the links are wired.
+type passwordAndLinksWriter interface {
+	UpdatePasswordRemovingSocialLinks(ctx context.Context, id, passwordHash string) error
+}
+
 // updatePassword checks, hashes and stores a new password in one step. The
 // reset confirm calls the parts itself, because it must spend its token between
-// the hash and the store.
-func (h *PasswordHandler) updatePassword(ctx context.Context, userID, newPassword string) error {
-	if err := h.checkNewPassword(ctx, userID, newPassword); err != nil {
-		return err
-	}
-	hash, err := vaultcrypto.HashPassword(newPassword, h.pepper)
+// the hash and the store and write the federated links with the password.
+//
+// currentHash is the hash being replaced, as the caller read it.
+func (h *PasswordHandler) updatePassword(ctx context.Context, userID, currentHash, newPassword string) error {
+	hash, err := h.checkAndHashPassword(ctx, userID, currentHash, newPassword)
 	if err != nil {
 		return err
 	}
 	return h.storePasswordHash(ctx, userID, hash)
 }
 
+// checkAndHashPassword runs every check that can refuse newPassword
+// (checkNewPassword) and hashes it. It changes nothing, so a refusal here
+// leaves the account as it was.
+func (h *PasswordHandler) checkAndHashPassword(ctx context.Context, userID, currentHash, newPassword string) (string, error) {
+	if err := h.checkNewPassword(ctx, userID, currentHash, newPassword); err != nil {
+		return "", err
+	}
+	return vaultcrypto.HashPassword(newPassword, h.pepper)
+}
+
 // checkNewPassword runs the refusals that depend on the chosen password: the
-// HIBP breach check and the last five hashes. It writes nothing.
-func (h *PasswordHandler) checkNewPassword(ctx context.Context, userID, newPassword string) error {
+// HIBP breach check, the password in use and the last five hashes. It writes
+// nothing.
+func (h *PasswordHandler) checkNewPassword(ctx context.Context, userID, currentHash, newPassword string) error {
 	if h.hibpEnabled && h.hibp.IsBreached(newPassword) {
 		return errPasswordBreached
+	}
+
+	// The password in use is the first one a reuse rule has to refuse, and the
+	// history could not be relied on to contain it. The history insert is
+	// best-effort at every writer, and a seeded, imported or admin-created
+	// account has no row at all, so such an account could "change" its password
+	// to the same password and be told it had changed. A sentinel or foreign
+	// hash does not parse and matches nothing. A capacity rejection refuses, as
+	// it does for the history below.
+	if currentHash != "" {
+		match, err := vaultcrypto.VerifyPassword(newPassword, currentHash, h.pepper)
+		if errors.Is(err, vaultcrypto.ErrArgon2Overloaded) {
+			return err
+		}
+		if match {
+			return errPasswordRecentlyUsed
+		}
 	}
 
 	if h.pwHistory != nil {
@@ -522,13 +703,18 @@ func (h *PasswordHandler) checkNewPassword(ctx context.Context, userID, newPassw
 	return nil
 }
 
-// storePasswordHash stores an already computed hash, records it in the
-// history, revokes every session and retires any pending reset link.
+// storePasswordHash stores an already computed hash and then does what
+// follows it (finishPasswordChange).
 func (h *PasswordHandler) storePasswordHash(ctx context.Context, userID, hash string) error {
 	if err := h.users.UpdatePassword(ctx, userID, hash); err != nil {
 		return err
 	}
+	return h.finishPasswordChange(ctx, userID, hash)
+}
 
+// finishPasswordChange does what follows a stored password hash: the history
+// row, the refresh and access revocation, and the cache and TOTP cleanup.
+func (h *PasswordHandler) finishPasswordChange(ctx context.Context, userID, hash string) error {
 	if histID, err := vaultcrypto.RandomUUID(); err == nil {
 		h.pwHistory.Create(ctx, &model.PasswordHistory{ // #nosec G104 -- password history is best-effort; failure doesn't compromise security
 			ID: histID, UserID: userID, PasswordHash: hash, CreatedAt: time.Now(),
@@ -542,15 +728,37 @@ func (h *PasswordHandler) storePasswordHash(ctx context.Context, userID, hash st
 		}
 	}
 
+	// The refresh families are gone; the tokens signed before this moment are
+	// not rows and need saying separately. Without it an access token kept
+	// working for the rest of its lifetime under a password that no longer
+	// exists, and a 2fa_challenge minted with the OLD password still completed
+	// into a new session after the change that was meant to shut its holder out.
+	if err := revocation.EndSessions(ctx, h.users, h.cache, userID); err != nil {
+		log.Printf("CRITICAL: failed to end sessions after password change for user %s: %v", userID, err)
+		return fmt.Errorf("end sessions: %w", err)
+	}
+
 	// Invalidate any pending password reset token for this user
 	if h.cache != nil {
 		if tokenHash, err := h.cache.GetAndDelete(ctx, "pwreset_user:"+userID); err == nil && tokenHash != "" {
 			h.cache.Delete(ctx, "reset:"+tokenHash) // #nosec G104 -- best-effort invalidation
 		}
+		// That retires the one link the reverse key named. A link that lost a
+		// race at issue time was never named by it, so the key is left saying
+		// that every link issued so far is spent, for the lifetime of the
+		// longest-lived of them. See currentResetToken.
+		h.cache.Set(ctx, "pwreset_user:"+userID, resetLinksSpent, time.Hour) // #nosec G104 -- best-effort invalidation
 		// A-8: drop the confirm-state cache so any pending elevated window
 		// dies with the password change. Per-user key (post-A-8 layout) lets
 		// us do this with a single Delete.
 		h.cache.Delete(ctx, "confirm:"+userID) // #nosec G104 -- best-effort invalidation
+	}
+
+	// A TOTP setup that was started and never confirmed goes with the old
+	// password: whoever started it did so under a credential that has just
+	// been replaced.
+	if h.authSvc != nil {
+		h.authSvc.DiscardPendingTOTP(ctx, userID)
 	}
 
 	return nil

@@ -347,7 +347,12 @@ if ! command -v helm >/dev/null; then
   skip "helm is not installed"
 else
   helm lint charts/vault >/dev/null || { helm lint charts/vault; fail "helm lint"; }
-  helm template release-check charts/vault >/dev/null || fail "helm template (defaults)"
+  # must fail: the production defaults leave trustedProxies empty on purpose.
+  if helm template release-check charts/vault >/dev/null 2>&1; then
+    fail "helm template (defaults) rendered with trustedProxies empty"
+  fi
+  helm template release-check charts/vault --set trustedProxies=none >/dev/null \
+    || fail "helm template (defaults, trustedProxies=none)"
   for VALUES in charts/vault/values-*.yaml; do
     helm template release-check charts/vault -f "$VALUES" >/dev/null \
       || fail "helm template -f $VALUES"
@@ -355,7 +360,7 @@ else
   # The default install resolves image.tag from Chart.AppVersion. A chart whose
   # appVersion names a tag that was never published is an ImagePullBackOff, which
   # is what shipped in every release before 1.0.0.
-  RENDERED=$(helm template release-check charts/vault | grep -oE 'ghcr\.io/42-v/vault42:[^"]+' | head -1)
+  RENDERED=$(helm template release-check charts/vault --set trustedProxies=none | grep -oE 'ghcr\.io/42-v/vault42:[^"]+' | head -1)
   APPVERSION=$(grep -oE '^appVersion: "?[^"]+' charts/vault/Chart.yaml | sed 's/^appVersion: "\?//')
   [ "$RENDERED" = "ghcr.io/42-v/vault42:${APPVERSION}" ] \
     || fail "default install renders $RENDERED, appVersion is $APPVERSION"

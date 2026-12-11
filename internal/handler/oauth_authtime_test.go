@@ -43,7 +43,14 @@ const (
 // untested.
 func oidcCallbackClaims(t *testing.T, mutate func(vjwt.MapClaims)) *vaultcrypto.VaultClaims {
 	t.Helper()
-	return oidcCallback(t, mutate).claims
+	return oidcCallbackForRoles(t, nil, mutate).claims
+}
+
+// oidcCallbackClaimsForRoles is oidcCallbackClaims for an account whose
+// auth.users.roles is roles.
+func oidcCallbackClaimsForRoles(t *testing.T, roles []string, mutate func(vjwt.MapClaims)) *vaultcrypto.VaultClaims {
+	t.Helper()
+	return oidcCallbackForRoles(t, roles, mutate).claims
 }
 
 // oidcCallbackResult is what one completed OIDC callback left behind: the
@@ -73,6 +80,13 @@ func (r *familyDatingTokenRepo) FamilyOrigin(context.Context, string) (time.Time
 }
 
 func oidcCallback(t *testing.T, mutate func(vjwt.MapClaims)) *oidcCallbackResult {
+	t.Helper()
+	return oidcCallbackForRoles(t, nil, mutate)
+}
+
+// oidcCallbackForRoles is oidcCallback for an account whose auth.users.roles
+// is roles.
+func oidcCallbackForRoles(t *testing.T, roles []string, mutate func(vjwt.MapClaims)) *oidcCallbackResult {
 	t.Helper()
 
 	// The JWKS loader enforces a 2048-bit minimum modulus.
@@ -121,7 +135,7 @@ func oidcCallback(t *testing.T, mutate func(vjwt.MapClaims)) *oidcCallbackResult
 	}
 	users := &mocks.MockUserRepo{
 		GetByIDFn: func(_ context.Context, id string) (*model.User, error) {
-			return &model.User{ID: id, EmailVerified: true}, nil
+			return &model.User{ID: id, EmailVerified: true, Roles: roles}, nil
 		},
 	}
 	social := &mocks.MockSocialAccountRepo{

@@ -123,7 +123,7 @@ func (h *MintHandler) Mint(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	if claims.ClientID == "" {
+	if _, isClient := clientCredentialsCaller(claims); !isClient {
 		h.audit(r, "", "", "client_credentials_required")
 		WriteError(w, http.StatusForbidden, "client_credentials_required")
 		return
@@ -169,7 +169,13 @@ func (h *MintHandler) Mint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.auditIssued(r, claims.ClientID, result)
+	// Fail closed. The token is signed but has not left the process, and the
+	// audit row is the only attribution of who asked for it (audit.TokenMinted).
+	// A mint that cannot be recorded is not answered.
+	if err := h.auditIssued(r, claims.ClientID, result); err != nil {
+		WriteError(w, http.StatusServiceUnavailable, "audit_unavailable")
+		return
+	}
 
 	WriteJSON(w, http.StatusOK, MintResponse{
 		AccessToken: result.Token,
@@ -192,12 +198,18 @@ func (h *MintHandler) Mint(w http.ResponseWriter, r *http.Request) {
 // it, so the log answers "who was spoken for, and by whom". The token itself is
 // never logged; the jti is, so a downstream incident can be traced back to the
 // exact assertion without the assertion being replayable from the log.
-func (h *MintHandler) auditIssued(r *http.Request, clientID string, result *service.MintResult) {
+//
+// The write is required, not best-effort, and its error is the caller's to act
+// on. It used to be discarded under a comment saying audit must never block
+// the mint path, which meant a store that refused the row -- for a header the
+// caller chose, as it turned out -- produced a token that no record connected
+// to anyone. audit.Required makes the write synchronous in either logger mode,
+// so nil here means the row is on disk rather than in a buffer.
+func (h *MintHandler) auditIssued(r *http.Request, clientID string, result *service.MintResult) error {
 	if h.auditLog == nil {
-		return
+		return nil
 	}
-	// #nosec G104 -- audit is best-effort and must never block the mint path
-	h.auditLog.Log(r.Context(), audit.TokenMinted, result.Subject, clientID, middleware.ClientIP(r),
+	return h.auditLog.Log(audit.Required(r.Context()), audit.TokenMinted, result.Subject, clientID, middleware.ClientIP(r),
 		r.Header.Get("User-Agent"), "", "", map[string]interface{}{
 			"minted":     true,
 			"jti":        result.JTI,

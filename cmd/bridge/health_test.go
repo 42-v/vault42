@@ -94,9 +94,13 @@ func TestHealthzIgnoresMethod(t *testing.T) {
 
 // TestReadyzReportsEachUpstreamSeparately is the operator-facing half. Readiness
 // gates traffic, and the per-upstream fields are what tells an operator which of
-// the two vaults is the problem. A readiness probe that collapsed both into a
-// single boolean would say "not ready" for an outage of the honeypot, which
-// carries no production traffic, without ever saying which one broke.
+// the two vaults is the problem.
+//
+// Readiness follows the real vault alone (R2-BRG-3). It used to fail for an
+// outage of the honeypot, which carries no production traffic and is the one
+// upstream an unauthenticated caller can knock over: six requests did it at the
+// chart's memory limit, and the only bridge pod then left its Service with a
+// healthy real vault behind it. The honeypot's state is still reported.
 func TestReadyzReportsEachUpstreamSeparately(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -109,7 +113,7 @@ func TestReadyzReportsEachUpstreamSeparately(t *testing.T) {
 	}{
 		{"both up", http.StatusOK, http.StatusOK, http.StatusOK, "ready", "up", "up"},
 		{"real down", http.StatusInternalServerError, http.StatusOK, http.StatusServiceUnavailable, "not_ready", "down", "up"},
-		{"honeypot down", http.StatusOK, http.StatusBadGateway, http.StatusServiceUnavailable, "not_ready", "up", "down"},
+		{"honeypot down", http.StatusOK, http.StatusBadGateway, http.StatusOK, "degraded", "up", "down"},
 		{"both down", http.StatusNotFound, http.StatusNotFound, http.StatusServiceUnavailable, "not_ready", "down", "down"},
 	}
 

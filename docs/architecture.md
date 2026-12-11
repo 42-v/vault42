@@ -105,6 +105,14 @@ internal/
                              the authedWrite/confirmedWrite route builders, on
                              writes only -- re-running an interrupted erasure has
                              to stay possible
+    revocation.go            ActiveAccount: refuses a token whose account is erased,
+                             banned, disabled, locked, or signed out since the
+                             token was issued (sessions_valid_after, migration
+                             046), and any subject that is not a user. On every
+                             user route, through a 10-second cache entry.
+                             ActiveClient: the same for a revoked client on
+                             /mint, /kms/unwrap and /service/documents. State
+                             and cache live in internal/revocation
     fingerprint.go           Device fingerprint verification against JWT claim
     ratelimit.go             Sliding window rate limiting via cache, trusted proxies
     dpop.go                  DPoP proof validation (RFC 9449). When VAULT_DPOP_ENABLED,
@@ -365,7 +373,8 @@ Trace of an authenticated `GET /user/profile` request:
       - Validates kid format (UUID-safe characters only)
       - Looks up public key by kid from the in-memory key map
       - Validates exp, nbf, iss, aud claims
-   c. Checks token_type is "Bearer" (not "2fa_challenge")
+   c. Checks token_type is "Bearer" (not "2fa_challenge", "client", "mint" or absent).
+      Service routes use a second middleware that requires "client" instead
    d. Stores *VaultClaims in context under "claims" key
 10. Fingerprint middleware:
     a. Reads claims from context

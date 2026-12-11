@@ -81,6 +81,7 @@ var dpopExemptRoutes = map[string]string{
 	"GET /auth/oauth2/authorize":            "browser redirect; issues no token",
 	"GET /auth/oauth2/callback/{provider}":  "browser redirect from the provider; a binding cannot be demonstrated inside a top-level GET the user agent performs, so the pair minted here is structurally unbindable",
 	"POST /auth/oauth2/exchange":            "replays the pair the callback already minted; there is nothing left to bind",
+	"GET /auth/oauth2/link/confirm":         "consumes an emailed link and redirects to the login page; issues no token",
 	"/":                                     "SPA catch-all; serves static assets",
 }
 

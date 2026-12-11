@@ -104,7 +104,7 @@ func withServiceClaims(req *http.Request, clientID string, scopes []string) *htt
 		RegisteredClaims: vjwt.RegisteredClaims{Subject: clientID},
 		ClientID:         clientID,
 		Scopes:           scopes,
-		TokenType:        "Bearer",
+		TokenType:        vaultcrypto.TokenTypeClient,
 	}
 	return req.WithContext(context.WithValue(req.Context(), middleware.ClaimsKey, claims))
 }
@@ -500,9 +500,9 @@ func TestMintHandler_AuditsEveryOutcome(t *testing.T) {
 	}
 }
 
-// Auditing is best effort and must never block the mint path. A deployment with
-// no audit logger loses the record, which is the operator's choice, but it must
-// not lose the endpoint: neither the accepted nor the refused path may fault on
+// A deployment with no audit logger loses the record, which is the operator's
+// choice, but it must not lose the endpoint (a wired logger that cannot write
+// is a different case, and withholds the token; see audit_fail_closed_test.go): neither the accepted nor the refused path may fault on
 // the missing logger.
 func TestMintHandler_MintsWithoutAnAuditLogger(t *testing.T) {
 	h := newMintTestHandlerWith(t, mintHandlerSigner(t), nil)

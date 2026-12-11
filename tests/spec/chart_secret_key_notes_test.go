@@ -135,12 +135,34 @@ func secretKeysMountedByDeployment(t *testing.T, helm, root string, sets []strin
 			"path to recognize the Secret's own files by")
 	}
 
+	// The pod's init containers count too: since L-44 the migration role's
+	// password is read by the migrate init container alone, and the operator
+	// still has to create it. Each init container's env is read against the
+	// mount path of its own secret volume.
+	envs := []map[string]any{container}
+	initMounts := []string{mountPath}
+	for _, raw := range sliceAt(mapAt(mapAt(mapAt(found, "spec"), "template"), "spec"), "initContainers") {
+		ic, _ := raw.(map[string]any)
+		for _, m := range sliceAt(ic, "volumeMounts") {
+			mount, _ := m.(map[string]any)
+			if name, _ := mount["name"].(string); strings.HasSuffix(name, "secrets") {
+				p, _ := mount["mountPath"].(string)
+				envs = append(envs, ic)
+				initMounts = append(initMounts, p)
+			}
+		}
+	}
+
+	seen := map[string]bool{}
 	var keys []string
-	for _, e := range sliceAt(container, "env") {
-		env, _ := e.(map[string]any)
-		value, _ := env["value"].(string)
-		if rest, ok := strings.CutPrefix(value, mountPath+"/"); ok && rest != "" {
-			keys = append(keys, rest)
+	for i, c := range envs {
+		for _, e := range sliceAt(c, "env") {
+			env, _ := e.(map[string]any)
+			value, _ := env["value"].(string)
+			if rest, ok := strings.CutPrefix(value, initMounts[i]+"/"); ok && rest != "" && !seen[rest] {
+				seen[rest] = true
+				keys = append(keys, rest)
+			}
 		}
 	}
 	sort.Strings(keys)

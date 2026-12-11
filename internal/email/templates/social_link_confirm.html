@@ -1,0 +1,14 @@
+{{define "subject"}}Confirm a new sign-in method - {{.AppName}}{{end}}
+{{define "content"}}
+<h2 style="margin:0 0 16px;color:#ffffff;font-size:22px">Confirm a New Sign-In Method</h2>
+<p style="margin:0 0 16px;color:#cccccc;font-size:15px;line-height:1.5">Someone signed in with <strong style="color:#ffffff">{{.Provider}}</strong> using this email address and asked to connect it to your existing account. Once connected, that {{.Provider}} account can sign in as you.</p>
+<p style="margin:0 0 16px;color:#cccccc;font-size:15px;line-height:1.5">If this was you, confirm it in the same browser you just signed in with:</p>
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 24px">
+<tr><td style="background-color:{{.PrimaryColor}};border-radius:6px;padding:12px 24px">
+<a href="{{.URL | safeURL}}" style="color:#000000;text-decoration:none;font-size:15px;font-weight:600">Connect {{.Provider}}</a>
+</td></tr>
+</table>
+<p style="margin:0 0 8px;color:#888888;font-size:13px">Or copy this link: {{.URL}}</p>
+<p style="margin:0 0 8px;color:#888888;font-size:13px">This link expires in 15 minutes and only works in the browser that started the sign-in.</p>
+<p style="margin:0;color:#888888;font-size:13px">If this wasn't you, do not open the link. Nothing has been connected and your account is unchanged.</p>
+{{end}}

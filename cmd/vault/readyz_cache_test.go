@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,8 +48,15 @@ type vaultRedisStub struct {
 
 func newVaultRedisStub(t *testing.T) *vaultRedisStub {
 	t.Helper()
+	return newVaultRedisStubOn(t, "127.0.0.1:0")
+}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+// newVaultRedisStubOn listens on addr, so a test can bring the cache up at an
+// address the vault was already told to dial.
+func newVaultRedisStubOn(t *testing.T, addr string) *vaultRedisStub {
+	t.Helper()
+
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -225,6 +233,11 @@ func TestReadyzReportsTheMemoryFallbackForAsLongAsItLasts(t *testing.T) {
 	env := bootEnv(t, stub, addr)
 	env["CACHE_BACKEND"] = "redis"
 	env["REDIS_ADDR"] = "127.0.0.1:" + deadPort(t)
+	// The memory fallback is the non-production profiles' only (M-22);
+	// production is TestProductionWithoutCacheIsNotReadyAndFailsClosed_M22.
+	// Embedded rather than dev because dev forces auto-migration.
+	env["VAULT_PROFILE"] = string(profileEmbedded)
+	env["VAULT_AUTO_MIGRATE"] = "false"
 
 	res := bootAndShutdown(t, vaultRun{env: env}, addr, syscall.SIGTERM, func(t *testing.T) {
 		doc := readyzReport(t, addr)
@@ -309,5 +322,54 @@ func TestVaultRedisStubAnswersTheCacheHandshake(t *testing.T) {
 	}
 	if got != "+PONG\r\n" {
 		t.Fatalf("stub answered PING with %q, want +PONG", got)
+	}
+}
+
+// M-22: the production profile booted without its cache used to report ready
+// and enforce the login limiter per process (5x401 then 429, never 503). Now
+// /readyz is 503 not_ready and the fail-closed login limiter answers 503 until
+// the cache is reached; once it is, the probe reports ready with cache=up.
+func TestProductionWithoutCacheIsNotReadyAndFailsClosed_M22(t *testing.T) {
+	stub := bootedStub(t)
+	addr := freeAddr(t)
+	env := bootEnv(t, stub, addr)
+	cacheAddr := "127.0.0.1:" + deadPort(t)
+	env["CACHE_BACKEND"] = "redis"
+	env["REDIS_ADDR"] = cacheAddr
+
+	res := bootAndShutdown(t, vaultRun{env: env}, addr, syscall.SIGTERM, func(t *testing.T) {
+		code, body := get(t, addr, "/readyz")
+		if code != 503 || !strings.Contains(body, `"status":"not_ready"`) || !strings.Contains(body, `"cache":"unavailable"`) {
+			t.Fatalf("GET /readyz = %d %q, want 503 not_ready cache=unavailable", code, body)
+		}
+		for i := 0; i < 7; i++ {
+			resp, err := http.Post("http://"+addr+"/auth/login", "application/json",
+				strings.NewReader(`{"email":"a@example.com","password":"wrong-password-123"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode != 503 || !strings.Contains(string(b), "rate_limiter_unavailable") {
+				t.Fatalf("login attempt %d = %d %q, want 503 rate_limiter_unavailable", i+1, resp.StatusCode, b)
+			}
+		}
+
+		newVaultRedisStubOn(t, cacheAddr)
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			code, body = get(t, addr, "/readyz")
+			if code == 200 && strings.Contains(body, `"cache":"up"`) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("cache came up but /readyz still %d %q", code, body)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	})
+	requireExit(t, res, 0, "no per-process fallback")
+	if strings.Contains(res.stderr, "falling back to per-process memory") {
+		t.Error("production fell back to the memory cache")
 	}
 }

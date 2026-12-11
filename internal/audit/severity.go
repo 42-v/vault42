@@ -95,6 +95,10 @@ var severityByEvent = map[string]int{
 	// The honeypot's own dispatch record. The trigger beside it is critical; the
 	// note that a webhook went out is bookkeeping.
 	HoneypotAlert: SeverityNotable,
+	// The write-ahead row for a mutating admin route. The event the handler
+	// writes afterwards carries the score for what was done; scoring this one
+	// with it would count every admin action twice in a risk_score filter.
+	AdminRequest: SeverityNotable,
 
 	// Touching a credential, a session or personal data. A password change is
 	// the classic first act after a takeover, a trusted device is persistence,
@@ -135,15 +139,18 @@ var severityByEvent = map[string]int{
 	DPoPBindingMismatch:  SeveritySerious,
 	AdminUserDelete:      SeveritySerious,
 	AdminUserRolesSet:    SeveritySerious,
+	AdminUserMFAReset:    SeveritySerious,
 	AdminKeyRotate:       SeveritySerious,
 	AdminKeyRevoke:       SeveritySerious,
 	AdminClientCreate:    SeveritySerious,
 	AdminClientRevoke:    SeveritySerious,
 	AdminClientRotate:    SeveritySerious,
 	AdminConfigChange:    SeveritySerious,
+	EmailOverrideRefused: SeveritySerious,
 	AdminAccountCreate:   SeveritySerious,
 	AdminAccountRevoke:   SeveritySerious,
 	AdminLockout:         SeveritySerious,
+	AdminAccountUnlock:   SeveritySerious,
 	AdminAuthzDenied:     SeveritySerious,
 	AdminSessionRejected: SeveritySerious,
 

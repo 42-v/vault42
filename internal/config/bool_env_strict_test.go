@@ -91,10 +91,11 @@ func TestBooleanEnvironmentVariablesAcceptEverySpellingAnOperatorWrites(t *testi
 // process ran migrations with the vault_mig role against a database the
 // operator had told it to leave alone.
 //
-// The dev profile is left out on purpose: docs/config.md records that it sets
-// auto-migration unconditionally.
+// The dev profile used to be left out because it forced auto-migration on;
+// since L-44 it honours an explicit false like the others (the chart's serving
+// container sets it and holds no migration password).
 func TestAnExplicitFalseIsHonoredByEveryProfileDefault(t *testing.T) {
-	for _, profile := range []string{"embedded", "production", "honeypot"} {
+	for _, profile := range []string{"embedded", "production", "honeypot", "dev"} {
 		t.Run(profile+" honors VAULT_AUTO_MIGRATE=no", func(t *testing.T) {
 			t.Setenv("VAULT_PROFILE", profile)
 			t.Setenv("VAULT_AUTO_MIGRATE", "no")

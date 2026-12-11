@@ -29,11 +29,22 @@ func NewRouter(auth *AuthHandler, api *Handler, opts ...RouterOpts) http.Handler
 
 	sessionAuth := SessionAuth(auth.sessions, auth.admins, api.auditLog)
 
+	// recordMutation writes the admin_request row a state-changing route must
+	// leave before it runs, and refuses the route when it cannot (see
+	// RecordMutation). withPerm applies it to every permission-gated route, so
+	// a route added later is covered by being mounted like its neighbours
+	// rather than by someone remembering; it passes reads through itself.
+	recordMutation := RecordMutation(api.auditLog)
+
 	// withPerm chains SessionAuth then RBACCheck for one route. It is a closure
 	// so every guarded route shares the one audit logger without threading it
 	// through a fourth positional argument at each call site; RBACCheck writes
 	// an admin_authz_denied record on a permission denial (ASVS V16.3.2).
-	withPerm := func(sessionAuth func(http.Handler) http.Handler, perm rbac.Permission, h http.HandlerFunc) http.Handler {
+	//
+	// RecordMutation sits innermost, behind the permission check: a refused
+	// request never reaches it, and RBACCheck has already recorded the refusal.
+	withPerm := func(sessionAuth func(http.Handler) http.Handler, perm rbac.Permission, route http.HandlerFunc) http.Handler {
+		h := recordMutation(route)
 		return sessionAuth(RBACCheck(perm, api.auditLog)(h))
 	}
 
@@ -42,12 +53,15 @@ func NewRouter(auth *AuthHandler, api *Handler, opts ...RouterOpts) http.Handler
 	mux.HandleFunc("POST /admin/auth/login", loginRL.Wrap(auth.Login))
 
 	// Authenticated (session only, no RBAC)
+	// Logout is not behind recordMutation (R5-PLAT-7). Ending one's own
+	// session releases nothing, and refusing it while the audit store is down
+	// left the session live; Logout writes its own best-effort admin_logout row.
 	mux.Handle("POST /admin/auth/logout", sessionAuth(http.HandlerFunc(auth.Logout)))
 	mux.Handle("GET /admin/status", sessionAuth(http.HandlerFunc(auth.Status)))
 
 	// TOTP setup (allowed without 2FA being verified — that's the point)
-	mux.Handle("POST /admin/admins/me/totp/setup", sessionAuth(http.HandlerFunc(auth.TOTPSetup)))
-	mux.Handle("POST /admin/admins/me/totp/verify", sessionAuth(http.HandlerFunc(auth.TOTPVerify)))
+	mux.Handle("POST /admin/admins/me/totp/setup", sessionAuth(recordMutation(http.HandlerFunc(auth.TOTPSetup))))
+	mux.Handle("POST /admin/admins/me/totp/verify", sessionAuth(recordMutation(http.HandlerFunc(auth.TOTPVerify))))
 
 	// Key management
 	mux.Handle("GET /admin/keys", withPerm(sessionAuth, rbac.KeysList, api.ListKeys))
@@ -75,6 +89,10 @@ func NewRouter(auth *AuthHandler, api *Handler, opts ...RouterOpts) http.Handler
 	// operator rather than beside users:delete.
 	mux.Handle("POST /admin/users/{id}/ban", withPerm(sessionAuth, rbac.UsersBan, api.BanUser))
 	mux.Handle("POST /admin/users/{id}/unban", withPerm(sessionAuth, rbac.UsersBan, api.UnbanUser))
+	// Removing an account's second factors. One direction only, unlike the
+	// pairs above: there is nothing to restore, which is also why it is gated
+	// a tier higher than they are. rbac.UsersUnenroll says why.
+	mux.Handle("POST /admin/users/{id}/reset-mfa", withPerm(sessionAuth, rbac.UsersUnenroll, api.ResetUserMFA))
 	mux.Handle("PUT /admin/users/{id}/roles", withPerm(sessionAuth, rbac.UsersRoles, api.SetUserRoles))
 	mux.Handle("DELETE /admin/users/{id}", withPerm(sessionAuth, rbac.UsersDelete, api.DeleteUser))
 
@@ -143,6 +161,11 @@ func NewRouter(auth *AuthHandler, api *Handler, opts ...RouterOpts) http.Handler
 	mux.Handle("GET /admin/admins", withPerm(sessionAuth, rbac.AdminsManage, api.ListAdmins))
 	mux.Handle("POST /admin/admins", withPerm(sessionAuth, rbac.AdminsCreate, api.CreateAdmin))
 	mux.Handle("POST /admin/admins/{id}/revoke", withPerm(sessionAuth, rbac.AdminsRevoke, api.RevokeAdmin))
+	// admins:create, not a permission of its own. Lifting a lock hands an
+	// account back its ability to log in, which is the authority that created
+	// it; it is held by super_admin only, and a lower tier able to unlock a
+	// super_admin would be undoing the one brake on guessing its password.
+	mux.Handle("POST /admin/admins/{id}/unlock", withPerm(sessionAuth, rbac.AdminsCreate, api.UnlockAdmin))
 
 	// HTML frontend routes — no server-side auth on page routes.
 	// Browsers send GET without Authorization header, so sessionAuth would block

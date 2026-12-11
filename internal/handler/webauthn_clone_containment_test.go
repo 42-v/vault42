@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/42-v/vault42/internal/audit"
 	"github.com/42-v/vault42/internal/model"
@@ -163,4 +164,35 @@ func TestWebAuthnVerifyFinish_FailedCloneContainmentIsRecordedAndStillRefuses(t 
 	if strings.Contains(f.recorder.Body.String(), "tokens db down") {
 		t.Error("the storage error leaked to the client")
 	}
+}
+
+// R5-AUTH-1, same class: containment revoked the refresh families only, so the
+// access tokens issued through the cloned authenticator kept working until
+// they expired. It now ends them too.
+func TestWebAuthnVerifyFinish_CloneContainmentEndsTheAccessTokens(t *testing.T) {
+	f := newCloneFixture(t, "cloned-credential-epoch", nil, nil)
+	var stamped []string
+	users := newWanfidoUserRepo()
+	users.InvalidateSessionsFn = func(_ context.Context, id string) (time.Time, error) {
+		stamped = append(stamped, id)
+		return time.Time{}, nil
+	}
+	f.handler.userRepo = users
+
+	f.handler.VerifyFinish(f.recorder, f.request)
+
+	wantCloneRefusal(t, f.recorder)
+	if len(stamped) != 1 || stamped[0] != "user-1" {
+		t.Fatalf("InvalidateSessions calls = %v, want [user-1]: the clone's access tokens outlive the containment", stamped)
+	}
+	wantMeta(t, f.trail.only(t, audit.AuthenticatorCloned), "outcome", "revoked")
+
+	// A stamp that failed is a containment that failed.
+	g := newCloneFixture(t, "cloned-credential-epoch-2", nil, nil)
+	broken := newWanfidoUserRepo()
+	broken.InvalidateSessionsFn = func(context.Context, string) (time.Time, error) { return time.Time{}, errors.New("db down") }
+	g.handler.userRepo = broken
+	g.handler.VerifyFinish(g.recorder, g.request)
+	wantCloneRefusal(t, g.recorder)
+	wantMeta(t, g.trail.only(t, audit.AuthenticatorCloned), "outcome", "revoke_failed")
 }

@@ -10,6 +10,7 @@ import (
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/middleware"
 	"github.com/42-v/vault42/internal/repository"
+	"github.com/42-v/vault42/internal/seed"
 	"github.com/42-v/vault42/internal/service"
 )
 
@@ -130,10 +131,18 @@ func (h *ClientHandler) Token(w http.ResponseWriter, r *http.Request) {
 		grantedScopes = client.Scopes
 	}
 
-	pair, err := h.tokenSvc.IssueTokenPair(
-		r.Context(), client.ID, []string{client.Role}, grantedScopes,
-		client.ID, "", "", false,
-	)
+	// The role is checked again here although every writer validates it and
+	// migration 045 refuses the reserved names in the table: rows written before
+	// that migration are not re-examined by it, and this is the point at which
+	// the string becomes a signed claim. A reserved admin-tier name is dropped,
+	// as FilterUserRoles drops it from a user token, rather than refusing the
+	// grant, so a legacy row keeps the scopes it authenticates for.
+	roles := seed.FilterUserRoles([]string{client.Role})
+
+	// IssueClientToken, not IssueTokenPair: the token says it is a client
+	// credential (token_type "client"), so no user route accepts it whatever
+	// its subject is.
+	accessToken, err := h.tokenSvc.IssueClientToken(r.Context(), client.ID, roles, grantedScopes)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
@@ -149,7 +158,7 @@ func (h *ClientHandler) Token(w http.ResponseWriter, r *http.Request) {
 	}
 
 	WriteJSON(w, http.StatusOK, ClientTokenResponse{
-		AccessToken: pair.AccessToken,
+		AccessToken: accessToken,
 		TokenType:   "Bearer",
 		ExpiresIn:   int(h.tokenSvc.AccessTokenTTL().Seconds()),
 		Scope:       strings.Join(grantedScopes, " "),

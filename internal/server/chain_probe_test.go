@@ -20,6 +20,7 @@ import (
 	vjwt "github.com/42-v/vault42/internal/jwt"
 	"github.com/42-v/vault42/internal/kms"
 	"github.com/42-v/vault42/internal/middleware"
+	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/tests/mocks"
 )
 
@@ -65,6 +66,13 @@ const chainProbeKID = "beefcafe-0000-0001"
 // reaches a handler dereferences one and panics, and that panic, surfaced by the
 // deployed Recovery layer as a 500, is the signal that the request got past
 // every gate in front of it. A refused request never reaches a handler at all.
+//
+// Users is the one exception, because one of those gates now reads it:
+// middleware.ActiveAccount resolves the token's subject before any user route
+// runs. The stub answers that every subject is a live account with nothing
+// revoked, so the gate admits what it admitted when it did not exist and the
+// probes keep measuring the gates they were written for. The revocation
+// behaviour itself is driven in revocation_gate_test.go.
 func chainProbeDeps(t *testing.T) (*Deps, *rsa.PrivateKey, cache.Cache) {
 	t.Helper()
 	memCache := cache.NewMemoryCache()
@@ -87,7 +95,12 @@ func chainProbeDeps(t *testing.T) (*Deps, *rsa.PrivateKey, cache.Cache) {
 			Profile:           config.ProfileDev,
 			RateLimitEnabled:  true,
 		},
-		Cache:     memCache,
+		Cache: memCache,
+		Users: &mocks.MockUserRepo{
+			GetByIDFn: func(_ context.Context, id string) (*model.User, error) {
+				return &model.User{ID: id, Email: "probe@example.com"}, nil
+			},
+		},
 		Keys:      map[string]*rsa.PublicKey{chainProbeKID: &key.PublicKey},
 		ReadyDeps: &handler.ReadyzDeps{},
 		KMS:       kmsSvc,
@@ -393,6 +406,7 @@ func TestTheCredentialReleaseOraclesRefuseATokenWithoutTheirOwnScope(t *testing.
 
 	claims := chainProbeClaims()
 	claims.ClientID = "svc-probe" // a real service client, so only the scope is missing
+	claims.TokenType = vaultcrypto.TokenTypeClient
 	claims.Scopes = []string{"read", "write"}
 	token := chainProbeSign(t, key, claims)
 
@@ -425,6 +439,7 @@ func TestTheCredentialReleaseOraclesAdmitTheirOwnScope(t *testing.T) {
 		t.Run(tc.target, func(t *testing.T) {
 			claims := chainProbeClaims()
 			claims.ClientID = "svc-probe"
+			claims.TokenType = vaultcrypto.TokenTypeClient
 			claims.Scopes = []string{tc.scope}
 			token := chainProbeSign(t, key, claims)
 
@@ -435,6 +450,84 @@ func TestTheCredentialReleaseOraclesAdmitTheirOwnScope(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A user session and a service credential are different kinds of token and
+// each route takes one kind. They were one kind: POST /client/token signed
+// token_type "Bearer" with sub set to the client id, so a client token was a
+// valid credential on every user route, and a client row whose id equalled a
+// user's id was a session for that user.
+//
+// The second half is the same confusion from the other side. A user token may
+// carry a client_id, and the service routes key their rate limit and their
+// refusal audit on that claim, so a user token has to be refused there before
+// either is reached, not at the scope check behind them.
+func TestUserRoutesAndServiceRoutesDoNotAcceptEachOthersTokens(t *testing.T) {
+	h, key, _ := chainProbeHandler(t)
+
+	t.Run("a client-credentials token is refused on user routes", func(t *testing.T) {
+		claims := chainProbeClaims() // sub is user-1, a subject the user routes would resolve
+		claims.ClientID = claims.Subject
+		claims.TokenType = vaultcrypto.TokenTypeClient
+		claims.Roles = []string{"service"}
+		claims.Scopes = []string{"read", "write"}
+		token := chainProbeSign(t, key, claims)
+
+		for _, route := range []struct{ method, target string }{
+			{http.MethodGet, "/user/profile"},
+			{http.MethodPut, "/user/profile"},
+			{http.MethodGet, "/user/sessions"},
+			{http.MethodGet, "/user/devices"},
+			{http.MethodGet, "/user/data-export"},
+			{http.MethodGet, "/user/social"},
+			{http.MethodGet, "/auth/2fa/status"},
+			{http.MethodPost, "/auth/2fa/totp/verify"},
+			{http.MethodPost, "/auth/confirm"},
+			{http.MethodPost, "/auth/logout"},
+		} {
+			rec := chainProbeSend(h, chainProbeRequest(route.method, route.target, token))
+			if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "invalid_token_type") {
+				t.Errorf("%s %s with a client-credentials token = %d %s, want 401 invalid_token_type",
+					route.method, route.target, rec.Code, strings.TrimSpace(rec.Body.String()))
+			}
+		}
+	})
+
+	t.Run("a user token is refused on service routes whatever client_id it carries", func(t *testing.T) {
+		claims := chainProbeClaims()
+		claims.ClientID = "svc-probe"
+		claims.Scopes = []string{"read", "write", "kms:unwrap", handler.MintScope}
+		token := chainProbeSign(t, key, claims)
+
+		for _, target := range []string{"/kms/unwrap", "/mint"} {
+			rec := chainProbeSend(h, chainProbeRequest(http.MethodPost, target, token))
+			if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "invalid_token_type") {
+				t.Errorf("POST %s with a user token = %d %s, want 401 invalid_token_type",
+					target, rec.Code, strings.TrimSpace(rec.Body.String()))
+			}
+		}
+	})
+
+	t.Run("a token with no token_type is refused everywhere", func(t *testing.T) {
+		claims := chainProbeClaims()
+		claims.TokenType = ""
+		claims.ClientID = "svc-probe"
+		claims.Scopes = []string{"read", "write", "kms:unwrap", handler.MintScope}
+		token := chainProbeSign(t, key, claims)
+
+		for _, route := range []struct{ method, target string }{
+			{http.MethodGet, "/user/profile"},
+			{http.MethodPost, "/auth/2fa/totp/verify"},
+			{http.MethodPost, "/kms/unwrap"},
+			{http.MethodPost, "/mint"},
+		} {
+			rec := chainProbeSend(h, chainProbeRequest(route.method, route.target, token))
+			if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "invalid_token_type") {
+				t.Errorf("%s %s with an untyped token = %d %s, want 401 invalid_token_type",
+					route.method, route.target, rec.Code, strings.TrimSpace(rec.Body.String()))
+			}
+		}
+	})
 }
 
 // The audience and issuer arguments to the authentication middleware are the

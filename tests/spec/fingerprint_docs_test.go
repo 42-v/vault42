@@ -61,7 +61,7 @@ func TestTheFingerprintExemptionTableMatchesTheInstalledChain(t *testing.T) {
 	checked, fingerprinted := 0, 0
 	wantExempt := map[string]bool{}
 	for _, reg := range regs {
-		if !chainHasRole(reg.guards, roleAuth) && !chainHasRole(reg.guards, roleChallenge) {
+		if !chainHasRole(reg.guards, roleAuth) && !chainHasRole(reg.guards, roleChallenge) && !chainHasRole(reg.guards, roleClient) {
 			continue // unauthenticated: there is no token to hold a fingerprint
 		}
 		checked++

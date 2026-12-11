@@ -75,7 +75,7 @@ func TestDoS_SourceContracts(t *testing.T) {
 				"so a v6 flood OOMs the pod during the outage it exists to survive",
 		},
 		{
-			"internal/middleware/ratelimit.go", `r.Header.Values("X-Forwarded-For")`,
+			"internal/forwarded/forwarded.go", `r.Header.Values("X-Forwarded-For")`, // the walk moved here (FIXF): one implementation for the vault and the bridge
 			"Header.Get reads the first field line only, so a proxy that appends its own line " +
 				"is defeated by leftmost trust",
 		},

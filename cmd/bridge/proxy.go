@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/textproto"
 	"net/url"
 	"slices"
@@ -15,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/42-v/vault42/internal/forwarded"
 )
 
 // Bridge is the main reverse proxy that routes between real and honeypot Vaults.
@@ -33,6 +37,10 @@ type Bridge struct {
 	// inflight caps concurrently proxied requests. nil when the operator has
 	// disabled the cap.
 	inflight chan struct{}
+	// honeypotInflight caps requests in flight to the honeypot, apart from
+	// inflight, and honeypotSources caps how many of those one address holds.
+	honeypotInflight chan struct{}
+	honeypotSources  *sourceLimiter
 }
 
 // ScoreMap tracks cumulative scores per IP.
@@ -44,11 +52,43 @@ type ScoreMap struct {
 type scoreEntry struct {
 	n    int
 	seen time.Time
+	// decoy records that this address has already been scored for fetching a
+	// decoy page.
+	decoy bool
 }
 
 // NewScoreMap creates a new score tracker.
 func NewScoreMap() *ScoreMap {
 	return &ScoreMap{scores: make(map[string]scoreEntry)}
+}
+
+// AddDecoy adds delta for a decoy page fetched with a safe method, once per
+// address, and returns the new total. Once, because the point of the score is
+// that fetching decoys is never enough on its own: however many are fetched,
+// the address stays one further signal short of the threshold.
+func (sm *ScoreMap) AddDecoy(ip string, delta int) int {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	ent, tracked := sm.scores[ip]
+	if !tracked && len(sm.scores) >= maxTrackedIPs {
+		return delta
+	}
+	if !ent.decoy {
+		ent.decoy = true
+		ent.n += delta
+	}
+	ent.seen = time.Now()
+	sm.scores[ip] = ent
+	return ent.n
+}
+
+// Reset forgets an address. An operator's unflag used to leave the score where
+// it was, at or above the threshold, so the next scoring request flagged the
+// address again.
+func (sm *ScoreMap) Reset(ip string) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	delete(sm.scores, ip)
 }
 
 // Add adds a score delta and returns the new total.
@@ -103,13 +143,18 @@ func NewBridge(cfg *Config) (*Bridge, error) {
 		return nil, err
 	}
 
+	flags, err := newFlagStore(cfg.FlagTTL, cfg.RedisAddr, cfg.RedisPassword)
+	if err != nil {
+		return nil, err
+	}
+
 	webhook := NewWebhookSender(cfg.WebhookURL)
 
 	b := &Bridge{
 		cfg:           cfg,
 		realProxy:     newBoundedProxy(realURL),
 		honeypotProxy: newBoundedProxy(honeypotURL),
-		flags:         NewFlagStore(cfg.FlagTTL, cfg.RedisAddr),
+		flags:         flags,
 		rateTracker:   NewRateTracker(cfg.RateWindow),
 		loginFails:    NewLoginFailTracker(cfg.LoginFailWindow),
 		scores:        NewScoreMap(),
@@ -120,8 +165,14 @@ func NewBridge(cfg *Config) (*Bridge, error) {
 		b.inflight = make(chan struct{}, cfg.MaxInflight)
 	}
 
+	if cfg.HoneypotMaxInflight > 0 {
+		b.honeypotInflight = make(chan struct{}, cfg.HoneypotMaxInflight)
+		b.honeypotSources = newSourceLimiter(honeypotPerSource(cfg.HoneypotMaxInflight))
+	}
+
 	b.decoys = NewDecoyHandler(b.flags, webhook)
 	b.admin = NewAdminHandler(b.flags, cfg.AdminToken)
+	b.admin.scores = b.scores
 	b.health = NewHealthHandler(cfg.RealUpstream, cfg.HoneypotUpstream)
 
 	// Remember the inbound path before the rewrite joins the upstream prefix
@@ -129,7 +180,8 @@ func NewBridge(cfg *Config) (*Bridge, error) {
 	// not the outbound one.
 	b.realProxy.Rewrite = rememberInboundPath(b.realProxy.Rewrite)
 	// ModifyResponse on realProxy: inspect login failures
-	b.realProxy.ModifyResponse = b.inspectLoginResponse
+	b.realProxy.ModifyResponse = b.inspectRealResponse
+	b.honeypotProxy.ModifyResponse = neverPubliclyCacheable
 
 	return b, nil
 }
@@ -281,53 +333,45 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if b.cfg.MaxBodyBytes > 0 && r.Body != nil {
 		r.Body = http.MaxBytesReader(w, r.Body, b.cfg.MaxBodyBytes)
 	}
-	if b.inflight != nil {
-		select {
-		case b.inflight <- struct{}{}:
-			defer func() { <-b.inflight }()
-		default:
-			// Shed rather than queue: a queued request still holds a goroutine
-			// and a connection, which is the resource the cap exists to protect.
-			w.Header().Set("Retry-After", "1")
-			http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
+
+	// Every counter and the flag itself are keyed on the source: the address
+	// for IPv4, its /64 for IPv6. The upstream is still told the full address.
+	src := sourceKey(ip)
+
+	// Decoy paths — serve fake page, flag when the request earns it
+	if tmpl, ok := IsDecoyPath(r.URL.Path); ok {
+		if !b.acquire(w, b.inflight) {
 			return
 		}
+		defer b.release(b.inflight)
+		b.decoys.ServeDecoy(w, r, ip, tmpl, !b.decoyFlags(r, src))
+		return
 	}
 
-	// Decoy paths — flag + serve fake page
-	if tmpl, ok := IsDecoyPath(r.URL.Path); ok {
-		b.decoys.ServeDecoy(w, r, ip, tmpl, coercedSubresource(r))
+	// Key and discovery documents come from the real vault for everyone.
+	if isKeyDocument(r.URL.Path) {
+		b.serveReal(w, r, ip)
 		return
 	}
 
 	// Already flagged — route to honeypot
-	if b.flags.IsFlagged(ip) {
+	if b.flags.IsFlagged(src) {
 		if b.cfg.LogLevel == "debug" {
 			log.Printf("bridge: routing flagged %s to honeypot", obfuscatedIP(ip)) // #nosec G706 -- masked network, never a full address
 		}
-		b.setProxyHeaders(r, ip)
-		b.honeypotProxy.ServeHTTP(w, r)
+		b.serveHoneypot(w, r, ip)
 		return
 	}
 
-	// Score the request
-	score := 0
-
-	// UA detection, except where automation is the expected caller. See machineRoute.
-	if !machineRoute(r.URL.Path) {
-		score += ScoreAutomationUA(r.UserAgent())
-	}
-
-	// Rate tracking
-	count := b.rateTracker.Record(ip)
-	if count > b.cfg.RateThreshold {
-		score += 50
-	}
+	// Score the request. Nothing a caller says about where the request came
+	// from is consulted here: Origin, Referer and Sec-Fetch-Site are headers,
+	// and a scanner can send them as easily as a browser (R5-PLAT-1).
+	score, count := b.scoreRequest(r, src)
 
 	// Accumulate score
 	if score > 0 {
-		total := b.scores.Add(ip, score)
-		if total >= b.cfg.FlagThreshold && !coercedSubresource(r) {
+		total := b.scores.Add(src, score)
+		if total >= b.cfg.FlagThreshold {
 			// score is only nonzero via the UA or rate branches. Rate
 			// wins when both fire. The old auto:score default was
 			// unreachable and is gone.
@@ -335,30 +379,243 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if count > b.cfg.RateThreshold {
 				reason = "auto:rate_exceeded"
 			}
-			// A refused flag was logged by Flag. Announcing it as well would tell the
-			// operator a source is being routed to the honeypot when it is not.
-			if b.flags.Flag(ip, reason, total) {
-				log.Printf("bridge: auto-flagged %s score=%d reason=%s", obfuscatedIP(ip), total, reason) // #nosec G706 -- masked network, reason is a constant
+			outcome, netKey := b.flags.FlagAuto(src, reason, total)
+			b.reportFlag(outcome, netKey, ip, fmt.Sprintf("score=%d reason=%s", total, reason), map[string]interface{}{"score": total, "reason": reason})
 
-				if b.webhook != nil {
-					b.webhook.Send(map[string]interface{}{
-						"event":  "auto_flag",
-						"ip":     ip,
-						"score":  total,
-						"reason": reason,
-					})
-				}
-			}
-
-			b.setProxyHeaders(r, ip)
-			b.honeypotProxy.ServeHTTP(w, r)
+			// This request earned the flag, so it goes to the honeypot
+			// even when the table refused to store it.
+			b.serveHoneypot(w, r, ip)
 			return
 		}
 	}
 
 	// Clean — route to real
+	b.serveReal(w, r, ip)
+}
+
+// reportFlag logs and webhooks what FlagAuto did, and only that: a refused
+// flag used to be logged as "auto-flagged" and sent as auto_flag while the
+// source went on reaching the real vault (R6 V2-2). key is the table key that
+// holds the flag (or would have): the source's own key, or its /48 when that
+// was collapsed. fields are added to the webhook event.
+func (b *Bridge) reportFlag(outcome FlagOutcome, netKey, ip, detail string, fields map[string]interface{}) {
+	event := "auto_flag"
+	switch outcome {
+	case FlagStored:
+		log.Printf("bridge: auto-flagged %s %s", obfuscatedIP(ip), detail) // #nosec G706 -- masked network, detail built from constants and integers
+	case FlagStoredPrefix:
+		event = "auto_flag_prefix"
+		log.Printf("bridge: auto-flagged %s by flagging its whole network %s %s", obfuscatedIP(ip), obfuscatedIP(netKey), detail) // #nosec G706 -- masked networks, detail built from constants and integers
+	default:
+		event = "flag_refused"
+		log.Printf("bridge: flag refused for %s (flag table full) %s", obfuscatedIP(netKey), detail) // #nosec G706 -- masked network, detail built from constants and integers
+	}
+	if b.webhook == nil {
+		return
+	}
+	ev := map[string]interface{}{"event": event, "ip": ip}
+	if outcome == FlagStoredPrefix {
+		ev["network"] = netKey
+	}
+	for k, v := range fields {
+		ev[k] = v
+	}
+	b.webhook.Send(ev)
+}
+
+// scoreRequest returns what this request adds to its sender's score, and the
+// sender's request count inside the rate window.
+func (b *Bridge) scoreRequest(r *http.Request, ip string) (score, count int) {
+	// UA detection, except where automation is the expected caller. See
+	// machineRoute. The path is the server's routing, not a claim of the
+	// caller's, so this is not a header opt-out (R5-PLAT-1).
+	if !machineRoute(r.URL.Path) {
+		score = ScoreAutomationUA(r.UserAgent())
+	}
+
+	// Rate tracking
+	count = b.rateTracker.Record(ip)
+	if count > b.cfg.RateThreshold {
+		score += 50
+	}
+	return score, count
+}
+
+// acquire takes a slot in sem, or sheds the request with 503. A nil sem is a
+// cap the operator turned off.
+func (b *Bridge) acquire(w http.ResponseWriter, sem chan struct{}) bool {
+	if sem == nil {
+		return true
+	}
+	select {
+	case sem <- struct{}{}:
+		return true
+	default:
+		// Shed rather than queue: a queued request still holds a goroutine
+		// and a connection, which is the resource the cap exists to protect.
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
+		return false
+	}
+}
+
+func (b *Bridge) release(sem chan struct{}) {
+	if sem != nil {
+		<-sem
+	}
+}
+
+// serveReal proxies to the real vault under the general in-flight cap.
+func (b *Bridge) serveReal(w http.ResponseWriter, r *http.Request, ip string) {
+	if !b.acquire(w, b.inflight) {
+		return
+	}
+	defer b.release(b.inflight)
 	b.setProxyHeaders(r, ip)
 	b.realProxy.ServeHTTP(w, r)
+}
+
+// honeypotMaxBodyBytes caps a request body on its way to the honeypot. Nothing
+// the honeypot serves a flagged caller needs more: it has no blob a scanner
+// uploaded to and no session to upload under.
+const honeypotMaxBodyBytes = 1 << 20
+
+// serveHoneypot proxies to the honeypot under its own caps.
+//
+// Honeypot-bound traffic used to share the one in-flight pool with everything
+// else, and took its slot before the flag was even looked up: one flagged
+// address holding 520 requests with unsent bodies answered every real user 503
+// (R2-BRG-5). And every flagged request reached the honeypot at whatever
+// concurrency the caller chose, where each login is an Argon2 hash: six
+// requests killed the chart's honeypot at its memory limit (R2-BRG-3). A
+// flagged caller is by definition the one party here that is not owed service,
+// so its traffic gets a pool that cannot starve the real one, a share of that
+// pool per address so one flagged address cannot starve the others, and a body
+// limit sized for a login form.
+func (b *Bridge) serveHoneypot(w http.ResponseWriter, r *http.Request, ip string) {
+	src := sourceKey(ip)
+	if !b.honeypotSources.acquire(src) {
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer b.honeypotSources.release(src)
+	if !b.acquire(w, b.honeypotInflight) {
+		return
+	}
+	defer b.release(b.honeypotInflight)
+
+	if r.Body != nil && (b.cfg.MaxBodyBytes <= 0 || b.cfg.MaxBodyBytes > honeypotMaxBodyBytes) {
+		r.Body = http.MaxBytesReader(w, r.Body, honeypotMaxBodyBytes)
+	}
+	b.setProxyHeaders(r, ip)
+	b.honeypotProxy.ServeHTTP(w, r)
+}
+
+// honeypotPerSource is the share of the honeypot pool one address may hold: a
+// quarter of it, and at least one.
+func honeypotPerSource(pool int) int {
+	return max(1, pool/4)
+}
+
+// sourceLimiter caps requests in flight per client address. An entry exists
+// only while that address has a request in flight, so the map is bounded by
+// the pool it guards and needs no reaper.
+type sourceLimiter struct {
+	mu       sync.Mutex
+	inflight map[string]int
+	per      int
+}
+
+func newSourceLimiter(per int) *sourceLimiter {
+	return &sourceLimiter{inflight: make(map[string]int), per: per}
+}
+
+func (sl *sourceLimiter) acquire(ip string) bool {
+	if sl == nil {
+		return true
+	}
+	sl.mu.Lock()
+	defer sl.mu.Unlock()
+	if sl.inflight[ip] >= sl.per {
+		return false
+	}
+	sl.inflight[ip]++
+	return true
+}
+
+func (sl *sourceLimiter) release(ip string) {
+	if sl == nil {
+		return
+	}
+	sl.mu.Lock()
+	defer sl.mu.Unlock()
+	if sl.inflight[ip] <= 1 {
+		delete(sl.inflight, ip)
+		return
+	}
+	sl.inflight[ip]--
+}
+
+// isKeyDocument reports whether path is one of the documents a relying party
+// builds its trust from: the JWKS, the discovery document, anything else under
+// /.well-known/.
+//
+// These are never served from the honeypot and never scored. The honeypot
+// signs under the production issuer with its own key, so a flagged relying
+// party handed the honeypot's JWKS rejected every real token and accepted
+// honeypot-signed ones (R2-BRG-2), and because the vault marks the JWKS
+// publicly cacheable, one flagged caller fetching it through a shared cache
+// did the same to every relying party behind that cache (R4-PROXY-1). The cost
+// is a tell the design already concedes: a flagged caller can see that the
+// tokens it is handed do not verify against the published keys.
+func isKeyDocument(path string) bool {
+	lower := strings.ToLower(path)
+	return lower == "/.well-known" || strings.HasPrefix(lower, "/.well-known/")
+}
+
+// decoyGetShare is the part of the flag threshold a decoy page fetched with a
+// safe method is worth: half. See decoyFlags.
+const decoyGetShare = 2
+
+// decoyFlags decides whether a request for a decoy path flags its source.
+//
+// It used to be unconditional unless the browser declared a no-cors
+// subresource, and that left thirteen of eighteen request shapes a page can
+// make a browser send: <img crossorigin>, a hidden <iframe>, <link
+// rel=prefetch>, a web font. One such tag on any page flagged everyone who
+// rendered it, and everyone behind their NAT, for BRIDGE_FLAG_TTL; their next
+// refresh went to the honeypot, which deleted the real session cookie
+// (R2-BRG-1).
+//
+// A GET on its own does not flag: following a link is not an attack, it is
+// what a browser, a link previewer and a mail scanner all do with a URL
+// somebody else chose. It scores half the threshold, once, so a scanner that
+// walks decoy paths is flagged by the next thing it does that scores (its
+// User-Agent, its rate, its failed logins) and a visitor who was sent here is
+// not. A passive fetch another site caused (passiveForeignFetch) does not get
+// even that half: it is the one thing an <img> on a stranger's page can make
+// a visitor's browser do here, and the one thing the exemption covers. Its
+// User-Agent and its rate are still scored, because a page can set neither.
+//
+// Submitting the decoy's login form, or any other method, is different: that
+// is somebody typing credentials into a WordPress login on an authentication
+// service, and it flags at once whatever the request says about its origin.
+// The first fix for R2-BRG-1 let any foreign Origin, Referer or Sec-Fetch-Site
+// switch this off, and since a scanner sends those headers as easily as a
+// browser, one header opted it out of every automatic flag (R5-PLAT-1).
+func (b *Bridge) decoyFlags(r *http.Request, src string) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return true
+	}
+	total := b.scores.Get(src)
+	if !passiveForeignFetch(r) {
+		total = b.scores.AddDecoy(src, b.cfg.FlagThreshold/decoyGetShare)
+	}
+	if score, _ := b.scoreRequest(r, src); score > 0 {
+		total = b.scores.Add(src, score)
+	}
+	return total >= b.cfg.FlagThreshold
 }
 
 func (b *Bridge) handleBridgePath(w http.ResponseWriter, r *http.Request) {
@@ -383,6 +640,46 @@ func (b *Bridge) handleBridgePath(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// inspectRealResponse is the real proxy's ModifyResponse.
+func (b *Bridge) inspectRealResponse(resp *http.Response) error {
+	if isKeyDocument(inboundPath(resp.Request)) {
+		// The vault publishes its JWKS as "public, max-age=300". Behind the
+		// bridge nothing may be stored by a shared cache: what a URL answers
+		// here can depend on who asked, which no cache keys on. "private"
+		// keeps the lifetime for the relying party's own cache.
+		privateCacheOnly(resp.Header)
+		return nil
+	}
+	return b.inspectLoginResponse(resp)
+}
+
+// privateCacheOnly rewrites a publicly cacheable response to a private one.
+func privateCacheOnly(h http.Header) {
+	values := h.Values("Cache-Control")
+	if len(values) == 0 {
+		return
+	}
+	var kept []string
+	for _, v := range values {
+		for d := range strings.SplitSeq(v, ",") {
+			d = strings.TrimSpace(d)
+			lower := strings.ToLower(d)
+			if d == "" || lower == "public" || lower == "private" || strings.HasPrefix(lower, "s-maxage") {
+				continue
+			}
+			kept = append(kept, d)
+		}
+	}
+	h.Set("Cache-Control", strings.Join(append([]string{"private"}, kept...), ", "))
+}
+
+// neverPubliclyCacheable is the honeypot proxy's ModifyResponse. Nothing the
+// honeypot says may outlive the request in a cache somebody else reads.
+func neverPubliclyCacheable(resp *http.Response) error {
+	resp.Header.Set("Cache-Control", "no-store")
+	return nil
+}
+
 func (b *Bridge) inspectLoginResponse(resp *http.Response) error {
 	// Only inspect POST /auth/login returning 401. Compare the inbound
 	// path: resp.Request.URL.Path is the outbound URL after the rewrite has
@@ -397,76 +694,77 @@ func (b *Bridge) inspectLoginResponse(resp *http.Response) error {
 	if resp.StatusCode != http.StatusUnauthorized {
 		return nil
 	}
+	// A failed login is counted whatever the request says about its origin
+	// (R5-PLAT-1). The vault refuses form and text/plain bodies before it
+	// checks a password, so a form or an <img> on another site cannot get
+	// here; a script sending a typeless body can, and that is accepted: a
+	// header that switched this count off would switch it off for scanners.
 
 	ip := b.clientIP(resp.Request)
-	count := b.loginFails.Record(ip)
+	src := sourceKey(ip)
+	count := b.loginFails.Record(src)
 
 	if count >= b.cfg.LoginFailThreshold {
 		failScore := count * 20
-		total := b.scores.Add(ip, failScore)
+		total := b.scores.Add(src, failScore)
 		if total >= b.cfg.FlagThreshold {
-			if b.flags.Flag(ip, "auto:login_failures", total) {
-				log.Printf("bridge: auto-flagged %s login_failures=%d score=%d", obfuscatedIP(ip), count, total) // #nosec G706 -- masked network, never a full address
-
-				if b.webhook != nil {
-					b.webhook.Send(map[string]interface{}{
-						"event":         "auto_flag",
-						"ip":            ip,
-						"score":         total,
-						"reason":        "login_failures",
-						"failure_count": count,
-					})
-				}
-			}
+			outcome, netKey := b.flags.FlagAuto(src, "auto:login_failures", total)
+			b.reportFlag(outcome, netKey, ip, fmt.Sprintf("login_failures=%d score=%d", count, total), map[string]interface{}{
+				"score":         total,
+				"reason":        "login_failures",
+				"failure_count": count,
+			})
 		}
 	}
 
 	return nil
 }
 
-// coercedSubresource reports whether the browser itself is telling us this
-// request was made by a page the visitor did not choose to talk to us.
+// passiveForeignFetch reports whether r is the kind of request a page on
+// another site can make a visitor's browser send to a decoy path without the
+// visitor doing anything: a GET or HEAD, with no credentials and no body, that
+// the browser says another site started.
 //
 // A flag costs the caller 24 hours of being served fabricated key, user and
 // audit data, and the flagged identity is the client address — so a NAT egress
 // takes a whole office with it. An attacker only had to put
 // <img src="https://auth.example.com/wp-admin/x.png"> on any page they control:
-// the browser sends it, we flag the visitor. Sixty-one such tags cross the
-// default rate threshold with no decoy path at all.
+// the browser sends it, we flag the visitor (R2-BRG-1).
 //
-// The signature is all three fetch-metadata headers agreeing that this is a
-// request the page made it send: another site or a sibling subdomain, for a
-// subresource, a fetch, a beacon or a frame rather than a document. Fetch metadata
-// is set by the browser and cannot be overridden by the page, so a coerced <img>,
-// <script>, fetch() or <iframe> lands here while a top-level NAVIGATION, which the
-// visitor sees and which a scanner following links produces, still flags, as does
-// any client that sends no fetch metadata at all.
+// Sec-Fetch-Site is set by the browser and cannot be overridden by the page;
+// cross-site and same-site both mean another origin's page caused this, and
+// same-site matters because a sibling subdomain is exactly where user content
+// gets hosted. For a browser that sends no fetch metadata, Origin and Referer
+// say the same thing less reliably: either one naming another host is enough,
+// and so is an opaque "null" origin. A cross-site navigation the visitor
+// clicked is included: the visitor chose the link, not the destination.
 //
-// A caller sending these three headers by hand evades flagging. That is the
-// trade, and it is the right way round: what it costs is deception coverage,
-// not a security control — an unflagged attacker reaches the real vault, which
-// still has every rate limit, lockout and authentication check it had before.
-// What it buys is that an attacker can no longer aim the honeypot at people who
-// have never visited this service.
-func coercedSubresource(r *http.Request) bool {
-	switch strings.ToLower(r.Header.Get("Sec-Fetch-Site")) {
-	case "cross-site", "same-site":
-	default:
+// Every one of these is a header, and a client that is not a browser can send
+// it. So this answer is worth exactly one thing: the half-threshold score a
+// decoy GET would otherwise add (decoyFlags). It is never consulted for the
+// User-Agent, the rate, a decoy POST or any other method, or a failed login.
+// The first version skipped all of those for a foreign request, and one
+// header opted a scanner out of every automatic flag (R5-PLAT-1). What a
+// caller who forges it gains now is the same half score a GET is worth, which
+// never flags on its own.
+func passiveForeignFetch(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
-	dest := strings.ToLower(r.Header.Get("Sec-Fetch-Dest"))
-	switch strings.ToLower(r.Header.Get("Sec-Fetch-Mode")) {
-	case "no-cors", "cors":
-		switch dest {
-		case "empty", "image", "script", "style", "font", "audio", "video", "track", "manifest", "object", "embed":
-			return true
+	if r.Header.Get("Authorization") != "" || r.ContentLength > 0 || len(r.TransferEncoding) > 0 {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))) {
+	case "cross-site", "same-site":
+		return true
+	}
+	for _, name := range []string{"Origin", "Referer"} {
+		v := strings.TrimSpace(r.Header.Get(name))
+		if v == "" {
+			continue
 		}
-	case "navigate":
-		// A frame loads without the visitor doing anything. Top-level navigation is
-		// the case that stays flagged: dest is "document", the visitor sees the page,
-		// and it is what a scanner following links produces.
-		switch dest {
-		case "iframe", "frame", "object", "embed":
+		u, err := url.Parse(v)
+		if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
 			return true
 		}
 	}
@@ -490,6 +788,32 @@ func machineRoute(path string) bool {
 	return len(path) > len(documents) && strings.HasPrefix(path, documents) && !strings.Contains(path, "..")
 }
 
+// sourceKey is what the bridge counts, scores and flags a client address
+// under: an IPv4 address as itself, an IPv6 address as its /64.
+//
+// A /64 is the smallest prefix an IPv6 subscriber is given, and the whole of
+// it is theirs: keyed on the full address, one subscriber had 2^64 identities,
+// rotated past every rate and score, and flooded the flag table from one
+// prefix until it evicted every flag in it, their own included (R5-PLAT-2).
+// A value that is already a key is returned as it is, so stores can apply
+// this to whatever they are handed.
+func sourceKey(addr string) string {
+	addr = strings.TrimSpace(addr)
+	if p, err := netip.ParsePrefix(addr); err == nil && p.Addr().Is6() && !p.Addr().Is4In6() && p.Bits() == 64 {
+		return p.Masked().String()
+	}
+	a, err := netip.ParseAddr(addr)
+	if err != nil {
+		return addr
+	}
+	a = a.WithZone("").Unmap()
+	if a.Is4() {
+		return a.String()
+	}
+	p, _ := a.Prefix(64)
+	return p.String()
+}
+
 // obfuscatedIP renders a client address for a log line: IPv4 keeps its /24,
 // IPv6 keeps its /64, anything that does not parse becomes the constant
 // "invalid_ip".
@@ -505,8 +829,27 @@ func machineRoute(path string) bool {
 // flag store, /bridge/flags and the webhook body. The process log is read by
 // everyone who can reach a log shipper and only needs to name the network, so
 // that is all it gets. See docs/PRIVACY.md section 3.3.
+//
+// A flag key is a network, not an address (an IPv6 /64, or a collapsed /48), so
+// a prefix is accepted too: one at least as narrow as the masked width is
+// rendered like an address in it, a wider one as the prefix itself. Before,
+// every IPv6 flag-table line read "invalid_ip" (R6 V2-2).
 func obfuscatedIP(v string) string {
-	ip := net.ParseIP(strings.TrimSpace(v))
+	v = strings.TrimSpace(v)
+	if p, err := netip.ParsePrefix(v); err == nil {
+		a, bits, width := p.Addr(), p.Bits(), 64
+		if a.Is4In6() {
+			a, bits = a.Unmap(), bits-96
+		}
+		if a.Is4() {
+			width = 24
+		}
+		if bits < width {
+			return netip.PrefixFrom(a, max(bits, 0)).Masked().String()
+		}
+		v = a.String()
+	}
+	ip := net.ParseIP(v)
 	if ip == nil {
 		return "invalid_ip"
 	}
@@ -620,106 +963,35 @@ func stripConnectionTokens(h http.Header, protected ...string) {
 // hops, each one a ParseIP and a walk of the trusted-proxy list, plus the 1 MiB
 // allocation — per request, before anything else happens. No real deployment
 // has more than a handful of hops.
-const maxXFFHops = 32
+const maxXFFHops = forwarded.MaxHops
 
-// joinHeader concatenates every field line of a header.
+// resolver is the trusted-proxy walk the vault itself runs.
 //
-// Header.Get returns only the FIRST line. A peer that appends X-Forwarded-For
-// as a separate field line rather than comma-joining it (nginx, ALB and
-// Cloudflare all comma-join; not every proxy does) left the rightmost walk
-// reading the client's own line and dropping the real appended hop, which is
-// leftmost trust reopened.
-func joinHeader(r *http.Request, name string) string {
-	values := r.Header.Values(name)
-	switch len(values) {
-	case 0:
-		return ""
-	case 1:
-		return values[0]
-	default:
-		return strings.Join(values, ",")
-	}
+// The bridge used to carry its own. The two agreed on every header a
+// documented front end produces and disagreed on the rest: a trusted proxy
+// that appends "ip:port" (Azure Application Gateway does) made the bridge fall
+// back to the proxy's own address, so every client was one bridge identity and
+// one decoy hit flagged all of them, while the vault behind it resolved each
+// client correctly. The address the bridge flags, scores and stamps into
+// X-Real-IP has to be the address the vault would have worked out for itself.
+func (b *Bridge) resolver() forwarded.Resolver {
+	return forwarded.Resolver{Trusted: b.cfg.TrustedProxies, RealIPHeader: b.cfg.RealIPHeader}
 }
 
-// rightmostUntrusted walks a comma-separated forwarded-for list right to left
-// and returns the first address that parses and is not a declared proxy.
-//
-// The walk is capped at maxXFFHops and every candidate goes through ParseIP,
-// because the result becomes a score bucket key, a rate bucket key, a flag
-// identity and a log field: an unvalidated value mints a fresh identity per
-// request, which is scoring fully evaded.
-func (b *Bridge) rightmostUntrusted(value string) string {
-	parts := strings.Split(value, ",")
-	if len(parts) > maxXFFHops {
-		parts = parts[len(parts)-maxXFFHops:]
-	}
-	for i := len(parts) - 1; i >= 0; i-- {
-		candidate := strings.TrimSpace(parts[i])
-		if b.isTrustedProxy(candidate) {
-			continue
-		}
-		if net.ParseIP(candidate) != nil {
-			return candidate
-		}
-		break
-	}
-	return ""
-}
-
+// clientIP resolves the address this request is scored, flagged and forwarded
+// under. Every header-derived candidate goes through ParseIP, because the
+// result becomes a score bucket key, a rate bucket key, a flag identity and a
+// log field: an unvalidated value mints a fresh identity per request, which is
+// scoring fully evaded. A load balancer that appends to X-Forwarded-For leaves
+// the client-supplied entries on the left and adds each real hop on the right,
+// so the walk runs right to left and returns the first address that is not a
+// trusted proxy; the leftmost entry is whatever the client wrote.
 func (b *Bridge) clientIP(r *http.Request) string {
-	// Check real IP header from trusted proxy
-	if b.cfg.RealIPHeader != "" {
-		if value := joinHeader(r, b.cfg.RealIPHeader); value != "" {
-			// Validate it came from a trusted proxy, then validate the value
-			// itself exactly as the X-Forwarded-For branch below does. This
-			// branch used to return the raw string: junk minted one fresh
-			// identity per request (40 sqlmap-UA requests rotating a junk
-			// header produced 0 flags and 40 score buckets), and pointing
-			// BRIDGE_REAL_IP_HEADER at X-Forwarded-For returned the client's
-			// own leftmost entry and bypassed the walk entirely.
-			remoteIP := extractIP(r.RemoteAddr)
-			if b.isTrustedProxy(remoteIP) {
-				if ip := b.rightmostUntrusted(value); ip != "" {
-					return ip
-				}
-			}
-		}
-	}
-
-	// X-Forwarded-For from trusted proxies. A load balancer that appends to
-	// this header (nginx proxy_add_x_forwarded_for, AWS ALB) leaves the
-	// client-supplied entries on the left and adds each real hop on the right,
-	// so the closest hop this bridge did not itself vouch for is the rightmost
-	// entry that is not a trusted proxy. Walk right to left, skipping trusted
-	// proxies, and return the first address that parses. Taking the leftmost
-	// entry would return whatever the client wrote, letting an unauthenticated
-	// caller both evade its own scoring and frame another address.
-	if xff := joinHeader(r, "X-Forwarded-For"); xff != "" {
-		remoteIP := extractIP(r.RemoteAddr)
-		if b.isTrustedProxy(remoteIP) {
-			if ip := b.rightmostUntrusted(xff); ip != "" {
-				return ip
-			}
-		}
-	}
-
-	return extractIP(r.RemoteAddr)
+	return b.resolver().ClientIP(r)
 }
 
 func (b *Bridge) isTrustedProxy(ip string) bool {
-	if len(b.cfg.TrustedProxies) == 0 {
-		return false
-	}
-	parsed := net.ParseIP(ip)
-	if parsed == nil {
-		return false
-	}
-	for _, cidr := range b.cfg.TrustedProxies {
-		if cidr.Contains(parsed) {
-			return true
-		}
-	}
-	return false
+	return b.resolver().IsTrusted(ip)
 }
 
 func extractIP(addr string) string {

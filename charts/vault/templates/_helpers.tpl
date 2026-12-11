@@ -281,3 +281,150 @@ The Redis address, for the same reason as vault.dbHost.
 {{ .Values.redis.addr }}
 {{- end -}}
 {{- end -}}
+
+{{/*
+vault.trustedProxyProblem reads one trustedProxies entry (trimmed, lower case)
+the way the binary's forwarded.ParseTrustedPrefix does, and prints why
+production refuses it: "malformed" or "wide". It prints nothing for an entry
+the binary accepts (R6 V2-4).
+
+The binary parses with net/netip: a prefix length with a leading zero ("/08",
+"/096") and an IPv4 octet with a leading zero are refused, a bare address is a
+/32 or /128, and an IPv4-mapped entry of /96 or longer is the IPv4 range it
+maps. Wide means wider than an IPv4 /8, an IPv6 range of /96 or shorter that
+holds the IPv4-mapped block ::ffff:0:0/96 (every IPv4 client), or wider than
+an IPv6 /32. v2 matched "::ffff:" only as a literal prefix and read "/096" as
+96, so 0::ffff:0.0.0.0/096 rendered and trusted every IPv4 client.
+*/}}
+{{- define "vault.trustedProxyProblem" -}}
+{{- $e := . -}}
+{{- $problem := "" -}}
+{{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" -}}
+{{- $v4 := printf "^(%s\\.){3}%s$" $octet $octet -}}
+{{- $parts := splitList "/" $e -}}
+{{- $addr := first $parts -}}
+{{- $bits := -1 -}}
+{{- if gt (len $parts) 2 -}}
+{{- $problem = "malformed" -}}
+{{- else if eq (len $parts) 2 -}}
+{{- if regexMatch "^(0|[1-9][0-9]{0,2})$" (last $parts) -}}
+{{- $bits = atoi (last $parts) -}}
+{{- else -}}
+{{- $problem = "malformed" -}}
+{{- end -}}
+{{- end -}}
+{{- if not $problem -}}
+{{- if not (contains ":" $addr) -}}
+{{- /* IPv4 */ -}}
+{{- if not (regexMatch $v4 $addr) -}}
+{{- $problem = "malformed" -}}
+{{- else -}}
+{{- if lt $bits 0 }}{{ $bits = 32 }}{{ end -}}
+{{- if gt $bits 32 -}}
+{{- $problem = "malformed" -}}
+{{- else if lt $bits 8 -}}
+{{- $problem = "wide" -}}
+{{- end -}}
+{{- end -}}
+{{- else -}}
+{{- /* IPv6: expand to eight 16-bit groups. */ -}}
+{{- $hex := dict "0" 0 "1" 1 "2" 2 "3" 3 "4" 4 "5" 5 "6" 6 "7" 7 "8" 8 "9" 9 "a" 10 "b" 11 "c" 12 "d" 13 "e" 14 "f" 15 -}}
+{{- $halves := splitList "::" $addr -}}
+{{- $groups := list -}}
+{{- $fill := -1 -}}
+{{- if gt (len $halves) 2 -}}
+{{- $problem = "malformed" -}}
+{{- else -}}
+{{- range $i, $half := $halves -}}
+{{- if and (eq (len $halves) 2) (eq $i 1) }}{{ $fill = len $groups }}{{ end -}}
+{{- if $half -}}
+{{- $words := splitList ":" $half -}}
+{{- range $j, $w := $words -}}
+{{- if and (contains "." $w) (eq $j (sub (len $words) 1)) (eq $i (sub (len $halves) 1)) -}}
+{{- if regexMatch $v4 $w -}}
+{{- $o := splitList "." $w -}}
+{{- $groups = append $groups (add (mul (atoi (index $o 0)) 256) (atoi (index $o 1))) -}}
+{{- $groups = append $groups (add (mul (atoi (index $o 2)) 256) (atoi (index $o 3))) -}}
+{{- else -}}
+{{- $problem = "malformed" -}}
+{{- end -}}
+{{- else if regexMatch "^[0-9a-f]{1,4}$" $w -}}
+{{- $v := 0 -}}
+{{- range $c := splitList "" $w }}{{ $v = add (mul $v 16) (get $hex $c) }}{{ end -}}
+{{- $groups = append $groups $v -}}
+{{- else -}}
+{{- $problem = "malformed" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not $problem -}}
+{{- if ge $fill 0 -}}
+{{- if gt (len $groups) 7 -}}
+{{- $problem = "malformed" -}}
+{{- else -}}
+{{- $zeros := int (sub 8 (len $groups)) -}}
+{{- $full := list -}}
+{{- range $k := until (add (len $groups) 1 | int) -}}
+{{- if eq $k $fill }}{{ range until $zeros }}{{ $full = append $full 0 }}{{ end }}{{ end -}}
+{{- if lt $k (len $groups) }}{{ $full = append $full (index $groups $k) }}{{ end -}}
+{{- end -}}
+{{- $groups = $full -}}
+{{- end -}}
+{{- else if ne (len $groups) 8 -}}
+{{- $problem = "malformed" -}}
+{{- end -}}
+{{- end -}}
+{{- if not $problem -}}
+{{- if lt $bits 0 }}{{ $bits = 128 }}{{ end -}}
+{{- if gt $bits 128 -}}
+{{- $problem = "malformed" -}}
+{{- else -}}
+{{- $mapped := and (eq (index $groups 0) 0) (eq (index $groups 1) 0) (eq (index $groups 2) 0) (eq (index $groups 3) 0) (eq (index $groups 4) 0) (eq (index $groups 5) 65535) -}}
+{{- if and $mapped (ge $bits 96) -}}
+{{- if lt (sub $bits 96) 8 }}{{ $problem = "wide" }}{{ end -}}
+{{- else -}}
+{{- /* Does the prefix hold ::ffff:0:0? Compare the first $bits bits. */ -}}
+{{- $pow := list 1 2 4 8 16 32 64 128 256 512 1024 2048 4096 8192 16384 32768 65536 -}}
+{{- $holds := le $bits 96 -}}
+{{- range $i := until 6 -}}
+{{- $c := min 16 (max 0 (sub $bits (mul 16 $i))) -}}
+{{- if gt $c 0 -}}
+{{- $d := index $pow (int (sub 16 $c)) -}}
+{{- $want := 0 }}{{ if eq $i 5 }}{{ $want = 65535 }}{{ end -}}
+{{- if ne (div (index $groups $i) $d) (div $want $d) }}{{ $holds = false }}{{ end -}}
+{{- end -}}
+{{- end -}}
+{{- if or $holds (lt $bits 32) }}{{ $problem = "wide" }}{{ end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $problem -}}
+{{- end -}}
+
+{{/*
+vault.serverSecretItems projects only the keys the serving container reads
+(L-44). The whole Secret used to be mounted, which put the migration role's
+password (a superuser in the shipped setup) and, with the admin gateway on, the
+vault_admin password into the internet-facing pod. Every key here is one an
+env entry of the serving container in deployment.yaml names; anything else in the Secret stays out.
+*/}}
+{{- define "vault.serverSecretItems" -}}
+{{- $k := .Values.secrets.keys -}}
+{{- $keys := list $k.masterKey $k.dbAppPassword $k.hmacSecret -}}
+{{- if $k.adminToken }}{{ $keys = append $keys $k.adminToken }}{{ end -}}
+{{- if and (eq .Values.cache.backend "redis") $k.redisPassword }}{{ $keys = append $keys $k.redisPassword }}{{ end -}}
+{{- range list $k.signingKey $k.pepper $k.kmsRootKey $k.recoveryPublicKey $k.smtpUser $k.smtpPass $k.sendgridApiKey $k.oauthGoogleClientSecret $k.oauthGithubClientSecret $k.oauthFacebookClientSecret -}}
+{{- if . }}{{ $keys = append $keys . }}{{ end -}}
+{{- end -}}
+{{- range .Values.oidcProviders -}}
+{{- if .secretKey }}{{ $keys = append $keys .secretKey }}{{ end -}}
+{{- end -}}
+{{- range uniq $keys }}
+- key: {{ . }}
+  path: {{ . }}
+{{- end }}
+{{- end }}

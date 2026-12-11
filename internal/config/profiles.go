@@ -44,8 +44,13 @@ func applyProfileDefaults(c *Config) {
 			c.RateLimitEnabled = envBool("VAULT_RATE_LIMIT_ENABLED")
 		}
 
-		// Dev overrides — only if not explicitly set via env vars
-		c.AutoMigrate = true
+		// Dev overrides — only if not explicitly set via env vars. An explicit
+		// VAULT_AUTO_MIGRATE=false is honoured too (L-44): the chart migrates
+		// in an init container and tells the serving container not to, and
+		// that container does not hold the migration role's password.
+		if _, set, _ := parseBoolEnv("VAULT_AUTO_MIGRATE"); !set {
+			c.AutoMigrate = true
+		}
 		if os.Getenv("CORS_ALLOW_ALL") == "" {
 			c.CORSAllowAll = true
 		}

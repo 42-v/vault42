@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/42-v/vault42/internal/repository"
 	"github.com/42-v/vault42/internal/repository/postgres"
 )
 
@@ -84,7 +83,7 @@ func TestTombstoneEmailInsertGuard(t *testing.T) {
 
 		appUsers := postgres.NewUserRepo(&postgres.DB{Pool: appPool})
 		tombstone := "deleted-" + u.ID + "@deleted.invalid"
-		if err := appUsers.SoftDeleteScrub(ctx, u.ID, tombstone, repository.ErasureRecord{DeletedBy: "self", Reason: "test"}); err != nil {
+		if err := appUsers.SoftDeleteScrub(ctx, u.ID, tombstone, testErasure()); err != nil {
 			t.Fatalf("guard broke legitimate erasure: SoftDeleteScrub via auth.erase_user_identity() failed: %v", err)
 		}
 

@@ -309,7 +309,7 @@ func TestComplianceRegister_EvidenceIsRelevantAndNotJustResolvable(t *testing.T)
 				stillFailing[key] = struct{}{}
 				t.Errorf("%s %s cites %s, and nothing in the declaration at that line appears in the "+
 					"row's own notes. Evidence has to be relevant, not merely resolvable: this is "+
-					"the check that internal/config/config.go:348 (a doc comment on "+
+					"the check that internal/config/config.go:350 (a doc comment on "+
 					"RecoveryRetentionPeriod) and internal/crypto/argon2.go:157 (a metrics getter) "+
 					"both passed. Cite the line that implements what the notes describe, or say in "+
 					"the notes what this line is doing there.",

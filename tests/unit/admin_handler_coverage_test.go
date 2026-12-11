@@ -172,7 +172,7 @@ func TestAdminHandler_CreateClient_BadJSON400(t *testing.T) {
 
 func TestAdminHandler_UpdateConfig_BadJSON400(t *testing.T) {
 	rec := runHandler(adminHandlerEnv().UpdateConfig, http.MethodPut,
-		"/admin/config/foo", "not-json")
+		"/admin/config/ops.foo", "not-json")
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400, body=%s", rec.Code, rec.Body.String())
 	}
@@ -366,8 +366,8 @@ func TestAdminHandler_CreateAdmin_BadJSON400(t *testing.T) {
 }
 
 func TestAdminHandler_DeleteConfig_OK(t *testing.T) {
-	r := httptest.NewRequest(http.MethodDelete, "/admin/config/foo", nil)
-	r.SetPathValue("key", "foo")
+	r := httptest.NewRequest(http.MethodDelete, "/admin/config/ops.foo", nil)
+	r.SetPathValue("key", "ops.foo")
 	r = r.WithContext(adminCtx(r.Context()))
 	rec := httptest.NewRecorder()
 	adminHandlerEnv().DeleteConfig(rec, r)

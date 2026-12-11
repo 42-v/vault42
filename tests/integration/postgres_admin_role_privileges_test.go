@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/42-v/vault42/internal/model"
-	"github.com/42-v/vault42/internal/repository"
 	"github.com/42-v/vault42/internal/repository/postgres"
 )
 
@@ -170,7 +169,7 @@ func TestVaultAdminRolePrivileges(t *testing.T) {
 			fn   func() error
 		}{
 			{"users.SoftDeleteScrub", func() error {
-				return postgres.NewUserRepo(db).SoftDeleteScrub(ctx, user.ID, "deleted-"+user.ID+"@deleted.invalid", repository.ErasureRecord{DeletedBy: "self", Reason: "test"})
+				return postgres.NewUserRepo(db).SoftDeleteScrub(ctx, user.ID, "deleted-"+user.ID+"@deleted.invalid", testErasure())
 			}},
 			{"devices", func() error { return postgres.NewDeviceRepo(db).DeleteAllForUser(ctx, user.ID) }},
 			{"social", func() error { return postgres.NewSocialAccountRepo(db).DeleteAllForUser(ctx, user.ID) }},
@@ -178,6 +177,7 @@ func TestVaultAdminRolePrivileges(t *testing.T) {
 			{"totp", func() error { return postgres.NewTOTPRepo(db).DeleteByUserID(ctx, user.ID) }},
 			{"webauthn", func() error { return postgres.NewWebAuthnRepo(db).DeleteAllForUser(ctx, user.ID) }},
 			{"backupCodes", func() error { return postgres.NewBackupCodeRepo(db).PurgeAllForUser(ctx, user.ID) }},
+			{"mfaLockouts", func() error { return postgres.NewMFALockoutRepo(db).Clear(ctx, user.ID) }},
 			{"tokens", func() error { return postgres.NewRefreshTokenRepo(db).DeleteAllForUser(ctx, user.ID) }},
 		}
 		for _, s := range steps {

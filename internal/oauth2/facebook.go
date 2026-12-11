@@ -89,7 +89,7 @@ func (f *FacebookProvider) Exchange(ctx context.Context, code, codeVerifier stri
 
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxProviderResponse))
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("facebook exchange: HTTP %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("facebook exchange: HTTP %d: %s", resp.StatusCode, bodyExcerpt(body))
 	}
 
 	var result struct {

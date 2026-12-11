@@ -277,7 +277,7 @@ func atkDocPutReq(clientID, subject, key, body string) *http.Request {
 		RegisteredClaims: vjwt.RegisteredClaims{Subject: clientID},
 		ClientID:         clientID,
 		Scopes:           []string{"svcdoc:read", "svcdoc:write"},
-		TokenType:        "Bearer",
+		TokenType:        vaultcrypto.TokenTypeClient,
 	}
 	return req.WithContext(context.WithValue(req.Context(), middleware.ClaimsKey, claims))
 }

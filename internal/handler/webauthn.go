@@ -19,6 +19,7 @@ import (
 	"github.com/42-v/vault42/internal/middleware"
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/repository"
+	"github.com/42-v/vault42/internal/revocation"
 	"github.com/42-v/vault42/internal/service"
 )
 
@@ -100,7 +101,14 @@ func (h *WebAuthnHandler) logEvent(r *http.Request, event, userID string, meta m
 // containment succeeded.
 func (h *WebAuthnHandler) containClone(r *http.Request, userID string) {
 	outcome := "revoked"
-	if err := h.authSvc.RevokeAllTokensForUser(r.Context(), userID); err != nil {
+	// The refresh families and the access tokens both: the tokens the clone
+	// already holds are not refresh rows, and revoking only the rows left them
+	// working for the rest of their lifetime (R5-AUTH-1).
+	err := h.authSvc.RevokeAllTokensForUser(r.Context(), userID)
+	if err == nil {
+		err = revocation.EndSessions(r.Context(), h.userRepo, h.cache, userID)
+	}
+	if err != nil {
 		log.Printf("webauthn: CRITICAL clone containment failed for user %s: %v",
 			httputil.SafeLogValue(userID), err)
 		outcome = "revoke_failed"

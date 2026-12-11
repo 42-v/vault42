@@ -15,6 +15,7 @@
 Email verification and password reset flows transmit single-use tokens as URL query parameters (e.g., `?token=...`). While URL parameters can appear in server logs, browser history, and referrer headers, the following mitigations reduce risk to an acceptable level:
 
 - **Single-use:** Tokens are consumed atomically on first use via `GetAndDelete` (cache-level atomic get+delete). A token intercepted after use is worthless.
+- **One live link per account:** Only the most recently issued verification link and reset link are honoured; a completed password reset ends every reset link still outstanding, and a new registration over an unverified account retires the link mailed for the earlier one.
 - **Short-lived:** Verification links live 24 hours, password reset links 1 hour. Both are hardcoded constants (`internal/service/auth.go`), not operator-tunable.
 - **Referrer suppressed:** `Referrer-Policy: no-referrer` is set on all responses (see spec section 13.3), preventing token leakage via HTTP referer headers to third-party origins.
 - **HTTPS-only:** All traffic is TLS-encrypted. Tokens are never transmitted in plaintext.
@@ -65,13 +66,21 @@ No code change is planned. This is a fundamental Go runtime constraint.
 Vault42 runs two independent authorization planes. This risk covers the user plane only; the
 admin plane is described below because the two are routinely confused.
 
-**User plane (JWT roles).** This risk covers the three end-user issuance paths: login, refresh
-and MFA completion. Any other issuance path enforces its own configured role allow-list rather
-than inheriting this behaviour.
+**User plane (JWT roles).** This risk covers the four end-user issuance paths: login, refresh,
+MFA completion and the federated (OAuth/OIDC) callback. The other two issuance paths enforce
+their own role allow-list instead: `POST /mint` signs only roles in `VAULT_MINT_ROLES`, and
+`POST /client/token` signs the client row's role, which is held to `seed.ClientRoles` when the
+row is written and has the admin-reserved names stripped again when it is signed.
+
+Through 1.1.3 that paragraph was not true of two paths. The federated callback signed the
+literal `["user"]` whatever the account held, so a role an admin had removed came back at each
+provider sign-in until the first refresh; and the client-credentials grant signed the row's
+role with no check at all, `super_admin` included.
 
 Roles are read from the user row at token issuance and passed through
-`AuthService.effectiveRoles`, which is called from all three paths in
-`internal/service/auth.go`. It strips the admin-reserved names `admin` and `super_admin`
+`AuthService.effectiveRoles`, which is called from the three paths in
+`internal/service/auth.go` and, as `EffectiveRoles`, from the callback in
+`internal/handler/oauth.go`. It strips the admin-reserved names `admin` and `super_admin`
 (`seed.ReservedAdminRoles`, applied by `seed.FilterUserRoles`), then keeps only roles present
 in the `auth.app_roles` catalog (`RoleCatalog.Filter`), falling back to `["user"]` when nothing
 survives. The resulting list is embedded in the access token
@@ -103,6 +112,21 @@ Two consequences are accepted:
   (`POST /admin/users/{id}/lock`) revokes every refresh token the user holds and makes
   `Refresh` reject the account for as long as the lock stands, so exposure is capped at the
   remaining access-token TTL. Ban, disable and delete are gated the same way.
+
+  That cap is about the ROLES claim and nothing else. Whether the account may use the token at
+  all is no longer part of this risk: `middleware.ActiveAccount` (`internal/middleware/revocation.go`)
+  runs in front of every user route and refuses a token whose subject is erased, banned,
+  disabled or locked, or that was issued before the account's `sessions_valid_after` (migration
+  046), which logout, sign-out-everywhere, a password change or reset, and the admin lock, ban,
+  forced reset and revoke-all all stamp. The read is cached for 10 seconds
+  (`revocation.CacheTTL`); the web server's own events delete the entry, and write, step-up and
+  second-factor routes read the row uncached, so the residual exposure after an admin-plane
+  action is 10 seconds of reads. `middleware.ActiveClient` does the same for a revoked client
+  on `/mint`, `/kms/unwrap` (uncached) and `/service/documents` (cached). Until this was added
+  a banned user's token kept reading and writing for its whole lifetime, the step-up window
+  survived sign-out-everywhere, and a revoked client kept minting. What is still accepted: a
+  role change is seen at the next refresh, and revoking ONE session leaves that session's
+  access token alive until it expires, because the token names no session.
 
   Until 1.0.0 this paragraph was false in the way that matters. Locking wrote `locked_until`
   and revoked nothing, and `Refresh` never read the column, so an attacker holding a refresh
@@ -360,8 +384,11 @@ operator can decide whether to enable it.
    `vault_app`, which the database now refuses for any capability scope (AR-17). Nothing grants
    it implicitly, and no user-token issuance path can produce it.
 3. The caller holds that client's secret and exchanges it at `POST /client/token`. A user
-   session cannot reach the route: the handler refuses any token with no `client_id` claim,
-   ahead of the scope check.
+   session cannot reach the route: its auth middleware admits only a client-credentials token
+   (`token_type: client`), ahead of the rate limiter and the scope check. Through 1.1.3 the
+   test was "the token carries a `client_id` claim", which a user token could satisfy by
+   naming a client in the login body when `VAULT_MFA_REQUIRED=false`; that did not pass the
+   scope check, but it did spend the named client's fail-closed rate limit.
 4. A relying party accepts tokens carrying `aud: VAULT_MINT_AUDIENCE` and does not reject
    `token_type: "mint"`.
 
@@ -434,8 +461,32 @@ trigger that refuses any row whose `scopes` overlap `auth.capability_scopes()` u
 holds `vault_admin`. `POST /admin/clients` is now the only writer of a privileged client, gated
 on `clients:create` (`super_admin` only) and audited.
 
+**023 looked at one column, and two others carried the same authority.** `POST /client/token`
+signed `sub` from `auth.clients.id` and `roles` from `auth.clients.role`, and nothing
+constrained either. A row with ordinary scopes, the `id` of an existing user and the role
+`super_admin` passed the 023 trigger, and the token issued for it was accepted on every
+`/user/*` route as that user: no password, no second factor, no fingerprint, and no regard
+for a ban. That was "a bearer credential usable from outside the database" by a path this
+section said was closed. It is closed in two places now. The token itself is a different kind:
+client-credentials tokens are `token_type: client` and the user routes refuse them, so a
+colliding id yields nothing. And migration 045 adds `clients_identity_guard` and
+`users_identity_guard`: no writer may give a client the id of a user or a user the id of a
+client, no writer may give a client an admin-tier role name, and a writer without `vault_admin`
+may give a client only a role in `auth.client_roles()` and may create a user only with no
+roles or exactly `user` (it never could UPDATE that column; it could INSERT it).
+
 **Why the residue is accepted:**
 
+- **The id checks are lookups, not a constraint.** Two transactions inserting one fresh id into
+  both tables concurrently can both pass. The case the guard exists for is the id of an
+  existing user, where the lookup is exact, and the token-type separation does not depend on
+  it.
+- **Rows written before 045 are not rewritten.** A client that already holds a role outside the
+  list keeps it; the migration reports it as a WARNING and the issuer drops an admin-tier
+  name from the token. Review the migration log.
+- **Seeding lost a second convenience.** A `VAULT_SEED_FILE` whose client role is not `service`
+  or `frontend`, or whose user lists roles beyond `user`, now aborts at startup. Both have
+  the admin gateway as their writer.
 - **The grant has not moved, and could not.** PostgreSQL has column-level INSERT, but the
   privilege is checked against the columns a statement *names*, not the values it writes.
   `ClientRepo.Create` lists `scopes` in every INSERT including the ordinary ones, so `REVOKE
@@ -459,12 +510,16 @@ on `clients:create` (`super_admin` only) and audited.
   commands show where client management already lived -- `vault revoke-client` and `vault
   rotate-client-secret` were UPDATE statements on a table `vault_app` has never held UPDATE on,
   so both failed with 42501 in every deployment since 001; both are now retired stubs
-  (`internal/cli/cli.go:218,231`) that refuse and redirect to the admin gateway.
+  (`internal/cli/cli.go:226,231`) that refuse and redirect to the admin gateway.
 - **Guarded against regression.**
   `TestVaultAppCannotGrantItselfACapabilityScopeThroughAClientRow` connects as the real
   `vault_app` and `vault_admin` roles with the real grants and asserts the whole model: ordinary
   seeding still works, each capability scope is refused, a capability scope hidden in a mixed list
   is refused, the admin plane can still create a privileged client, and UPDATE stays denied.
+  `TestAClientRowCannotTakeAUsersIDOrAPrivilegedRole` and
+  `TestTheApplicationRoleCannotCreateAUserHoldingRoles` do the same for 045, and
+  `TestUserRoutesAndServiceRoutesDoNotAcceptEachOthersTokens` pins the token-type separation
+  through the assembled server.
 
 ---
 
@@ -493,7 +548,7 @@ and `UserRepo.ClearImportPending` are `vault_app`'s own statements, and
   rule was that `vault_app` may set a lock and may clear one only once it has expired. The
   writers that blocked that rule were `vault lock-user` and `vault unlock-user`, which called
   `UserRepo.LockUntil` and `UserRepo.Unlock` from `cmd/vault` under `cfg.DatabaseURL("app")`.
-  Both are now retired stubs (`internal/cli/cli.go:246,254`) that print an error and issue no
+  Both are now retired stubs (`internal/cli/cli.go:254,254`) that print an error and issue no
   database write, so `vault_app` no longer releases a live lock on an operator's command. The
   web-facing process does not write `locked_until` either: its failed-login auto-lockout is
   enforced entirely in the cache (`isAccountLocked` / `recordFailedAttempt` / `clearLockout`,
@@ -509,7 +564,9 @@ and `UserRepo.ClearImportPending` are `vault_app`'s own statements, and
   database as that role can already authenticate as any account whose state permits login. What
   024 removes is the part password control does not reach: lifting a ban, which the account-state
   gate refuses before any credential is read, and mass denial of service, which no code path can
-  perform at all.
+  perform at all. Through 1.1.3 there was a way around the ban that did not go through the
+  account-state gate at all, a client row carrying the banned user's id; AR-17 describes it and
+  what closed it.
 - **Erasure is the one retirement both roles keep, and it cannot be silent.** `vault_app` and
   `vault_admin` hold `EXECUTE` on `auth.erase_user_identity()`, because that function is how
   `DELETE /user/account` and the admin gateway's erasure tombstone an account, so anything reaching
@@ -521,7 +578,11 @@ and `UserRepo.ClearImportPending` are `vault_app`'s own statements, and
   cannot do: check the escrow ciphertext, which is sealed to the offline recovery key, so a caller
   can pass a payload nobody can decrypt (the audit row still names the initiator); and raise the
   `mass-erasure` alert, which is fed in-process by the erasure service, so a burst of calls that
-  bypasses the service is on disk in `audit.audit_log` but pages nobody.
+  bypasses the service is on disk in `audit.audit_log` but pages nobody. Since migration 052 (M-14)
+  it also refuses to tombstone without an escrow record while `auth.erasure_policy.escrow_required`
+  is TRUE (the default; neither app role can change it), and records which account each escrow
+  row was written for in `auth.erasure_escrow_claims`, which `cmd/recover` reads to mark a record
+  `verified`.
 - **It is not a boundary against the owner**, for the reasons AR-14 and AR-15 give.
 - **Guarded against regression.** `TestVaultAppCannotFlipThePrivilegedAccountStateColumns`
   connects as the real roles with the real grants and asserts both halves: the refusals, and that

@@ -1019,6 +1019,11 @@ func TestCacheBackendFallback(t *testing.T) {
 	env := bootEnv(t, stub, addr)
 	env["CACHE_BACKEND"] = "redis"
 	env["REDIS_ADDR"] = "127.0.0.1:" + deadPort(t)
+	// A non-production profile: production has no memory fallback any more
+	// (M-22). Embedded rather than dev because dev forces auto-migration, and
+	// this suite has no schema to migrate against.
+	env["VAULT_PROFILE"] = string(profileEmbedded)
+	env["VAULT_AUTO_MIGRATE"] = "false"
 
 	res := bootAndShutdown(t, vaultRun{env: env}, addr, syscall.SIGTERM, nil)
 	requireExit(t, res, 0, "cache init failed, falling back to per-process memory")
@@ -1340,7 +1345,24 @@ func TestMintSignsWithTheBootSigningKey(t *testing.T) {
 		t.Fatalf("load fixture signing key: %v", err)
 	}
 
-	stub := bootedStub(t)
+	// /mint reads the caller's client row on every request and refuses a
+	// client that is not active (middleware.ActiveClient), so the scripted
+	// database has to hold one. Scopes and redirect URIs are NULL: the token
+	// carries the scope, and nothing on this path reads the row's copy.
+	now := time.Now()
+	stub := startPGStub(t, adminTokenRule("$argon2id$already-provisioned"), pgRule{
+		match: "FROM auth.clients WHERE id = $1",
+		cols: append(textColumns("id", "name", "secret_hash", "role"),
+			pgColumn{name: "scopes", oid: pgOIDTextArray},
+			pgColumn{name: "redirect_uris", oid: pgOIDTextArray},
+			pgColumn{name: "active", oid: pgOIDBool},
+			pgColumn{name: "created_at", oid: pgOIDTimestamptz},
+			pgColumn{name: "updated_at", oid: pgOIDTimestamptz}),
+		rows: [][][]byte{{
+			pgText("beon3-client"), pgText("beon3"), pgText("unused"), pgText("service"),
+			nil, nil, pgBool(true), pgTimestamptz(now), pgTimestamptz(now),
+		}},
+	})
 	addr := freeAddr(t)
 	env := bootEnv(t, stub, addr)
 	origin := env["VAULT_ORIGIN"]
@@ -1364,7 +1386,7 @@ func TestMintSignsWithTheBootSigningKey(t *testing.T) {
 			},
 			ClientID:  "beon3-client",
 			Scopes:    []string{handler.MintScope},
-			TokenType: "Bearer",
+			TokenType: vaultcrypto.TokenTypeClient,
 		}
 		bearer, err := vaultcrypto.SignToken(caller, key, kid)
 		if err != nil {

@@ -24,6 +24,7 @@ func setupAuthMiddleware(t *testing.T) (http.Handler, string) {
 	}))
 
 	tokenStr, err := vaultcrypto.SignToken(vaultcrypto.VaultClaims{
+		TokenType: vaultcrypto.TokenTypeBearer,
 		RegisteredClaims: vjwt.RegisteredClaims{
 			Subject:   "user-123",
 			Issuer:    "test",

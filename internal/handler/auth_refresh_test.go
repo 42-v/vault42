@@ -1329,3 +1329,32 @@ func TestRefresh_LongTokenValue(t *testing.T) {
 		}
 	})
 }
+
+// M-22: in the production profile a pod whose shared cache has never been
+// reached is not ready. A cache lost after startup still only degrades (the
+// test above).
+func TestReadyzCacheNeverReachedIsNotReady_M22(t *testing.T) {
+	deps := &ReadyzDeps{
+		PingDB:        func() error { return nil },
+		CacheRequired: func() error { return errors.New("never reached") },
+		PingCache:     func() error { return errors.New("down") },
+	}
+	rec := httptest.NewRecorder()
+	Readyz(deps)(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503", rec.Code)
+	}
+	var body map[string]string
+	decodeResponse(t, rec, &body)
+	if body["status"] != "not_ready" || body["cache"] != "unavailable" {
+		t.Fatalf("body %v", body)
+	}
+
+	deps.CacheRequired = func() error { return nil }
+	deps.PingCache = func() error { return nil }
+	rec = httptest.NewRecorder()
+	Readyz(deps)(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("connected: status %d, want 200", rec.Code)
+	}
+}

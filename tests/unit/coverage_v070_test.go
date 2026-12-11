@@ -160,7 +160,7 @@ func TestV070_Capabilities_NilProviders(t *testing.T) {
 // --- adminapi: CreateClient ---------------------------------------------
 
 func TestV070_AdminCreateClient_Success(t *testing.T) {
-	rec := runHandler(adminHandlerEnv().CreateClient, http.MethodPost, "/admin/clients", `{"name":"v070-client","role":"viewer"}`)
+	rec := runHandler(adminHandlerEnv().CreateClient, http.MethodPost, "/admin/clients", `{"name":"v070-client","role":"service"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201; body: %s", rec.Code, rec.Body.String())
 	}
@@ -210,9 +210,9 @@ func TestV070_AdminCreateAdmin_InvalidBodiesAreRefused(t *testing.T) {
 // --- adminapi: UpdateConfig ---------------------------------------------
 
 func TestV070_AdminUpdateConfig_Success(t *testing.T) {
-	r := httptest.NewRequest(http.MethodPut, "/admin/config/feature_flag", strings.NewReader(`{"value":"on"}`))
+	r := httptest.NewRequest(http.MethodPut, "/admin/config/ops.feature_flag", strings.NewReader(`{"value":"on"}`))
 	r.Header.Set("Content-Type", "application/json")
-	r.SetPathValue("key", "feature_flag")
+	r.SetPathValue("key", "ops.feature_flag")
 	r = r.WithContext(adminCtx(r.Context()))
 	rec := httptest.NewRecorder()
 	adminHandlerEnv().UpdateConfig(rec, r)

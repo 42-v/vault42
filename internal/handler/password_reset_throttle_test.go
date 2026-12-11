@@ -109,6 +109,11 @@ func TestRedeemingALinkReleasesTheWindowForTheNextOne(t *testing.T) {
 	if err := store.Set(context.Background(), "reset:"+sha256HexForTest("the-token"), "u-1", time.Hour); err != nil {
 		t.Fatal(err)
 	}
+	// And make it the account's current link, as an issue would: a link the
+	// request above superseded is refused before it redeems anything.
+	if err := store.Set(context.Background(), "pwreset_user:u-1", sha256HexForTest("the-token"), time.Hour); err != nil {
+		t.Fatal(err)
+	}
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm",
 		strings.NewReader(`{"token":"the-token","password":"a long enough replacement"}`))

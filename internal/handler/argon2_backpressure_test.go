@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/42-v/vault42/internal/cache"
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/repository"
@@ -212,7 +213,14 @@ func TestPasswordEndpoints_Argon2OverloadFailsClosed(t *testing.T) {
 		resetUsers, &mocks.MockPasswordHistoryRepo{}, &mocks.MockRefreshTokenRepo{},
 		&mocks.MockEmailSender{}, newTestAuditLogger(),
 		&mocks.MockCache{
-			GetFn:          func(context.Context, string) (string, error) { return "user-reset", nil },
+			// The token resolves; the account's current-link key is absent, which
+			// currentResetToken accepts. Anything else would refuse before argon2.
+			GetFn: func(_ context.Context, key string) (string, error) {
+				if strings.HasPrefix(key, "reset:") {
+					return "user-reset", nil
+				}
+				return "", cache.ErrNotFound
+			},
 			GetAndDeleteFn: func(context.Context, string) (string, error) { return "user-reset", nil },
 		},
 		"https://vault.test", "TestVault", "", 15, nil, false,

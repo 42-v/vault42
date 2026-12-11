@@ -34,6 +34,7 @@ import (
 	"github.com/42-v/vault42/internal/middleware"
 	"github.com/42-v/vault42/internal/oauth2"
 	"github.com/42-v/vault42/internal/repository"
+	"github.com/42-v/vault42/internal/revocation"
 	"github.com/42-v/vault42/internal/service"
 )
 
@@ -63,6 +64,11 @@ type Deps struct {
 	// location data about a person, the erasure cascade. The auth service takes it
 	// directly from main; erasure needs it here.
 	LoginCountries repository.LoginCountryRepository
+
+	// MFALockouts is the durable second-factor failure count (migration 047).
+	// As with LoginCountries, the auth service takes it directly from main and
+	// the erasure cascade needs it here.
+	MFALockouts repository.MFALockoutRepository
 
 	// ServiceDocs backs the service-scoped JSON document store. Nil unless
 	// VAULT_SVCDOC_ENABLED, in which case the routes are not mounted at all.
@@ -380,6 +386,11 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	userHandler := handler.NewUserHandler(d.Users, d.Devices, d.Tokens, d.MFASvc)
 	passwordHandler := handler.NewPasswordHandler(d.Users, d.PwHistory, d.Tokens, d.EmailSender, d.AuditLog, d.Cache, cfg.Origin, cfg.AppName, d.Pepper, cfg.PasswordMinLength, d.HIBP, d.HIBPEnabled)
 	passwordHandler.SetMailer(d.Mailer) // share the white-label mailer (nil is ignored)
+	// The reset and change paths reach second-factor state through the auth
+	// service: the durable lock a reset lifts, a pending TOTP setup both discard.
+	passwordHandler.SetAuthService(d.AuthSvc)
+	// A password reset disconnects the account's external sign-in methods.
+	passwordHandler.SetSocialAccounts(d.Social)
 	totpHandler := handler.NewTOTPHandler(d.TOTP, d.MasterKey, cfg.Origin, d.Cache, d.AuthSvc, secureCookies)
 	// Initialize WebAuthn
 	var webauthnHandler *handler.WebAuthnHandler
@@ -403,6 +414,7 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	webauthnHandler.SetAuditLog(d.AuditLog)
 	backupCodeHandler.SetAuditLog(d.AuditLog)
 	userHandler.SetAuditLog(d.AuditLog)
+	userHandler.SetCache(d.Cache)
 	mfaHandler := handler.NewMFAHandler(d.MFASvc)
 	clientHandler := handler.NewClientHandler(d.Clients, d.TokenSvc, d.AuditLog)
 	var wellKnownHandler *handler.WellKnownHandler
@@ -420,13 +432,23 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	// unconditionally and the flag changed nothing; with issuance now binding
 	// cnf.jkt, refusing the scheme would make a bound token unusable.
 	dpopScheme := middleware.WithDPoPScheme(cfg.DPoPEnabled)
-	var authMw, challengeMw func(http.Handler) http.Handler
+	//
+	// Three middlewares, one per kind of credential, and a route takes exactly
+	// one. authMw accepts an end-user access token and is what every /user and
+	// /auth route below uses. clientMw accepts a client-credentials token and is
+	// what the service routes use: /kms/unwrap, /mint and /service/documents.
+	// Neither accepts the other's token. They were one middleware, and a service
+	// credential was then a valid credential on every user route, with only "no
+	// user row has this id" between it and an account.
+	var authMw, challengeMw, clientMw func(http.Handler) http.Handler
 	if d.KeyStore != nil {
 		authMw = middleware.AuthDynamic(d.KeyStore.KeyProvider(), cfg.Origin, cfg.Origin, dpopScheme)
 		challengeMw = middleware.AuthChallengeDynamic(d.KeyStore.KeyProvider(), cfg.Origin, cfg.Origin, dpopScheme)
+		clientMw = middleware.AuthClientDynamic(d.KeyStore.KeyProvider(), cfg.Origin, cfg.Origin, dpopScheme)
 	} else {
 		authMw = middleware.Auth(d.Keys, cfg.Origin, cfg.Origin, dpopScheme)
 		challengeMw = middleware.AuthChallenge(d.Keys, cfg.Origin, cfg.Origin, dpopScheme)
+		clientMw = middleware.AuthClient(d.Keys, cfg.Origin, cfg.Origin, dpopScheme)
 	}
 	fingerprintMw := middleware.Fingerprint(false)
 
@@ -447,7 +469,26 @@ func (s *Server) setupRoutes() *http.ServeMux {
 		return h
 	}
 
-	// Wrap handler with auth + fingerprint.
+	// acctMw refuses a token whose account may no longer use it: the subject is
+	// not an account at all (a client-credentials token), or is erased, banned,
+	// disabled or locked, or signed out, changed its password or was sanctioned
+	// after the token was issued. See middleware.ActiveAccount. Every route that
+	// acts for a user runs one of the two, and
+	// tests/spec/account_state_gate_test.go fails the build when one does not.
+	//
+	// acctMw reads through the cache: one GET per request, one query per account
+	// per revocation.CacheTTL. A revocation the web server makes itself deletes
+	// the entry and is seen on the next request. One the admin gateway makes is
+	// seen when the entry expires, and acctFreshMw is for the routes where that
+	// is too long and whose volume something else already bounds: second-factor
+	// verification, the step-up routes and the destructive ones.
+	freshAccount := revocation.FreshAccount(d.Users)
+	acctMw := middleware.ActiveAccount(revocation.CachedAccount(d.Cache, freshAccount))
+	acctFreshMw := middleware.ActiveAccount(freshAccount)
+
+	// Wrap handler with auth + fingerprint + account state. The cheap checks
+	// run first, so a token replayed from the wrong place is refused before it
+	// costs a lookup.
 	//
 	// dpopWrap goes INSIDE authMw on every authenticated route, not just on the
 	// two oracles. The sender-constraint check reads cnf.jkt off the resolved
@@ -455,17 +496,26 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	// bearer token — and one such route is enough to make the binding decorative,
 	// because a stolen token is simply replayed there instead.
 	authed := func(h http.HandlerFunc) http.Handler {
-		return authMw(fingerprintMw(dpopWrap(h)))
+		return authMw(fingerprintMw(dpopWrap(acctMw(h))))
 	}
-	// Sensitive endpoints require auth + recent password confirmation
+	// Sensitive endpoints require auth + recent password confirmation. Uncached
+	// (acctFreshMw): the step-up window is what a copied token is worth most
+	// for, and none of these is a hot path.
 	confirmed := func(h http.HandlerFunc) http.Handler {
-		return authMw(fingerprintMw(dpopWrap(confirmMw(h))))
+		return authMw(fingerprintMw(dpopWrap(acctFreshMw(confirmMw(h)))))
 	}
 	// liveMw refuses a write whose subject has since been erased. The account
 	// state lives in the database and the access token does not carry it, so a
 	// token minted before DELETE /user/account keeps working for the rest of its
 	// TTL; see middleware.LiveAccount for why that is a write-path concern and
 	// not something Auth should be doing on every read.
+	//
+	// isLive is the erasure question alone; the identity and blob services ask
+	// it before a write lands. liveMw, on routes, also refuses a banned,
+	// disabled or operator-locked subject. Those states are set by the admin
+	// gateway, which cannot reach this process's cache, so acctMw alone would let
+	// a sanctioned account keep writing until its cache entry expired. This read
+	// is uncached and already being paid for.
 	isLive := func(ctx context.Context, userID string) (bool, error) {
 		// The error is returned beside the verdict rather than branched on:
 		// LiveAccount refuses on either, so a lookup that failed and a lookup
@@ -473,25 +523,48 @@ func (s *Server) setupRoutes() *http.ServeMux {
 		u, err := d.Users.GetByID(ctx, userID)
 		return u != nil && !u.Deleted, err
 	}
-	liveMw := middleware.LiveAccount(isLive)
+	liveMw := middleware.LiveAccount(func(ctx context.Context, userID string) (bool, error) {
+		u, err := d.Users.GetByID(ctx, userID)
+		if u == nil || u.Deleted || u.Banned || u.Disabled {
+			return false, err
+		}
+		return u.LockedUntil == nil || !time.Now().Before(*u.LockedUntil), err
+	})
 	// authedWrite and confirmedWrite are authed and confirmed with that check in
 	// front of the handler. A route that can put personal data back onto a
 	// tombstoned row uses these; a read-only route does not pay for the lookup.
 	// tests/spec/erasure_write_guard_test.go fails the build when a route that
 	// writes personal data is wired with the plain wrapper instead.
 	authedWrite := func(h http.HandlerFunc) http.Handler {
-		return authMw(fingerprintMw(dpopWrap(liveMw(h))))
+		return authMw(fingerprintMw(dpopWrap(acctMw(liveMw(h)))))
 	}
+	// confirmedWrite reads the row, like confirmed: these are the factor
+	// enrolment routes, where a copied token with a step-up window plants an
+	// authenticator, and an admin-plane revoke-all or forced reset stamps the
+	// row without reaching this cache, so the cached check left them open for
+	// up to revocation.CacheTTL (R5-AUTH-2).
 	confirmedWrite := func(h http.HandlerFunc) http.Handler {
-		return authMw(fingerprintMw(dpopWrap(confirmMw(liveMw(h)))))
+		return authMw(fingerprintMw(dpopWrap(acctFreshMw(confirmMw(liveMw(h))))))
 	}
 	// 2FA verify endpoints accept challenge tokens (+ DPoP when enabled). They also
 	// accept an access token, so one minted before an erasure reaches them, and
 	// email-otp/resend would mint a code and send mail for the tombstone. Hence
-	// liveMw here as well, at one extra read per verify.
+	// liveMw here as well, at one extra read per verify. The account check is the
+	// uncached one: this is where a challenge minted before a password change, a
+	// reset or a sign-out-everywhere is refused, and the routes are limited to a
+	// handful of requests per subject.
 	authedChallenge := func(h http.HandlerFunc) http.Handler {
-		return challengeMw(fingerprintMw(dpopWrap(liveMw(h))))
+		return challengeMw(fingerprintMw(dpopWrap(acctFreshMw(liveMw(h)))))
 	}
+
+	// activeClientMw and activeClientFreshMw are the same question asked of a
+	// client-credentials token: is the client it names still active. Revoking a
+	// client stopped POST /client/token and nothing else, so the token it
+	// already held kept minting, unwrapping and reading documents for the rest
+	// of its lifetime. See middleware.ActiveClient.
+	freshClient := revocation.FreshClient(d.Clients)
+	activeClientMw := middleware.ActiveClient(revocation.CachedClient(d.Cache, freshClient))
+	activeClientFreshMw := middleware.ActiveClient(freshClient)
 
 	// Rate limiting middleware factories
 	rlEnabled := cfg.RateLimitEnabled
@@ -518,7 +591,8 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	// Its own bucket, not passwordResetRL's. The token is 256 bits, so no guessing
 	// budget depends on this; sharing one meant three junk confirms from a NAT denied
 	// reset to everyone behind it for an hour, and that a user whose link had just
-	// been spent by a refused password could not ask for another.
+	// been spent by a refused password could not ask for another. The count still
+	// bounds the Argon2 work a confirm does.
 	passwordResetConfirmRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
 		Name: "pwresetconfirm", Limit: 10, Window: time.Hour, KeyFunc: middleware.IPRateLimitKey, FailClosed: true, Weight: vpnScrutiny,
 	}, rlEnabled)
@@ -554,7 +628,7 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	// The challenge chain with the subject-keyed limiter inside it. Declared
 	// here rather than beside authedChallenge because it closes over both.
 	challengeLimited := func(h http.HandlerFunc) http.Handler {
-		return totpRL(challengeMw(fingerprintMw(dpopWrap(totpSubjectRL(liveMw(h))))))
+		return totpRL(challengeMw(fingerprintMw(dpopWrap(acctFreshMw(totpSubjectRL(liveMw(h)))))))
 	}
 	verifyEmailRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
 		Name: "verifyemail", Limit: 10, Window: time.Hour, KeyFunc: middleware.IPRateLimitKey,
@@ -635,6 +709,8 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	// OAuth2 (public redirects)
 	if len(d.OAuthProviders) > 0 {
 		oauthHandler := handler.NewOAuthHandler(d.OAuthProviders, d.HMACSecret, d.Cache, cfg.Origin, d.Users, d.Social, d.Tokens, d.AuthSvc, d.TokenSvc, d.MFASvc, d.AuditLog, secureCookies)
+		oauthHandler.SetMailer(d.Mailer)
+		oauthHandler.SetAllowedEmailDomains(cfg.OAuthAllowedEmailDomains())
 		oauthExchangeRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
 			Name: "oauthexchange", Limit: 10, Window: time.Minute, KeyFunc: middleware.IPRateLimitKey,
 		}, rlEnabled)
@@ -661,11 +737,16 @@ func (s *Server) setupRoutes() *http.ServeMux {
 		mux.Handle("GET /auth/oauth2/authorize", authorizeRL(http.HandlerFunc(oauthHandler.Authorize)))
 		mux.Handle("GET /auth/oauth2/callback/{provider}", oauthCallbackRL(http.HandlerFunc(oauthHandler.Callback)))
 		mux.Handle("POST /auth/oauth2/exchange", oauthExchangeRL(http.HandlerFunc(oauthHandler.Exchange)))
+		// The link a callback mails to the owner of an existing account. It is
+		// opened from a mail client, so it is a GET; it shares the callback's
+		// budget because it is the second half of the same flow and, like the
+		// callback, does nothing without a cookie the caller cannot forge.
+		mux.Handle("GET /auth/oauth2/link/confirm", oauthCallbackRL(http.HandlerFunc(oauthHandler.ConfirmLink)))
 	}
 
 	// ===== Authenticated endpoints =====
 	mux.Handle("POST /auth/logout", authed(authHandler.Logout))
-	mux.Handle("POST /auth/confirm", authMw(fingerprintMw(dpopWrap(confirmRL(http.HandlerFunc(authHandler.ConfirmPassword))))))
+	mux.Handle("POST /auth/confirm", authMw(fingerprintMw(dpopWrap(acctFreshMw(confirmRL(http.HandlerFunc(authHandler.ConfirmPassword)))))))
 
 	// User profile & sessions
 	mux.Handle("GET /user/profile", authed(userHandler.Profile))
@@ -689,12 +770,25 @@ func (s *Server) setupRoutes() *http.ServeMux {
 		)
 		erasureSvc.SetServiceDocs(d.ServiceDocs)
 		erasureSvc.SetLoginCountries(d.LoginCountries)
-		accountHandler := handler.NewAccountHandler(erasureSvc, d.Users, d.AuditLog, d.Pepper)
-		mux.Handle("DELETE /user/account", authMw(fingerprintMw(dpopWrap(accountDeleteRL(http.HandlerFunc(accountHandler.Delete))))))
+		erasureSvc.SetMFALockouts(d.MFALockouts)
+		accountHandler := handler.NewAccountHandler(erasureSvc, d.Users, d.AuditLog, d.Pepper, d.Cache)
+		// The most destructive route a user has was the one destructive route
+		// with no step-up: a token and a password guess were enough, and the only
+		// bound on the guessing was accountDeleteRL, three an hour per source
+		// address with nothing per account. It now takes what DELETE
+		// /user/identity and the blob deletes take -- an open step-up window
+		// (confirmMw) and the fail-closed per-account confirmRL -- and the handler
+		// counts wrong passwords against POST /auth/confirm's lockout.
+		//
+		// The account check is the uncached one, and it admits a tombstoned
+		// account, which no other route does: re-running an interrupted erasure
+		// is the documented way to finish it. See middleware.LiveAccount.
+		acctErasableMw := middleware.ActiveAccount(freshAccount, middleware.AllowErasedAccount())
+		mux.Handle("DELETE /user/account", authMw(fingerprintMw(dpopWrap(acctErasableMw(confirmMw(accountDeleteRL(confirmRL(http.HandlerFunc(accountHandler.Delete)))))))))
 	}
 
 	// Password change (authenticated, rate limited, already requires current password)
-	mux.Handle("POST /user/password", authMw(fingerprintMw(dpopWrap(confirmRL(liveMw(http.HandlerFunc(passwordHandler.ChangePassword)))))))
+	mux.Handle("POST /user/password", authMw(fingerprintMw(dpopWrap(acctFreshMw(confirmRL(liveMw(http.HandlerFunc(passwordHandler.ChangePassword))))))))
 
 	// 2FA — Status
 	mux.Handle("GET /auth/2fa/status", authed(mfaHandler.Status))
@@ -755,7 +849,7 @@ func (s *Server) setupRoutes() *http.ServeMux {
 		}, rlEnabled)
 		mux.Handle("GET /user/identity", identityReadRL(authed(identityHandler.Get)))
 		mux.Handle("PUT /user/identity", identityWriteRL(authedWrite(identityHandler.Put)))
-		mux.Handle("DELETE /user/identity", authMw(fingerprintMw(dpopWrap(confirmMw(confirmRL(http.HandlerFunc(identityHandler.Delete)))))))
+		mux.Handle("DELETE /user/identity", authMw(fingerprintMw(dpopWrap(acctFreshMw(confirmMw(confirmRL(http.HandlerFunc(identityHandler.Delete))))))))
 		// Withdrawal must be no harder than granting (Art. 7(3)), so this carries
 		// the read rate limit and no confirmation step — unlike identity deletion.
 		mux.Handle("POST /user/marketing/unsubscribe", identityReadRL(authedWrite(identityHandler.Unsubscribe)))
@@ -780,10 +874,10 @@ func (s *Server) setupRoutes() *http.ServeMux {
 		mux.Handle("POST /user/blobs", blobUploadRL(authedWrite(blobHandler.Upload)))
 		mux.Handle("GET /user/blobs", blobReadRL(authed(blobHandler.List)))
 		mux.Handle("GET /user/blobs/{id}", blobReadRL(authed(blobHandler.Download)))
-		mux.Handle("DELETE /user/blobs/{id}", authMw(fingerprintMw(dpopWrap(confirmMw(confirmRL(http.HandlerFunc(blobHandler.Delete)))))))
+		mux.Handle("DELETE /user/blobs/{id}", authMw(fingerprintMw(dpopWrap(acctFreshMw(confirmMw(confirmRL(http.HandlerFunc(blobHandler.Delete))))))))
 		mux.Handle("PUT /user/blobs/named/{name}", blobUploadRL(authedWrite(blobHandler.UploadNamed)))
 		mux.Handle("GET /user/blobs/named/{name}", blobReadRL(authed(blobHandler.DownloadNamed)))
-		mux.Handle("DELETE /user/blobs/named/{name}", authMw(fingerprintMw(dpopWrap(confirmMw(confirmRL(http.HandlerFunc(blobHandler.DeleteNamed)))))))
+		mux.Handle("DELETE /user/blobs/named/{name}", authMw(fingerprintMw(dpopWrap(acctFreshMw(confirmMw(confirmRL(http.HandlerFunc(blobHandler.DeleteNamed))))))))
 	}
 
 	// Service-scoped JSON document store. Off by default: unlike blobs this is new
@@ -813,26 +907,33 @@ func (s *Server) setupRoutes() *http.ServeMux {
 		// releases only what the caller itself wrote, and a cache blip must not take
 		// profile reads down across every consuming service.
 		//
-		// The limiter has to sit INSIDE authMw. ClientRateLimitKey reads the client
-		// id out of the request's claims, and claims are put there by authMw, so a
+		// The limiter has to sit INSIDE clientMw. ClientRateLimitKey reads the client
+		// id out of the request's claims, and claims are put there by clientMw, so a
 		// limiter mounted outside it saw a nil context every time and silently fell
 		// back to the IP bucket this comment exists to avoid. That is the failure
 		// mode where the configuration reads correctly and does nothing.
 		//
-		// An unauthenticated request is therefore rejected by authMw before it
+		// An unauthenticated request is therefore rejected by clientMw before it
 		// reaches this bucket, which is the right order anyway: refusing a bad token
 		// is cheap, and what needs bounding is the authenticated work behind it.
+		// So is an end-user token, which matters for the key: clientMw admits only
+		// token_type "client", so the client id the bucket is named after is always
+		// the caller's own and never one a user chose at login.
 		svcDocWriteRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
 			Name: "svcdocwrite", Limit: 60, Window: time.Minute, KeyFunc: handler.ClientRateLimitKey,
 		}, rlEnabled)
 		svcDocReadRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
 			Name: "svcdocread", Limit: 300, Window: time.Minute, KeyFunc: handler.ClientRateLimitKey,
 		}, rlEnabled)
+		// activeClientMw after the scope gate: see middleware.ActiveClient. The cached
+		// lookup, because these are the hot client routes (300 reads a minute per
+		// client) and what a revoked client reaches here for up to
+		// revocation.CacheTTL is the documents it wrote itself.
 		docWrite := func(h http.HandlerFunc) http.Handler {
-			return authMw(svcDocWriteRL(middleware.RequireScope("svcdoc:write")(dpopWrap(h))))
+			return clientMw(svcDocWriteRL(middleware.RequireScope("svcdoc:write")(activeClientMw(dpopWrap(h)))))
 		}
 		docRead := func(h http.HandlerFunc) http.Handler {
-			return authMw(svcDocReadRL(middleware.RequireScope("svcdoc:read")(dpopWrap(h))))
+			return clientMw(svcDocReadRL(middleware.RequireScope("svcdoc:read")(activeClientMw(dpopWrap(h)))))
 		}
 		mux.Handle("PUT /service/documents/{subject}/{key}", docWrite(svcDocHandler.Put))
 		mux.Handle("GET /service/documents/{subject}/{key}", docRead(svcDocHandler.Get))
@@ -855,7 +956,7 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	// stored OAuth tokens without erasing the whole account.
 	socialHandler := handler.NewSocialHandler(d.Social, d.AuditLog)
 	mux.Handle("GET /user/social", authed(socialHandler.List))
-	mux.Handle("DELETE /user/social/{id}", authMw(fingerprintMw(dpopWrap(confirmRL(http.HandlerFunc(socialHandler.Unlink))))))
+	mux.Handle("DELETE /user/social/{id}", authMw(fingerprintMw(dpopWrap(acctFreshMw(confirmRL(http.HandlerFunc(socialHandler.Unlink)))))))
 
 	// KMS envelope-unwrap oracle (POST /kms/unwrap) — only mounted when a KMS
 	// root key is configured. Requires an authenticated client-credential token
@@ -866,7 +967,7 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	// in-memory fallback cannot multiply the effective limit across replicas and
 	// widen the release rate under a Redis failure (audit L4).
 	//
-	// dpopWrap is applied INSIDE authMw+RequireScope so the DPoP middleware sees
+	// dpopWrap is applied INSIDE clientMw+RequireScope so the DPoP middleware sees
 	// the resolved client claims. What that buys depends on the token presented:
 	// a client-credentials token minted at POST /client/token with a proof carries
 	// cnf.jkt, and the thumbprint comparison in middleware.DPoP then refuses it to
@@ -879,7 +980,7 @@ func (s *Server) setupRoutes() *http.ServeMux {
 		kmsUnwrapRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
 			Name: "kmsunwrap", Limit: 30, Window: time.Minute, KeyFunc: middleware.IPRateLimitKey, FailClosed: true,
 		}, rlEnabled)
-		// Inside authMw, but not for the reason mint and svcDoc are: those two
+		// Inside clientMw, but not for the reason mint and svcDoc are: those two
 		// have no choice, because ClientRateLimitKey reads a client id from
 		// claims that do not exist until auth has run. This limiter is IP-keyed
 		// and would work in either position. It sits inside because it is
@@ -890,7 +991,11 @@ func (s *Server) setupRoutes() *http.ServeMux {
 		// same defect shape as the DPoP replay entry written for tokens it could
 		// not protect. Refusing a bad token is cheap; what needs bounding is the
 		// authenticated key-release work behind it.
-		mux.Handle("POST /kms/unwrap", authMw(kmsUnwrapRL(middleware.RequireScope("kms:unwrap")(dpopWrap(http.HandlerFunc(kmsHandler.Unwrap))))))
+		//
+		// activeClientFreshMw reads the client row on every request, uncached. This is
+		// thirty requests a minute at most, each one releases a data-root key, and
+		// revoking the client is how an operator stops that.
+		mux.Handle("POST /kms/unwrap", clientMw(kmsUnwrapRL(middleware.RequireScope("kms:unwrap")(activeClientFreshMw(dpopWrap(http.HandlerFunc(kmsHandler.Unwrap)))))))
 	}
 
 	// Subject-assertion signing oracle (POST /mint). Not mounted at all unless
@@ -903,9 +1008,9 @@ func (s *Server) setupRoutes() *http.ServeMux {
 		mintRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
 			Name: "mint", Limit: 60, Window: time.Minute, KeyFunc: handler.ClientRateLimitKey, FailClosed: true,
 		}, rlEnabled)
-		// Inside authMw for the same reason as the document routes: mintRL is keyed
+		// Inside clientMw for the same reason as the document routes: mintRL is keyed
 		// by client and the claims that carry the client id do not exist until
-		// authMw has run.
+		// clientMw has run.
 		//
 		// The scope gate audits its refusals. A request refused here never
 		// reaches MintHandler.Mint, so the handler's own audit call cannot see
@@ -914,7 +1019,12 @@ func (s *Server) setupRoutes() *http.ServeMux {
 		// score the same because the score is a property of token_minted now,
 		// not of the branch that wrote the row.
 		mintRefusal := middleware.WithScopeRefusalAudit(d.AuditLog, audit.TokenMinted)
-		mux.Handle("POST /mint", authMw(mintRL(middleware.RequireScope(handler.MintScope, mintRefusal)(dpopWrap(http.HandlerFunc(mintHandler.Mint))))))
+		//
+		// The client gate is the uncached one, as on /kms/unwrap, and it audits
+		// through the same option: a revoked client still asking for signatures
+		// is refused in front of the handler too.
+		mintClientMw := middleware.ActiveClient(freshClient, mintRefusal)
+		mux.Handle("POST /mint", clientMw(mintRL(middleware.RequireScope(handler.MintScope, mintRefusal)(mintClientMw(dpopWrap(http.HandlerFunc(mintHandler.Mint)))))))
 	}
 
 	// Embedded frontend (SPA catch-all) — off by default, enabled via VAULT_SERVE_FRONTEND or honeypot profile

@@ -462,7 +462,7 @@ func TestEmailOTPVerify_Success(t *testing.T) {
 
 	mockCache := &mocks.MockCache{
 		GetAndDeleteFn: func(ctx context.Context, key string) (string, error) {
-			if key == "email_otp:user-1" {
+			if key == "email_otp:user-1:chal-1" {
 				return sig, nil
 			}
 			return "", cache.ErrNotFound
@@ -485,7 +485,7 @@ func TestEmailOTPVerify_Success(t *testing.T) {
 
 	body := jsonBody(t, map[string]string{"code": code})
 	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/email-otp/verify", body)
-	req = setAuthContext(req, "user-1")
+	req = setAuthContextWithJTI(req, "user-1", "chal-1")
 	rec := httptest.NewRecorder()
 
 	h.Verify(rec, req)

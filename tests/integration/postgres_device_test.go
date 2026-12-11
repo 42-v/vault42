@@ -182,7 +182,7 @@ func TestPostgresDeviceRepo(t *testing.T) {
 		if err := repo.Create(ctx, d); err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		if err := repo.UpdateLastSeen(ctx, d.ID, "10.0.0.99"); err != nil {
+		if err := repo.UpdateLastSeen(ctx, d.ID, d.UserID, "10.0.0.99"); err != nil {
 			t.Fatalf("UpdateLastSeen: %v", err)
 		}
 		got, err := repo.GetByID(ctx, d.ID)
@@ -202,7 +202,7 @@ func TestPostgresDeviceRepo(t *testing.T) {
 		if err := repo.Create(ctx, d); err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		if err := repo.UpdateFriendlyName(ctx, d.ID, "My Laptop"); err != nil {
+		if err := repo.UpdateFriendlyName(ctx, d.ID, d.UserID, "My Laptop"); err != nil {
 			t.Fatalf("UpdateFriendlyName: %v", err)
 		}
 		got, err := repo.GetByID(ctx, d.ID)
@@ -220,7 +220,7 @@ func TestPostgresDeviceRepo(t *testing.T) {
 			t.Fatalf("Create: %v", err)
 		}
 		trustUntil := time.Now().UTC().Add(30 * 24 * time.Hour).Truncate(time.Microsecond)
-		if err := repo.Trust(ctx, d.ID, trustUntil); err != nil {
+		if err := repo.Trust(ctx, d.ID, d.UserID, trustUntil); err != nil {
 			t.Fatalf("Trust: %v", err)
 		}
 		got, err := repo.GetByID(ctx, d.ID)

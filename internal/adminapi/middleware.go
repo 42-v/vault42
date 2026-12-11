@@ -132,9 +132,9 @@ func SessionAuth(sessions repository.AdminSessionRepository, admins repository.A
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// reject records an admin_session_rejected audit event naming the
 			// reason (when a logger is wired) and answers 401. It covers the
-			// token and session validity failures only; the account_locked and
-			// 2fa_required policy gates below apply to an already-valid session
-			// and keep their own handling.
+			// token and session validity failures only; the 2fa_required
+			// policy gate below applies to an already-valid session and keeps
+			// its own handling.
 			// actorID is the admin the looked-up session belongs to, or empty
 			// when the token never resolved to a row. A canceled request
 			// context must not erase the row: the client that is probing can
@@ -249,6 +249,53 @@ func RBACCheck(perm rbac.Permission, auditLog *audit.Logger) func(http.Handler) 
 				return
 			}
 
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// RecordMutation makes the state-changing admin routes fail closed on the
+// audit trail: it writes an admin_request entry before the handler runs and
+// refuses the request with 503 audit_unavailable when the entry does not land.
+//
+// Every handler behind it writes its own event, after the change, and discards
+// the error. That order cannot fail closed -- by the time the store declines
+// the row the key is rotated or the super_admin exists -- and it is how an
+// admin could act with no trail at all. A row written first can refuse the
+// action, so this is the one that is required (audit.Required: synchronous in
+// either logger mode). The handler's event stays best-effort and stays the
+// detailed one; if it is lost the failure is logged and counted, and this row
+// still says who called what, from where.
+//
+// Safe methods pass straight through: a read changes nothing, and a row per
+// page load would bury the trail. It sits inside SessionAuth and RBACCheck, so
+// the admin is known and a refusal -- which those two record themselves --
+// never reaches it. auditLog may be nil, as it may for its neighbours, in
+// which case nothing is recorded and nothing is refused; the wired gateway
+// always supplies one.
+func RecordMutation(auditLog *audit.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if auditLog == nil || r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+				next.ServeHTTP(w, r)
+				return
+			}
+			meta := map[string]interface{}{
+				"method": r.Method,
+				"path":   r.URL.Path,
+			}
+			adminID := ""
+			if admin := GetAdmin(r.Context()); admin != nil {
+				adminID = admin.ID
+				meta["role"] = admin.Role
+			}
+			// Detached for the reason reject above gives: the caller can drop
+			// the connection, and that must not be a way to skip the row and
+			// race the handler.
+			if err := auditLog.Log(audit.Required(context.WithoutCancel(r.Context())), audit.AdminRequest, adminID, "", r.RemoteAddr, r.UserAgent(), "", "", meta); err != nil {
+				httputil.WriteError(w, http.StatusServiceUnavailable, "audit_unavailable")
+				return
+			}
 			next.ServeHTTP(w, r)
 		})
 	}

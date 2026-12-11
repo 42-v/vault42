@@ -113,7 +113,7 @@ func TestOAuthChallengeWithNoFactorAndNoMailerNamesNone(t *testing.T) {
 	mfaSvc := service.NewMFAService(&mocks.MockTOTPRepo{}, &mocks.MockWebAuthnRepo{}, &mocks.MockBackupCodeRepo{}, true)
 	h := newTestOAuthHandler(t, map[string]oauth2.Provider{"google": &mockProvider{name: "google"}}, withMFA(mfaSvc))
 	h.authSvc = nil
-	if got := h.federatedChallengeMethods(context.Background(), "mfa-user-789", "mfa@example.test"); got != nil {
+	if got := h.federatedChallengeMethods(context.Background(), "mfa-user-789", "mfa@example.test", "challenge-1"); got != nil {
 		t.Errorf("methods = %v, want none when no code can be sent", got)
 	}
 }

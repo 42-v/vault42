@@ -108,3 +108,52 @@ func TestDeleteAccount_UnserializableEscrowPayloadFailsClosed(t *testing.T) {
 		t.Error("the address was scrubbed with nothing escrowed to recover it")
 	}
 }
+
+// M-14: the database tombstones an account only with an escrow record for that
+// erasure (migration 052), and since 1.2.0 the erasure function writes that
+// record itself, in the tombstone's transaction (migration 046). So the scrub
+// must carry the sealed escrow, and nothing may append it separately. A scrub
+// sent without it would be refused in production while every fake here stayed
+// green; with no recovery key there is no escrow and the database's policy
+// decides.
+func TestDeleteAccountPassesTheEscrowIDToTheScrub_M14(t *testing.T) {
+	priv, err := vaultcrypto.GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatalf("GenerateRSAKeyPair: %v", err)
+	}
+	for _, withKey := range []bool{true, false} {
+		m := newErasureMocks()
+		appended := false
+		var scrubbedWith *model.AccountRecovery
+		scrubbed := false
+		m.recovery.AppendFn = func(context.Context, *model.AccountRecovery) error {
+			appended = true
+			return nil
+		}
+		m.users.SoftDeleteScrubFn = func(_ context.Context, _, _ string, rec repository.ErasureRecord) error {
+			scrubbed = true
+			scrubbedWith = rec.Escrow
+			return nil
+		}
+		pub := &priv.PublicKey
+		if !withKey {
+			pub = nil
+		}
+		svc := newErasureService(t, pub, m)
+		if err := svc.DeleteAccount(context.Background(), "u-1", "self", "user_request"); err != nil {
+			t.Fatalf("withKey=%v: DeleteAccount: %v", withKey, err)
+		}
+		if !scrubbed {
+			t.Fatalf("withKey=%v: no scrub", withKey)
+		}
+		if appended {
+			t.Fatalf("withKey=%v: the escrow was appended outside the erasure's transaction", withKey)
+		}
+		if withKey && (scrubbedWith == nil || scrubbedWith.ID == "" || len(scrubbedWith.Payload) == 0) {
+			t.Fatalf("scrub got escrow %+v, want the sealed record with its id", scrubbedWith)
+		}
+		if !withKey && scrubbedWith != nil {
+			t.Fatalf("no key: scrub got escrow %+v, want none", scrubbedWith)
+		}
+	}
+}

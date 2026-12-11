@@ -9,9 +9,9 @@ package attack
 // "without this the store would silently retain data across an erasure that
 // reported success."
 //
-// The self-service path wires it: internal/server/server.go:397 calls
+// The self-service path wires it: internal/server/server.go:408 calls
 // erasureSvc.SetServiceDocs(d.ServiceDocs). The admin gateway does NOT:
-// cmd/admin-gateway/main.go:201 constructs NewErasureService and never calls
+// cmd/admin-gateway/main.go:213 constructs NewErasureService and never calls
 // SetServiceDocs, and admin-gateway/main.go never even constructs a
 // ServiceDocumentRepo, so DELETE /admin/users/{id} (handler.DeleteUser ->
 // ErasureService.DeleteAccount) runs the cascade with svcDocs nil.
@@ -124,7 +124,7 @@ func TestAdminErasureLeavesServiceDocumentsBehind(t *testing.T) {
 }
 
 // atkDBNewErasureLikeAdminGateway builds the ErasureService with the same
-// positional arguments cmd/admin-gateway/main.go:201 passes. Kept in one place so
+// positional arguments cmd/admin-gateway/main.go:213 passes. Kept in one place so
 // the parallel to the real wiring is auditable.
 func atkDBNewErasureLikeAdminGateway(db *postgres.DB) *service.ErasureService {
 	var recoveryPub *rsa.PublicKey // nil: escrow disabled, not exercised here

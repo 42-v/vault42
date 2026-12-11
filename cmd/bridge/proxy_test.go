@@ -181,6 +181,19 @@ func (f *fixture) do(t *testing.T, req *http.Request) *http.Response {
 	return resp
 }
 
+// postDecoy submits a decoy's login form, which is what flags a caller at once.
+// Fetching the page no longer does (R2-BRG-1).
+func (f *fixture) postDecoy(t *testing.T, path string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, f.front.URL+path, strings.NewReader("log=admin&pwd=x"))
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("User-Agent", benignUA)
+	resp := f.do(t, req)
+	resp.Body.Close()
+}
+
 // get is the common case: a plain GET whose body is read and closed.
 func (f *fixture) get(t *testing.T, path string) (*http.Response, string) {
 	t.Helper()
@@ -293,8 +306,10 @@ func TestNewBridgeWiresLoginInspection(t *testing.T) {
 	if f.bridge.realProxy.ModifyResponse == nil {
 		t.Error("realProxy has no ModifyResponse, so login failures cannot be scored")
 	}
-	if f.bridge.honeypotProxy.ModifyResponse != nil {
-		t.Error("honeypotProxy has a ModifyResponse hook, which would score traffic that is already flagged")
+	// The honeypot's hook only marks its responses no-store (R4-PROXY-1); it
+	// must not be the login inspection.
+	if f.bridge.honeypotProxy.ModifyResponse == nil {
+		t.Error("honeypotProxy has no ModifyResponse, so a honeypot response can carry a public Cache-Control")
 	}
 	if f.bridge.webhook != nil {
 		t.Error("an empty BRIDGE_WEBHOOK_URL produced a non-nil sender")
@@ -1519,7 +1534,7 @@ func TestBridgeScoreAccumulatesUntilTheThreshold(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewRequest: %v", err)
 		}
-		req.Header.Set("User-Agent", "curl/8.5.0")
+		req.Header.Set("User-Agent", "sqlmap/1.8")
 
 		resp := f.do(t, req)
 		body, err := io.ReadAll(resp.Body)
@@ -2025,6 +2040,13 @@ func TestBridgeDecoyPathsAreServedLocally(t *testing.T) {
 		t.Errorf("a decoy path was proxied: real=%d honeypot=%d", f.real.count(), f.honeypot.count())
 	}
 
+	// Fetching the page is not enough to flag (R2-BRG-1); submitting its
+	// login form is.
+	if n := len(f.bridge.flags.List()); n != 0 {
+		t.Fatalf("a plain GET of a decoy page flagged the caller (%d entries)", n)
+	}
+	f.postDecoy(t, "/phpmyadmin/index.php")
+
 	entries := f.bridge.flags.List()
 	if len(entries) != 1 {
 		t.Fatalf("flag list has %d entries, want 1", len(entries))
@@ -2255,11 +2277,14 @@ func TestClientIPResolution(t *testing.T) {
 			want:       "198.51.100.23",
 		},
 		{
-			name:       "an all-trusted chain falls back to the peer address",
+			// The vault's answer (internal/forwarded): a client inside the
+			// trusted range is still a distinct client. The bridge used to
+			// answer with the peer here, and so disagreed with the vault.
+			name:       "an all-trusted chain resolves to its leftmost entry, as the vault does",
 			trusted:    []string{"10.0.0.0/8"},
 			remoteAddr: "10.0.0.5:1234",
 			headers:    map[string]string{"X-Forwarded-For": "10.0.0.7, 10.0.0.8"},
-			want:       "10.0.0.5",
+			want:       "10.0.0.7",
 		},
 		{
 			name:       "a garbage rightmost entry falls back to the peer address",
@@ -2922,8 +2947,7 @@ func TestWebhookDispatchDoesNotBlockTheFlaggedRequest(t *testing.T) {
 	clean := time.Since(start)
 
 	start = time.Now()
-	resp, _ = f.get(t, "/wp-admin")
-	resp.Body.Close()
+	f.postDecoy(t, "/wp-admin")
 	trapped := time.Since(start)
 
 	if trapped >= hookDelay {
@@ -3328,18 +3352,19 @@ func TestBridgeConcurrentDecoyHitsFlagEveryCaller(t *testing.T) {
 			defer wg.Done()
 			path := decoyPathList[i%len(decoyPathList)]
 
-			req := httptest.NewRequest(http.MethodGet, path, nil)
+			// A form submission: fetching the page alone no longer flags.
+			req := httptest.NewRequest(http.MethodPost, path, nil)
 			req.RemoteAddr = fmt.Sprintf("203.0.113.%d:40000", i)
 			req.Header.Set("User-Agent", benignUA)
 
 			rec := httptest.NewRecorder()
 			f.bridge.ServeHTTP(rec, req)
 
-			if rec.Code != http.StatusOK {
-				t.Errorf("%s from %d: status %d, want 200", path, i, rec.Code)
+			if rec.Code != http.StatusUnauthorized {
+				t.Errorf("%s from %d: status %d, want 401", path, i, rec.Code)
 			}
-			if !strings.Contains(rec.Body.String(), "<") {
-				t.Errorf("%s from %d did not return a decoy page", path, i)
+			if !strings.Contains(rec.Body.String(), "invalid_credentials") {
+				t.Errorf("%s from %d did not return the decoy's refusal", path, i)
 			}
 		}(i)
 	}

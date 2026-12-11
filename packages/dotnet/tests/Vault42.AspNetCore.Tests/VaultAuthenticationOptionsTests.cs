@@ -42,6 +42,11 @@ public class VaultAuthenticationOptionsTests
         // differ and every request fails, so it is opt-in and stays that way.
         Assert.False(options.ValidateFingerprint);
         Assert.Null(options.TlsFingerprintHeader);
+
+        // Only end-user access tokens authenticate until the application says otherwise.
+        // Client-credentials and minted tokens are each a separate opt-in.
+        Assert.Equal([VaultTokenTypes.Bearer], options.AcceptedTokenTypes);
+        Assert.Null(options.MintAudience);
     }
 
     [Fact]

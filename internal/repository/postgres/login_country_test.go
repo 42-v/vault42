@@ -74,8 +74,9 @@ func TestLoginCountryRepo_ErasureAgainstPostgres(t *testing.T) {
 		t.Fatalf("the refused call still removed rows: %d left, want 2", n)
 	}
 
-	// Tombstone the row exactly as SoftDeleteScrub does, then erase.
-	if _, err := db.Pool.Exec(ctx, `SELECT auth.erase_user_identity($1, $2, 'self', 'test', NULL, NULL, NULL)`,
+	// Tombstone the row exactly as SoftDeleteScrub does, then erase. Since
+	// migration 052 the tombstone needs an escrow record; any bytes do here.
+	if _, err := db.Pool.Exec(ctx, `SELECT auth.erase_user_identity($1, $2, 'self', 'test', gen_random_uuid(), 'test-pseudonym', 'sealed'::bytea)`,
 		userID, "deleted-"+userID+"@deleted.invalid"); err != nil {
 		t.Fatalf("tombstone user: %v", err)
 	}

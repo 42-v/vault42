@@ -204,11 +204,13 @@ func TestOrdinaryConfigKeysStillWrite(t *testing.T) {
 	h.adminConfig = &mocks.MockAdminConfigRepo{
 		SetFn: func(_ context.Context, key, _ string) error { wrote = key; return nil },
 	}
-	req := withActor(jsonReq(http.MethodPut, "/admin/config/site_name", `{"value":"x"}`))
-	req.SetPathValue("key", "site_name")
+	// An ordinary key is one the operator allowlist admits (ADMIN_GW_CONFIG_KEY_ALLOWLIST,
+	// default ops.*); the reserved-key refusal must not reach it.
+	req := withActor(jsonReq(http.MethodPut, "/admin/config/ops.site_name", `{"value":"x"}`))
+	req.SetPathValue("key", "ops.site_name")
 	rec := httptest.NewRecorder()
 	h.UpdateConfig(rec, req)
-	if rec.Code != http.StatusOK || wrote != "site_name" {
+	if rec.Code != http.StatusOK || wrote != "ops.site_name" {
 		t.Errorf("status = %d, wrote %q: the refusal reaches too far", rec.Code, wrote)
 	}
 }

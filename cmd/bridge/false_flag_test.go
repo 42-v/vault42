@@ -45,13 +45,21 @@ func TestBridgeDoesNotFlagAnyRequestAPageCanForce(t *testing.T) {
 	}
 }
 
-// Only a real page's own request is same-origin, and nothing forced it.
-func TestBridgeStillFlagsAShapeNoPageForced(t *testing.T) {
-	for _, s := range []struct{ name, site, mode, dest string }{
-		{"top-level navigation", "cross-site", "navigate", "document"},
-		{"no-cors document", "cross-site", "no-cors", "document"},
-		{"same-origin subresource", "same-origin", "no-cors", "image"},
-		{"no fetch metadata at all", "", "", ""},
+// A decoy GET flags nobody on its own (decoyFlags): it earns half the threshold,
+// once, so the next thing that scores flags a scanner. Only a request no other site
+// caused earns that half. A cross-site GET of any shape, top-level navigation
+// included, earns nothing, because a page elsewhere can cause it (R5-PLAT-1). What
+// a scanner gains by sending those headers itself is that half, which never flags
+// alone; its User-Agent and rate are scored either way.
+func TestBridgeScoresADecoyGetOnlyWhenNoOtherSiteCausedIt(t *testing.T) {
+	for _, s := range []struct {
+		name, site, mode, dest string
+		earns                  bool
+	}{
+		{"top-level navigation", "cross-site", "navigate", "document", false},
+		{"no-cors document", "cross-site", "no-cors", "document", false},
+		{"same-origin subresource", "same-origin", "no-cors", "image", true},
+		{"no fetch metadata at all", "", "", "", true},
 	} {
 		t.Run(s.name, func(t *testing.T) {
 			b, _ := testBridge(t, nil)
@@ -64,8 +72,16 @@ func TestBridgeStillFlagsAShapeNoPageForced(t *testing.T) {
 				r.Header.Set("Sec-Fetch-Dest", s.dest)
 			}
 			b.ServeHTTP(httptest.NewRecorder(), r)
-			if !b.flags.IsFlagged("203.0.113.21") {
-				t.Error("a decoy hit that no page forced was not flagged")
+			if b.flags.IsFlagged("203.0.113.21") {
+				t.Error("one decoy GET flagged the visitor on its own")
+			}
+			half := b.cfg.FlagThreshold / decoyGetShare
+			got := b.scores.Get(sourceKey("203.0.113.21"))
+			if s.earns && got < half {
+				t.Errorf("score = %d, want at least %d: a decoy GET no other site caused earns the half", got, half)
+			}
+			if !s.earns && got >= half {
+				t.Errorf("score = %d, want under %d: a GET another site can cause earns no decoy score", got, half)
 			}
 		})
 	}
@@ -102,12 +118,15 @@ func TestBridgeDoesNotScoreAMachineClientOnAMachineRoute(t *testing.T) {
 	}
 }
 
+// An HTTP library's default User-Agent is not scored anywhere (R2-BRG-2), so the
+// automation here is an attack tool's: the machine-route exemption must not reach
+// the login route for what is still scored.
 func TestBridgeStillScoresAutomationEverywhereElse(t *testing.T) {
 	b, _ := testBridge(t, nil)
 	for range 10 {
 		r := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
 		r.RemoteAddr = "203.0.113.11:5000"
-		r.Header.Set("User-Agent", "python-requests/2.32.3")
+		r.Header.Set("User-Agent", "sqlmap/1.8.2#stable")
 		b.ServeHTTP(httptest.NewRecorder(), r)
 	}
 	if !b.flags.IsFlagged("203.0.113.11") {
@@ -116,11 +135,13 @@ func TestBridgeStillScoresAutomationEverywhereElse(t *testing.T) {
 }
 
 // A machine route is exempt from the guess about what is calling, not from what the
-// caller does: rate is still measured, or naming the route buys a flood.
+// caller does: rate is still measured, or naming the route buys a flood. The key
+// documents under /.well-known are served from the real vault without scoring at
+// all (isKeyDocument), so the flood here is of the token route.
 func TestBridgeStillRateLimitsAMachineRoute(t *testing.T) {
 	b, _ := testBridge(t, func(c *Config) { c.RateThreshold = 5 })
 	for range 30 {
-		r := httptest.NewRequest(http.MethodGet, "/.well-known/jwks.json", nil)
+		r := httptest.NewRequest(http.MethodPost, "/client/token", nil)
 		r.RemoteAddr = "203.0.113.12:5000"
 		r.Header.Set("User-Agent", "Go-http-client/1.1")
 		b.ServeHTTP(httptest.NewRecorder(), r)

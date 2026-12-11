@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/42-v/vault42/internal/audit"
+	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/middleware"
 	"github.com/42-v/vault42/internal/service"
 )
@@ -19,12 +20,35 @@ import (
 // one source address for its entire fleet of requests, so an IP bucket throttles
 // all of its services as one. Requests with no client claim fall back to IP, so
 // an unauthenticated probe cannot borrow another caller's bucket.
+//
+// The key is the client id only for a client-credentials token, because that is
+// the only token on which the claim is the authenticated caller: the issuer
+// wrote it from the row whose secret was just verified. A user token may carry
+// a client_id too, and on that token it names the application the user signed
+// in through, not who is calling. Keying on it let a user spend a service's
+// bucket, which on the fail-closed mint limiter kept that service at 429.
+// The routes this is mounted on refuse a non-client token before the limiter
+// runs (middleware.AuthClient); the check here keeps the key honest if it is
+// ever mounted somewhere that does not.
 func ClientRateLimitKey(r *http.Request) string {
-	claims := middleware.GetClaims(r.Context())
-	if claims != nil && claims.ClientID != "" {
-		return "client:" + claims.ClientID
+	if id, ok := clientCredentialsCaller(middleware.GetClaims(r.Context())); ok {
+		return "client:" + id
 	}
 	return "ip:" + middleware.ClientIP(r)
+}
+
+// clientCredentialsCaller returns the client a request is authenticated as,
+// and false when its token is not a client-credentials token.
+//
+// token_type is the test, and client_id is then read as the caller because the
+// one issuer of that type (TokenService.IssueClientToken) writes it from the
+// row whose secret it has just verified. A non-empty client_id alone is not the
+// test. It used to be, and a user token can carry one.
+func clientCredentialsCaller(claims *vaultcrypto.VaultClaims) (string, bool) {
+	if claims == nil || claims.TokenType != vaultcrypto.TokenTypeClient || claims.ClientID == "" {
+		return "", false
+	}
+	return claims.ClientID, true
 }
 
 // ServiceDocumentHandler serves the service-scoped JSON document store.
@@ -108,11 +132,12 @@ func requireClient(w http.ResponseWriter, r *http.Request) (clientID string, ok 
 		WriteError(w, http.StatusUnauthorized, "unauthorized")
 		return "", false
 	}
-	if claims.ClientID == "" {
+	id, isClient := clientCredentialsCaller(claims)
+	if !isClient {
 		WriteError(w, http.StatusForbidden, "client_credentials_required")
 		return "", false
 	}
-	return claims.ClientID, true
+	return id, true
 }
 
 // Put handles PUT /service/documents/{subject}/{key}. The request body is the

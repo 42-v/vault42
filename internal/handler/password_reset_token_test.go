@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -51,6 +52,19 @@ func newResetTokenFixture(t *testing.T) *resetTokenFixture {
 	}
 	f.history = &mocks.MockPasswordHistoryRepo{}
 	return f
+}
+
+// resetLookup is a cache Get for a stub that resolves every reset token to
+// userID. The account's current-link key ("pwreset_user:") is reported absent,
+// which currentResetToken accepts, so the stub reaches the check under test
+// instead of being refused as a superseded link.
+func resetLookup(userID string) func(context.Context, string) (string, error) {
+	return func(_ context.Context, key string) (string, error) {
+		if strings.HasPrefix(key, "reset:") {
+			return userID, nil
+		}
+		return "", cache.ErrNotFound
+	}
 }
 
 func (f *resetTokenFixture) confirm(t *testing.T, password string) *httptest.ResponseRecorder {
@@ -173,7 +187,7 @@ func TestResetConfirm_AConsumeThatNamesAnotherAccountIsRefused(t *testing.T) {
 		},
 	}
 	c := &mocks.MockCache{
-		GetFn:          func(context.Context, string) (string, error) { return "user-looked-up", nil },
+		GetFn:          resetLookup("user-looked-up"),
 		GetAndDeleteFn: func(context.Context, string) (string, error) { return "user-other", nil },
 	}
 	h := NewPasswordHandler(

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/42-v/vault42/internal/forwarded"
 	"github.com/42-v/vault42/internal/httputil"
 )
 
@@ -153,14 +154,8 @@ func parseCIDRList(entries []string) *[]*net.IPNet {
 		if entry == "" {
 			continue
 		}
-		if !strings.Contains(entry, "/") {
-			if strings.Contains(entry, ":") {
-				entry += "/128"
-			} else {
-				entry += "/32"
-			}
-		}
-		_, cidr, err := net.ParseCIDR(entry)
+		// The same parser as TRUSTED_PROXIES and the env syntax check.
+		cidr, err := forwarded.ParseTrusted(entry)
 		if err != nil {
 			log.Printf("WARNING: invalid IP access entry %q: %v", entry, err)
 			continue

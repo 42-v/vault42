@@ -26,8 +26,8 @@ func (r *DeviceRepo) Create(ctx context.Context, device *model.Device) error {
 	_, err := r.db.Pool.Exec(ctx, `
 		INSERT INTO auth.devices (id, user_id, fingerprint_hash, friendly_name, trusted, ip, user_agent, first_seen_at, last_seen_at, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		device.ID, device.UserID, device.FingerprintHash, nullStr(device.FriendlyName),
-		device.Trusted, nullStr(device.IP), nullStr(clampUserAgent(device.UserAgent)),
+		device.ID, device.UserID, pgText(device.FingerprintHash), nullStr(pgText(device.FriendlyName)),
+		device.Trusted, nullStr(pgText(device.IP)), nullStr(clampUserAgent(device.UserAgent)),
 		device.FirstSeenAt, device.LastSeenAt, device.CreatedAt,
 	)
 	if err != nil {
@@ -91,8 +91,14 @@ func (r *DeviceRepo) ListByUser(ctx context.Context, userID string) ([]*model.De
 }
 
 // UpdateLastSeen updates the last-seen timestamp to now and records the current IP.
-func (r *DeviceRepo) UpdateLastSeen(ctx context.Context, id string, ip string) error {
-	_, err := r.db.Pool.Exec(ctx, `UPDATE auth.devices SET last_seen_at = $2, ip = $3 WHERE id = $1`, id, time.Now(), ip)
+//
+// The three single-device writes below all carry the owner in the WHERE, as
+// Delete always has. Every caller checks ownership first, so the predicate
+// changes no outcome today; it is there so that the statement which writes
+// cannot be pointed at another account's device by a caller that forgot to,
+// which is a check a handler can lose in a refactor and a query cannot.
+func (r *DeviceRepo) UpdateLastSeen(ctx context.Context, id, userID string, ip string) error {
+	_, err := r.db.Pool.Exec(ctx, `UPDATE auth.devices SET last_seen_at = $2, ip = $3 WHERE id = $1 AND user_id = $4`, id, time.Now(), ip, userID)
 	if err != nil {
 		return fmt.Errorf("update last seen: %w", err)
 	}
@@ -100,8 +106,8 @@ func (r *DeviceRepo) UpdateLastSeen(ctx context.Context, id string, ip string) e
 }
 
 // UpdateFriendlyName sets a human-readable name for a device.
-func (r *DeviceRepo) UpdateFriendlyName(ctx context.Context, id string, name string) error {
-	_, err := r.db.Pool.Exec(ctx, `UPDATE auth.devices SET friendly_name = $2 WHERE id = $1`, id, name)
+func (r *DeviceRepo) UpdateFriendlyName(ctx context.Context, id, userID string, name string) error {
+	_, err := r.db.Pool.Exec(ctx, `UPDATE auth.devices SET friendly_name = $2 WHERE id = $1 AND user_id = $3`, id, pgText(name), userID)
 	if err != nil {
 		return fmt.Errorf("update friendly name: %w", err)
 	}
@@ -109,8 +115,8 @@ func (r *DeviceRepo) UpdateFriendlyName(ctx context.Context, id string, name str
 }
 
 // Trust marks a device as trusted until the specified time.
-func (r *DeviceRepo) Trust(ctx context.Context, id string, until time.Time) error {
-	_, err := r.db.Pool.Exec(ctx, `UPDATE auth.devices SET trusted = TRUE, trusted_until = $2 WHERE id = $1`, id, until)
+func (r *DeviceRepo) Trust(ctx context.Context, id, userID string, until time.Time) error {
+	_, err := r.db.Pool.Exec(ctx, `UPDATE auth.devices SET trusted = TRUE, trusted_until = $2 WHERE id = $1 AND user_id = $3`, id, until, userID)
 	if err != nil {
 		return fmt.Errorf("trust device: %w", err)
 	}

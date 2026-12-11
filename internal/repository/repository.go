@@ -67,6 +67,21 @@ type UserRepository interface {
 	Update(ctx context.Context, user *model.User) error
 	// UpdatePassword replaces the user's password hash.
 	UpdatePassword(ctx context.Context, id, passwordHash string) error
+	// ReplacePendingPassword replaces the password of a registration nobody
+	// has completed, in the same statement that checks it is still one. It
+	// reports false when the row was verified, signed in to or otherwise
+	// claimed in the meantime.
+	ReplacePendingPassword(ctx context.Context, id, passwordHash string) (bool, error)
+	// VerifyEmailForPassword marks the address verified only while the
+	// password is still the one the verification link was minted for
+	// (passwordDigest is PasswordDigest of that hash). It reports false when
+	// the password has been replaced since.
+	VerifyEmailForPassword(ctx context.Context, id, passwordDigest string) (bool, error)
+	// InvalidateSessions stamps the instant before which no access or
+	// 2fa_challenge token issued to the user is honoured, and returns it.
+	InvalidateSessions(ctx context.Context, id string) (time.Time, error)
+	// InvalidateAllSessions is InvalidateSessions for every user at once.
+	InvalidateAllSessions(ctx context.Context) error
 	// IncrementFailedLogin increments the failed login attempt counter for a user.
 	IncrementFailedLogin(ctx context.Context, id string) error
 	// ResetFailedLogin resets the failed login attempt counter to zero.
@@ -193,6 +208,11 @@ var (
 // write under an id no user row owns.
 var ErrEmailAlreadyExists = errors.New("an account with this email already exists")
 
+// ErrSocialUnlinkFailed is returned by UpdatePasswordRemovingSocialLinks when
+// the federated links could not be deleted. Nothing was written: the password
+// is unchanged too.
+var ErrSocialUnlinkFailed = errors.New("federated links could not be removed")
+
 // ErrTOTPCounterNotAdvanced is returned by UpdateLastTOTPCounter when the stored
 // counter is already at or past the one offered: another request accepted the
 // same (or a later) code first. The caller must refuse the code, because its
@@ -282,11 +302,11 @@ type DeviceRepository interface {
 	// ListByUser returns all devices for a user, ordered by most recently seen.
 	ListByUser(ctx context.Context, userID string) ([]*model.Device, error)
 	// UpdateLastSeen updates the last-seen timestamp and IP address for a device.
-	UpdateLastSeen(ctx context.Context, id string, ip string) error
-	// UpdateFriendlyName sets a human-readable name for a device.
-	UpdateFriendlyName(ctx context.Context, id string, name string) error
+	UpdateLastSeen(ctx context.Context, id, userID string, ip string) error
+	// UpdateFriendlyName sets a human-readable name for a device owned by userID.
+	UpdateFriendlyName(ctx context.Context, id, userID string, name string) error
 	// Trust marks a device as trusted until the specified time.
-	Trust(ctx context.Context, id string, until time.Time) error
+	Trust(ctx context.Context, id, userID string, until time.Time) error
 	// Delete removes a single device record. The userID parameter provides
 	// defense-in-depth ownership verification at the SQL level.
 	Delete(ctx context.Context, id, userID string) error
@@ -353,6 +373,11 @@ type TOTPRepository interface {
 	MarkVerified(ctx context.Context, id string) error
 	// DeleteByUserID removes the TOTP secret for a user (disables TOTP).
 	DeleteByUserID(ctx context.Context, userID string) error
+	// DeleteUnverifiedByUserID removes the user's TOTP secret only while it is
+	// still an unconfirmed setup. A verified secret is left alone, in the same
+	// statement, so a caller discarding a pending setup can never race a
+	// confirmation into deleting an enrolled factor.
+	DeleteUnverifiedByUserID(ctx context.Context, userID string) error
 }
 
 // WebAuthnRepository manages WebAuthn credential persistence.
@@ -389,6 +414,31 @@ type BackupCodeRepository interface {
 	DeleteAllForUser(ctx context.Context, userID string) error
 	// PurgeAllForUser hard-deletes every backup code row for a user (erasure).
 	PurgeAllForUser(ctx context.Context, userID string) error
+	// ReplaceAllForUser invalidates the user's unused codes and inserts the new
+	// set as one unit of work, serialized per user, so concurrent regenerations
+	// leave exactly one valid set: the last one committed.
+	ReplaceAllForUser(ctx context.Context, userID string, codes []*model.BackupCode) error
+}
+
+// MFALockoutRepository persists the per-account count of consecutive failed
+// second-factor attempts (auth.mfa_lockouts, migration 047). It is durable on
+// purpose: every other bound on second-factor guessing is a cache key that
+// expires, and a counter that forgets cannot stop anything permanently.
+type MFALockoutRepository interface {
+	// Get returns the account's lockout row, or nil, nil when it has none.
+	Get(ctx context.Context, userID string) (*model.MFALockout, error)
+	// RecordFailure atomically adds one failure and applies lockFor: the
+	// callback receives the new count and returns the instant the account is
+	// temporarily locked until, or the zero time for no temporary lock. The row
+	// as written is returned.
+	RecordFailure(ctx context.Context, userID string, now time.Time, lockFor func(failedCount int) time.Time) (*model.MFALockout, error)
+	// Clear removes the row: a completed second factor, or an admin action.
+	Clear(ctx context.Context, userID string) error
+	// ResetUnlock lifts a lock on proof of the mailbox. It clears locked_until,
+	// lowers failed_count to at most failedCount, and counts the unlock. It
+	// reports false, changing nothing, when the row has already used maxUnlocks
+	// of them or does not exist.
+	ResetUnlock(ctx context.Context, userID string, failedCount, maxUnlocks int) (bool, error)
 }
 
 // AuditRepository manages audit log persistence.
@@ -715,7 +765,8 @@ type AdminUserRepository interface {
 	Update(ctx context.Context, user *model.AdminUser) error
 	// IncrementFailedLogin atomically increments the failed login counter and returns the new count.
 	IncrementFailedLogin(ctx context.Context, id string) (int, error)
-	// ResetFailedLogin resets the failed login counter to zero.
+	// ResetFailedLogin resets the failed login counter to zero and lifts any
+	// lock (POST /admin/admins/{id}/unlock).
 	ResetFailedLogin(ctx context.Context, id string) error
 	// LockUntil locks the admin account until the specified time.
 	LockUntil(ctx context.Context, id string, until time.Time) error

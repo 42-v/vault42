@@ -1,5 +1,29 @@
 # Vault42 .NET SDK — Changelog
 
+## Unreleased
+
+### Changed -- read before upgrading the Vault server past 1.1.3
+
+- **Client-credentials tokens are no longer accepted by default.** The server now issues them
+  with `token_type=client` where it used to issue `Bearer`, and `VaultAuthenticationHandler`
+  accepts `Bearer` only. Until now a token from `POST /client/token` authenticated on any
+  `[Authorize]` endpoint with `Identity.Name` set to a client id, and nothing separated it
+  from a user. An API that service clients call directly opts in with
+  `options.AcceptedTokenTypes.Add(VaultTokenTypes.Client)` and branches on
+  `User.IsClientCredentials()`.
+
+### Added
+
+- **`VaultAuthenticationOptions.MintAudience`.** The handler could not validate a
+  `POST /mint` token under any configuration: it pinned one audience and required
+  `token_type=Bearer`, while `docs/relying-parties.md` told relying parties to accept both
+  audiences. Set it to the server's `VAULT_MINT_AUDIENCE` to accept minted tokens. Type and
+  audience are checked as a pair, so a minted token must carry the mint audience and every
+  other token the Vault's own.
+- **`VaultAuthenticationOptions.AcceptedTokenTypes`**, `VaultTokenTypes`, and the
+  `GetTokenType()`, `IsClientCredentials()`, `IsMinted()` and `GetMintedBy()` extensions.
+  `2fa_challenge` is refused even if it is added to the set.
+
 ## 1.0.1 — 2026-08-20
 
 The first release of these packages that a pull request has ever built. Until now the

@@ -95,35 +95,71 @@ func truncatePath(path string) string {
 	return path[:maxReasonPathLen] + "..."
 }
 
-// ServeDecoy serves a fake login page and flags the IP.
+// maxFlagReasonLen caps the caller-chosen part of a stored flag reason.
 //
-// coerced is true when fetch metadata says the browser was made to issue this
-// request by a page the visitor did not choose to talk to us. The decoy is
+// The flag table holds one reason per flagged address for FlagTTL. At
+// maxReasonPathLen each entry was about 0.9 KiB and fifty thousand of them were
+// 44 MiB of the bridge's 64Mi (R2-BRG-4). The webhook and the log line carry
+// the longer form once; the table, which is what accumulates, keeps enough to
+// tell which decoy was hit.
+const maxFlagReasonLen = 64
+
+// truncateReason bounds a caller-chosen path before it is held in the flag
+// table.
+func truncateReason(path string) string {
+	if len(path) <= maxFlagReasonLen {
+		return path
+	}
+	return path[:maxFlagReasonLen] + "..."
+}
+
+// ServeDecoy serves a fake login page and, unless spared, flags the IP.
+//
+// spared is true when the request does not earn a flag: another site made the
+// visitor's browser send it, or it is a plain fetch of the page and nothing
+// else is known against the address (Bridge.decoyFlags decides). The decoy is
 // still served — an attacker learns nothing from the response either way — but
 // no flag is raised, because the flagged party would be the victim whose
 // browser was borrowed, and their whole NAT egress with them.
-func (dh *DecoyHandler) ServeDecoy(w http.ResponseWriter, r *http.Request, ip string, tmplName string, coerced bool) {
-	// Flag IP immediately — decoy hit = instant flag
+func (dh *DecoyHandler) ServeDecoy(w http.ResponseWriter, r *http.Request, ip string, tmplName string, spared bool) {
 	path := truncatePath(r.URL.Path)
-	reason := "decoy:" + path
-	if !coerced {
-		dh.flags.Flag(ip, reason, 100)
+	outcome, netKey := FlagRefused, sourceKey(ip)
+	if !spared {
+		outcome, netKey = dh.flags.FlagAuto(ip, "decoy:"+truncateReason(r.URL.Path), 100)
 	}
+	// flagged is what the table now holds, not what the request earned: a
+	// refused flag is logged and reported as refused (R6 V2-2).
+	flagged := !spared && outcome.Stored()
 	// Quoted, not interpolated. IsDecoyPath matches by prefix, so everything
 	// after the prefix is chosen by the caller: /wp-admin/<anything> is a hit.
 	// %q escapes control bytes, which stops an escape sequence clearing the
 	// terminal of whoever is reading these logs during the scan that wrote them,
 	// and stops a newline forging a whole record.
-	log.Printf("bridge: decoy hit from %s path=%q coerced=%t", obfuscatedIP(ip), path, coerced) // #nosec G706 -- masked network, path quoted and truncated
+	switch {
+	case !spared && !flagged:
+		log.Printf("bridge: decoy hit from %s path=%q flagged=false flag_refused=true (flag table full)", obfuscatedIP(ip), path) // #nosec G706 -- masked network, path quoted and truncated
+	case outcome == FlagStoredPrefix:
+		log.Printf("bridge: decoy hit from %s path=%q flagged=true network=%s", obfuscatedIP(ip), path, obfuscatedIP(netKey)) // #nosec G706 -- masked networks, path quoted and truncated
+	default:
+		log.Printf("bridge: decoy hit from %s path=%q flagged=%t", obfuscatedIP(ip), path, flagged) // #nosec G706 -- masked network, path quoted and truncated
+	}
 
-	if dh.webhook != nil && !coerced {
-		dh.webhook.Send(map[string]interface{}{
+	if dh.webhook != nil && !spared {
+		ev := map[string]interface{}{
 			"event":      "decoy_hit",
 			"ip":         ip,
 			"path":       path,
 			"user_agent": truncatePath(r.UserAgent()),
 			"method":     r.Method,
-		})
+			"flagged":    flagged,
+		}
+		if !flagged {
+			ev["flag_refused"] = true
+		}
+		if outcome == FlagStoredPrefix {
+			ev["network"] = netKey
+		}
+		dh.webhook.Send(ev)
 	}
 
 	if r.Method == http.MethodPost {
