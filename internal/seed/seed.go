@@ -232,22 +232,8 @@ func Load(path string) (*File, error) {
 
 // validate checks that all required fields are present and valid.
 func validate(sf *File) error {
-	seen := make(map[string]bool)
-	for i, c := range sf.Clients {
-		if c.Name == "" {
-			return fmt.Errorf("clients[%d]: name is required", i)
-		}
-		if c.Role == "" {
-			return fmt.Errorf("clients[%d] (%s): role is required", i, c.Name)
-		}
-		if !IsValidClientRole(c.Role) {
-			return fmt.Errorf("clients[%d] (%s): role %q is not a client role (allowed: %s)",
-				i, c.Name, c.Role, strings.Join(ClientRoleNames(), ", "))
-		}
-		if seen[c.Name] {
-			return fmt.Errorf("clients[%d]: duplicate name %q", i, c.Name)
-		}
-		seen[c.Name] = true
+	if err := validateClients(sf.Clients); err != nil {
+		return err
 	}
 
 	emails := make(map[string]bool)
@@ -313,6 +299,29 @@ func validate(sf *File) error {
 		usernames[a.Username] = true
 	}
 
+	return nil
+}
+
+// validateClients is validate's check of the clients array: a name, a role
+// from ClientRoles, and no name twice. It reports the first entry that fails.
+func validateClients(clients []ClientSeed) error {
+	seen := make(map[string]bool)
+	for i, c := range clients {
+		if c.Name == "" {
+			return fmt.Errorf("clients[%d]: name is required", i)
+		}
+		if c.Role == "" {
+			return fmt.Errorf("clients[%d] (%s): role is required", i, c.Name)
+		}
+		if !IsValidClientRole(c.Role) {
+			return fmt.Errorf("clients[%d] (%s): role %q is not a client role (allowed: %s)",
+				i, c.Name, c.Role, strings.Join(ClientRoleNames(), ", "))
+		}
+		if seen[c.Name] {
+			return fmt.Errorf("clients[%d]: duplicate name %q", i, c.Name)
+		}
+		seen[c.Name] = true
+	}
 	return nil
 }
 

@@ -207,6 +207,23 @@ func checkEnvValues() error {
 		}
 	}
 
+	errs = append(errs, checkCIDREnvValues()...)
+
+	for _, key := range countryEnvVars {
+		for _, entry := range splitList(os.Getenv(key)) {
+			if !isCountryCode(entry) {
+				errs = append(errs, fmt.Errorf("%s entry %q is not an ISO 3166-1 alpha-2 country code", key, entry))
+			}
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+// checkCIDREnvValues reports every entry of the cidrEnvVars lists that is not
+// an address or a range, in list order, for checkEnvValues.
+func checkCIDREnvValues() []error {
+	var errs []error
 	for _, key := range cidrEnvVars {
 		entries := splitList(os.Getenv(key))
 		if key == "TRUSTED_PROXIES" && isTrustedProxiesNone(entries) {
@@ -220,16 +237,7 @@ func checkEnvValues() error {
 			}
 		}
 	}
-
-	for _, key := range countryEnvVars {
-		for _, entry := range splitList(os.Getenv(key)) {
-			if !isCountryCode(entry) {
-				errs = append(errs, fmt.Errorf("%s entry %q is not an ISO 3166-1 alpha-2 country code", key, entry))
-			}
-		}
-	}
-
-	return errors.Join(errs...)
+	return errs
 }
 
 // lookupEnvValue returns the trimmed value of key and whether it carries one.

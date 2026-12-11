@@ -225,19 +225,8 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	// session exists: either this read sees the enrolment and the session is
 	// withdrawn, or the enrolment had not committed yet, so its sweep lists
 	// sessions after this insert and revokes it.
-	if !admin.TOTPVerified {
-		fresh, err := h.admins.GetByID(ctx, admin.ID)
-		if err != nil || fresh == nil || fresh.TOTPVerified {
-			if revokeErr := h.sessions.Revoke(context.WithoutCancel(ctx), session.ID); revokeErr != nil {
-				log.Printf("admin-gateway: could not withdraw a password-only session raced by TOTP enrolment: %v", revokeErr)
-			}
-			if err != nil || fresh == nil {
-				httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
-				return
-			}
-			httputil.WriteError(w, http.StatusUnauthorized, "invalid_credentials")
-			return
-		}
+	if !h.loginSessionStands(ctx, w, admin, session.ID) {
+		return
 	}
 
 	// Update last login
@@ -600,6 +589,30 @@ func (h *AuthHandler) revokeOtherSessions(ctx context.Context, adminID string, k
 		}
 	}
 	return nil
+}
+
+// loginSessionStands is Login's R5-PLAT-6 check on the session it has just
+// created. An admin whose row already showed a second factor passed it, and the
+// session stands. Otherwise the account is re-read, and when it is now
+// TOTP-enrolled, or cannot be read, the session is revoked, the refusal is
+// written and the answer is false.
+func (h *AuthHandler) loginSessionStands(ctx context.Context, w http.ResponseWriter, admin *model.AdminUser, sessionID string) bool {
+	if admin.TOTPVerified {
+		return true
+	}
+	fresh, err := h.admins.GetByID(ctx, admin.ID)
+	if err != nil || fresh == nil || fresh.TOTPVerified {
+		if revokeErr := h.sessions.Revoke(context.WithoutCancel(ctx), sessionID); revokeErr != nil {
+			log.Printf("admin-gateway: could not withdraw a password-only session raced by TOTP enrolment: %v", revokeErr)
+		}
+		if err != nil || fresh == nil {
+			httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+			return false
+		}
+		httputil.WriteError(w, http.StatusUnauthorized, "invalid_credentials")
+		return false
+	}
+	return true
 }
 
 func hashSessionToken(token string) string {

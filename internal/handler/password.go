@@ -168,6 +168,21 @@ func (h *PasswordHandler) currentResetToken(ctx context.Context, userID, tokenHa
 	return err == nil && vaultcrypto.SecureCompare(current, tokenHash)
 }
 
+// resetTokenUser looks the reset token stored at tokenKey up without consuming
+// it and returns the account it was issued for. The token must also be the one
+// link the account currently has (currentResetToken): a superseded link that
+// lost a race at issue time gets the same false as one that never existed.
+func (h *PasswordHandler) resetTokenUser(ctx context.Context, tokenKey, tokenHash string) (string, bool) {
+	userID, err := h.cache.Get(ctx, tokenKey)
+	if err != nil || userID == "" {
+		return "", false
+	}
+	if !h.currentResetToken(ctx, userID, tokenHash) {
+		return "", false
+	}
+	return userID, true
+}
+
 // refusedByAccountState reports whether the password-reset flow must decline to
 // act on this account at all.
 //
@@ -312,15 +327,8 @@ func (h *PasswordHandler) ResetConfirm(w http.ResponseWriter, r *http.Request) {
 	// another mail. Single use comes from the GetAndDelete further down.
 	tokenHash := vaultcrypto.SHA256Hex(input.Token)
 	tokenKey := "reset:" + tokenHash
-	userID, err := h.cache.Get(r.Context(), tokenKey)
-	if err != nil || userID == "" {
-		WriteError(w, http.StatusBadRequest, "invalid_or_expired_token")
-		return
-	}
-	// The token resolved, but it must also be the one link the account
-	// currently has. A superseded link that lost a race at issue time gets the
-	// same answer as one that never existed.
-	if !h.currentResetToken(r.Context(), userID, tokenHash) {
+	userID, ok := h.resetTokenUser(r.Context(), tokenKey, tokenHash)
+	if !ok {
 		WriteError(w, http.StatusBadRequest, "invalid_or_expired_token")
 		return
 	}
@@ -405,58 +413,18 @@ func (h *PasswordHandler) ResetConfirm(w http.ResponseWriter, r *http.Request) {
 	// immediately before the single password UPDATE, once every refusal above
 	// has passed, so only a database error on that UPDATE can separate them.
 	// The token is spent either way: it was consumed above, as for any refusal.
-	if h.social != nil {
-		var unlinkErr error
-		if tx, ok := h.users.(passwordAndLinksWriter); ok {
-			err = tx.UpdatePasswordRemovingSocialLinks(r.Context(), user.ID, hash)
-			if errors.Is(err, repository.ErrSocialUnlinkFailed) {
-				unlinkErr = err
-			}
-		} else if unlinkErr = h.social.DeleteAllForUser(r.Context(), user.ID); unlinkErr == nil {
-			err = h.users.UpdatePassword(r.Context(), user.ID, hash)
-		}
-		if unlinkErr != nil {
-			log.Printf("CRITICAL: failed to remove federated links during password reset for user %s: %v", user.ID, unlinkErr)
-			WriteError(w, http.StatusInternalServerError, "social_unlink_failed")
-			return
-		}
-		if err == nil && h.auditLog != nil {
-			h.auditLog.Log(r.Context(), "social_unlink", user.ID, "", middleware.ClientIP(r), // #nosec G104 -- audit is best-effort
-				r.Header.Get("User-Agent"), "", "", map[string]interface{}{"reason": "password_reset", "all": true})
-		}
-	} else {
-		err = h.users.UpdatePassword(r.Context(), user.ID, hash)
-	}
-	if err == nil {
-		err = h.finishPasswordChange(r.Context(), user.ID, hash)
+	unlinkErr, err := h.storeResetPassword(r, user.ID, hash)
+	if unlinkErr != nil {
+		log.Printf("CRITICAL: failed to remove federated links during password reset for user %s: %v", user.ID, unlinkErr)
+		WriteError(w, http.StatusInternalServerError, "social_unlink_failed")
+		return
 	}
 	if err != nil {
 		writeSetPasswordError(w, err)
 		return
 	}
 
-	// A completed reset verifies the address. The link was mailed to it and the
-	// caller has just presented the token from that mail, which is the proof a
-	// verification link is, and it arrived with a password this caller chose.
-	//
-	// Without this an unverified account was a trap. Reset mailed it a link and
-	// accepted the new password, and login then refused that password with the
-	// error a wrong one gets, because the address was still unverified and no
-	// route would ever mail another verification link. Anyone could put an
-	// address in that state with one POST /auth/register.
-	//
-	// The pending verification link is retired with it: it belongs to a
-	// registration this reset has just overwritten.
-	if !user.EmailVerified {
-		if err := h.users.VerifyEmail(r.Context(), user.ID); err != nil {
-			log.Printf("password: failed to mark the address verified for user %s after password reset: %v", user.ID, err)
-		} else if h.auditLog != nil {
-			h.auditLog.Log(r.Context(), audit.Registration, user.ID, "", middleware.ClientIP(r), // #nosec G104 -- audit is best-effort, never blocks auth flow
-				r.Header.Get("User-Agent"), "", "",
-				map[string]interface{}{"action": "email_verified", "via": "password_reset"})
-		}
-		service.RetireVerificationToken(r.Context(), h.cache, user.ID)
-	}
+	h.verifyAddressByReset(r, user)
 
 	// Lift a lock on the account's second factors (service/mfa_lockout.go).
 	// The reset is the account holder's way out of it, within the limit that
@@ -628,6 +596,68 @@ func writeSetPasswordError(w http.ResponseWriter, err error) {
 // repository is one; ResetConfirm uses it when the links are wired.
 type passwordAndLinksWriter interface {
 	UpdatePasswordRemovingSocialLinks(ctx context.Context, id, passwordHash string) error
+}
+
+// storeResetPassword writes the hash a password reset chose and, when the
+// federated links are wired, removes every one of them with it (ResetConfirm
+// says why), then does what follows a stored hash (finishPasswordChange).
+// unlinkErr is set when the links could not be removed, and the caller answers
+// social_unlink_failed; nothing after the write has run then. err is the
+// password write's or finishPasswordChange's own result. The social_unlink
+// audit entry is written only when the links and the password both were.
+func (h *PasswordHandler) storeResetPassword(r *http.Request, userID, hash string) (unlinkErr, err error) {
+	if h.social != nil {
+		if tx, ok := h.users.(passwordAndLinksWriter); ok {
+			err = tx.UpdatePasswordRemovingSocialLinks(r.Context(), userID, hash)
+			if errors.Is(err, repository.ErrSocialUnlinkFailed) {
+				unlinkErr = err
+			}
+		} else if unlinkErr = h.social.DeleteAllForUser(r.Context(), userID); unlinkErr == nil {
+			err = h.users.UpdatePassword(r.Context(), userID, hash)
+		}
+		if unlinkErr != nil {
+			return unlinkErr, err
+		}
+		if err == nil && h.auditLog != nil {
+			h.auditLog.Log(r.Context(), "social_unlink", userID, "", middleware.ClientIP(r), // #nosec G104 -- audit is best-effort
+				r.Header.Get("User-Agent"), "", "", map[string]interface{}{"reason": "password_reset", "all": true})
+		}
+	} else {
+		err = h.users.UpdatePassword(r.Context(), userID, hash)
+	}
+	if err == nil {
+		err = h.finishPasswordChange(r.Context(), userID, hash)
+	}
+	return nil, err
+}
+
+// verifyAddressByReset marks the address of an account that has just completed
+// a password reset verified, and retires its pending verification link. It
+// does nothing for an address already verified.
+//
+// A completed reset verifies the address. The link was mailed to it and the
+// caller has just presented the token from that mail, which is the proof a
+// verification link is, and it arrived with a password this caller chose.
+//
+// Without this an unverified account was a trap. Reset mailed it a link and
+// accepted the new password, and login then refused that password with the
+// error a wrong one gets, because the address was still unverified and no
+// route would ever mail another verification link. Anyone could put an
+// address in that state with one POST /auth/register.
+//
+// The pending verification link is retired with it: it belongs to a
+// registration this reset has just overwritten.
+func (h *PasswordHandler) verifyAddressByReset(r *http.Request, user *model.User) {
+	if !user.EmailVerified {
+		if err := h.users.VerifyEmail(r.Context(), user.ID); err != nil {
+			log.Printf("password: failed to mark the address verified for user %s after password reset: %v", user.ID, err)
+		} else if h.auditLog != nil {
+			h.auditLog.Log(r.Context(), audit.Registration, user.ID, "", middleware.ClientIP(r), // #nosec G104 -- audit is best-effort, never blocks auth flow
+				r.Header.Get("User-Agent"), "", "",
+				map[string]interface{}{"action": "email_verified", "via": "password_reset"})
+		}
+		service.RetireVerificationToken(r.Context(), h.cache, user.ID)
+	}
 }
 
 // updatePassword checks, hashes and stores a new password in one step. The

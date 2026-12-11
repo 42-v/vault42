@@ -523,13 +523,7 @@ func (s *Server) setupRoutes() *http.ServeMux {
 		u, err := d.Users.GetByID(ctx, userID)
 		return u != nil && !u.Deleted, err
 	}
-	liveMw := middleware.LiveAccount(func(ctx context.Context, userID string) (bool, error) {
-		u, err := d.Users.GetByID(ctx, userID)
-		if u == nil || u.Deleted || u.Banned || u.Disabled {
-			return false, err
-		}
-		return u.LockedUntil == nil || !time.Now().Before(*u.LockedUntil), err
-	})
+	liveMw := middleware.LiveAccount(writableAccount(d.Users))
 	// authedWrite and confirmedWrite are authed and confirmed with that check in
 	// front of the handler. A route that can put personal data back onto a
 	// tombstoned row uses these; a read-only route does not pay for the lookup.
@@ -1033,6 +1027,20 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	}
 
 	return mux
+}
+
+// writableAccount is liveMw's question: may this subject still write. No for an
+// erased, banned, disabled or operator-locked account; setupRoutes says why the
+// read is uncached. The lookup error is returned beside the verdict, as isLive
+// does, and middleware.LiveAccount refuses on either.
+func writableAccount(users repository.UserRepository) func(ctx context.Context, userID string) (bool, error) {
+	return func(ctx context.Context, userID string) (bool, error) {
+		u, err := users.GetByID(ctx, userID)
+		if u == nil || u.Deleted || u.Banned || u.Disabled {
+			return false, err
+		}
+		return u.LockedUntil == nil || !time.Now().Before(*u.LockedUntil), err
+	}
 }
 
 // webAuthnConfig is the relying-party configuration both WebAuthn ceremonies

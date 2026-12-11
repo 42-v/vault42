@@ -391,15 +391,7 @@ func run(args []string, stdout, stderr io.Writer, open escrowOpener) (code int) 
 			"run did not read; re-run with a higher --limit before treating this output as the complete set.\n", *limit)
 	}
 
-	if unverified > 0 {
-		verb := "they are in the output marked attribution=unverified; restore them only after checking each by hand"
-		if *requireVerified {
-			verb = fmt.Sprintf("%d were left out (--require-verified)", dropped)
-		}
-		fmt.Fprintf(stderr, "recover: %d record(s) are not shown by the database as the escrow of the erasure "+
-			"of the account they name, so their contents may be forged by anything that could write the escrow "+
-			"log; %s.\n", unverified, verb)
-	}
+	reportUnverified(stderr, unverified, dropped, requireVerified)
 
 	if legacy > 0 {
 		fmt.Fprintf(stderr, "recover: %d of those came from the legacy pre-binding escrow format; "+
@@ -421,6 +413,21 @@ func run(args []string, stdout, stderr io.Writer, open escrowOpener) (code int) 
 		return exitIncomplete
 	}
 	return 0
+}
+
+// reportUnverified is run's summary line for the records the database does not
+// attribute, and says whether --require-verified left them out. It prints
+// nothing when every record was verified.
+func reportUnverified(stderr io.Writer, unverified, dropped int, requireVerified *bool) {
+	if unverified > 0 {
+		verb := "they are in the output marked attribution=unverified; restore them only after checking each by hand"
+		if *requireVerified {
+			verb = fmt.Sprintf("%d were left out (--require-verified)", dropped)
+		}
+		fmt.Fprintf(stderr, "recover: %d record(s) are not shown by the database as the escrow of the erasure "+
+			"of the account they name, so their contents may be forged by anything that could write the escrow "+
+			"log; %s.\n", unverified, verb)
+	}
 }
 
 // deletedAtProblem says why a deleted_at cannot stand in a record, or "" when

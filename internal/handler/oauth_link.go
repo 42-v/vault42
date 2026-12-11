@@ -320,20 +320,8 @@ func (h *OAuthHandler) ConfirmLink(w http.ResponseWriter, r *http.Request) {
 	}
 	clearOAuthLinkCookie(w, h.secureCookies)
 
-	// The account as it is now, not as it was when the mail went out. Every
-	// state the callback refuses is refused here, and the address has to be the
-	// one the provider named: an account whose email changed in between is not
-	// the account the mail asked about.
-	acct, err := h.users.GetByID(r.Context(), pending.UserID)
-	if err != nil || refusedByAccountState(acct) || acct.Email != pending.Email || !acct.EmailVerified {
-		h.redirectOAuthOutcome(w, r, linkConfirmationInvalid)
-		return
-	}
-	if acct.LockedUntil != nil && time.Now().Before(*acct.LockedUntil) {
-		h.redirectOAuthOutcome(w, r, linkConfirmationInvalid)
-		return
-	}
-	if h.authSvc != nil && h.authSvc.MFAVerifyLocked(r.Context(), acct.ID) {
+	acct, ok := h.linkableAccount(r.Context(), pending)
+	if !ok {
 		h.redirectOAuthOutcome(w, r, linkConfirmationInvalid)
 		return
 	}
@@ -392,4 +380,25 @@ func (h *OAuthHandler) ConfirmLink(w http.ResponseWriter, r *http.Request) {
 	}
 
 	http.Redirect(w, r, h.origin+"/login", http.StatusFound)
+}
+
+// linkableAccount reads the account a pending link names and reports whether
+// the link may still be written to it.
+//
+// The account as it is now, not as it was when the mail went out. Every
+// state the callback refuses is refused here, and the address has to be the
+// one the provider named: an account whose email changed in between is not
+// the account the mail asked about.
+func (h *OAuthHandler) linkableAccount(ctx context.Context, pending pendingOAuthLink) (*model.User, bool) {
+	acct, err := h.users.GetByID(ctx, pending.UserID)
+	if err != nil || refusedByAccountState(acct) || acct.Email != pending.Email || !acct.EmailVerified {
+		return nil, false
+	}
+	if acct.LockedUntil != nil && time.Now().Before(*acct.LockedUntil) {
+		return nil, false
+	}
+	if h.authSvc != nil && h.authSvc.MFAVerifyLocked(ctx, acct.ID) {
+		return nil, false
+	}
+	return acct, true
 }
