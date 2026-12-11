@@ -253,10 +253,12 @@ func (h *OAuthHandler) mailLinkConfirmation(w http.ResponseWriter, r *http.Reque
 		Email:          userInfo.Email,
 		BrowserHash:    vaultcrypto.SHA256Hex(browser),
 	})
-	if err != nil {
-		return err
+	// A struct of five strings has no encoding failure; the error is read with
+	// the store's all the same.
+	if err == nil {
+		err = h.cache.Set(r.Context(), oauthLinkKeyPrefix+vaultcrypto.SHA256Hex(token), string(record), oauthLinkTTL)
 	}
-	if err := h.cache.Set(r.Context(), oauthLinkKeyPrefix+vaultcrypto.SHA256Hex(token), string(record), oauthLinkTTL); err != nil {
+	if err != nil {
 		return err
 	}
 	setOAuthLinkCookie(w, browser, h.secureCookies)

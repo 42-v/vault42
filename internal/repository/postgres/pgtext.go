@@ -84,19 +84,20 @@ func pgJSONValue(v interface{}) interface{} {
 	}
 
 	raw, err := json.Marshal(v)
+	if err == nil && bytes.Contains(raw, []byte(`\u0000`)) {
+		var generic interface{}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if err = dec.Decode(&generic); err == nil {
+			return pgJSONValue(generic)
+		}
+	}
 	if err != nil {
 		// A value encoding/json cannot write would fail the whole insert in the
-		// driver. Its type is worth more in the row than nothing is.
+		// driver. Its type is worth more in the row than nothing is. The decode
+		// reads back what Marshal wrote and shares its depth limit, so it is the
+		// Marshal that fails; the decode's error is read all the same.
 		return fmt.Sprintf("unencodable %T", v)
 	}
-	if !bytes.Contains(raw, []byte(`\u0000`)) {
-		return v
-	}
-	var generic interface{}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := dec.Decode(&generic); err != nil {
-		return fmt.Sprintf("unencodable %T", v)
-	}
-	return pgJSONValue(generic)
+	return v
 }
