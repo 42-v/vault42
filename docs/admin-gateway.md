@@ -49,9 +49,9 @@ Three roles with strict hierarchy (hardcoded in `internal/rbac/`):
 |------|----------|----------------------|
 | `viewer` | -- | `keys:list`, `audit:read`, `users:list`, `users:read`, `sessions:list`, `config:read`, `metrics:read`, `roles:list`, `email:read` |
 | `operator` | `viewer` | `keys:rotate`, `users:lock`, `users:unlock`, `users:reset`, `users:ban`, `sessions:revoke`, `clients:list`, `clients:read` |
-| `super_admin` | `operator` | `keys:revoke`, `users:delete`, `users:import`, `users:roles`, `clients:create`, `clients:revoke`, `clients:rotate`, `config:write`, `admins:manage`, `admins:create`, `admins:revoke`, `roles:create`, `roles:delete`, `email:write`, `email:delete` |
+| `super_admin` | `operator` | `keys:revoke`, `users:delete`, `users:import`, `users:roles`, `users:unenroll`, `clients:create`, `clients:revoke`, `clients:rotate`, `config:write`, `admins:manage`, `admins:create`, `admins:revoke`, `roles:create`, `roles:delete`, `email:write`, `email:delete` |
 
-32 permissions total. Each tier holds everything the tier below holds: viewer is list and read verbs only, operator adds the reversible containment levers, and super_admin adds everything irreversible or privilege-granting (it can create another super_admin). `sessions:list` is held by viewer but gates no route: `GET /admin/sessions` lists admin sessions and takes `admins:manage`. Permission checks are Go code -- not database queries -- so SQL injection cannot escalate privileges. `tests/spec/admin_gateway_docs_test.go` holds this table and the endpoint tables below to `internal/rbac/rbac.go` and `internal/adminapi/router.go`.
+33 permissions total. Each tier holds everything the tier below holds: viewer is list and read verbs only, operator adds the reversible containment levers, and super_admin adds everything irreversible or privilege-granting (it can create another super_admin). `sessions:list` is held by viewer but gates no route: `GET /admin/sessions` lists admin sessions and takes `admins:manage`. Permission checks are Go code -- not database queries -- so SQL injection cannot escalate privileges. `tests/spec/admin_gateway_docs_test.go` holds this table and the endpoint tables below to `internal/rbac/rbac.go` and `internal/adminapi/router.go`.
 
 ---
 
@@ -199,6 +199,7 @@ A mutation names a row that has to exist. Locking, unlocking or revoking an id t
 | `GET` | `/admin/admins` | Session + RBAC | `admins:manage` | List admin accounts |
 | `POST` | `/admin/admins` | Session + RBAC | `admins:create` | Create admin account (20-char min password) |
 | `POST` | `/admin/admins/{id}/revoke` | Session + RBAC | `admins:revoke` | Revoke admin (prevents self-revocation) |
+| `POST` | `/admin/admins/{id}/unlock` | Session + RBAC | `admins:create` | Clear an admin account's login lockout. Takes `admins:create` because lifting a lock returns the account's ability to log in, the authority that created it |
 
 ### HTML Dashboard
 

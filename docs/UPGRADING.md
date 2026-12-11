@@ -59,9 +59,10 @@ requires the `clientAuth` extended key usage on client certificates: reissue the
 `scripts/generate-admin-certs.sh`, or set `ADMIN_GW_ALLOW_CLIENT_CERT_WITHOUT_EKU=true` for
 leaves that carry no EKU at all.
 
-**Schema.** v1.2.0 shipped 45 migrations; this release ships 51, so an upgrade from 1.2.0
-applies 6 (047 to 052) and one from 1.1.3 applies 8. Apply them before the new binaries start:
-both planes read `sessions_valid_after` and `auth.global_session_epoch` on every user lookup.
+**Schema.** v1.1.3 shipped 43 migrations; this release ships 51, so an upgrade applies 8: 045
+and 046 from 1.2.0 (next section) and 047 to 052 below. A deployment already running a 1.2.0
+build has 45 and applies the last 6. Apply them before the new binaries start: both planes
+read `sessions_valid_after` and `auth.global_session_epoch` on every user lookup.
 
 047 adds two triggers and changes no row. On `auth.clients` it refuses an `id` that is a
 user's id and an admin-tier role name from any writer, and a role outside `service` /
@@ -286,7 +287,7 @@ gains `VAULT_RECOVERY_PUBLIC_KEY_FILE`, `VAULT_MAX_EMAIL_TEMPLATE_SIZE` and, wit
 
 **Secret.** No new keys. The gateway reads the recovery public key the vault already mounts.
 
-**Schema.** v1.1.3 shipped 43 migrations; this release ships 45, so an upgrade applies 2.
+**Schema.** v1.1.3 shipped 43 migrations; 1.2.0 ships 45, so the upgrade to it applies 2.
 045 adds one nullable column, `auth.refresh_tokens.family_auth_time TIMESTAMPTZ`: the instant
 the user authenticated to open a refresh-token family, written only when that differs from
 the family's birth, which is a federated login dated by the identity provider's `auth_time`.
