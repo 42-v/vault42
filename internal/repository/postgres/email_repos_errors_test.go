@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +100,71 @@ func TestTOTPRepo_SurfacesDatabaseFailures(t *testing.T) {
 	}
 	if err := repo.DeleteByUserID(ctx, "u-1"); err == nil {
 		t.Error("DeleteByUserID reported success, a user disabling TOTP would keep the old secret")
+	}
+	if err := repo.DeleteUnverifiedByUserID(ctx, "u-1"); err == nil {
+		t.Error("DeleteUnverifiedByUserID reported success against an unreachable database")
+	}
+}
+
+// The second-factor lockout store fails closed in the service, which only works
+// if every one of its calls reports a database it cannot reach.
+func TestMFALockoutRepo_SurfacesDatabaseFailures(t *testing.T) {
+	repo := NewMFALockoutRepo(deadPool(t))
+	ctx := context.Background()
+	never := func(int) time.Time { return time.Time{} }
+
+	if row, err := repo.Get(ctx, "u-1"); err == nil || row != nil {
+		t.Errorf("Get = %v, %v; a lock that cannot be read would read as none", row, err)
+	}
+	if row, err := repo.RecordFailure(ctx, "u-1", time.Now(), never); err == nil || row != nil {
+		t.Errorf("RecordFailure = %v, %v; a failure that was not counted was reported counted", row, err)
+	}
+	if err := repo.Clear(ctx, "u-1"); err == nil {
+		t.Error("Clear reported success against an unreachable database")
+	}
+	if ok, err := repo.ResetUnlock(ctx, "u-1", 40, 2); err == nil || ok {
+		t.Errorf("ResetUnlock = %v, %v against an unreachable database", ok, err)
+	}
+}
+
+// RecordFailure is one transaction: the count, the lock it earned and the
+// commit. Each refused step fails the call, so a lock is never reported that
+// was not stored.
+func TestMFALockoutRepo_RecordFailureFailsAtEveryStep(t *testing.T) {
+	counted := func(string) []byte {
+		reply := apRowDesc(apTextCol("user_id"), apCol{name: "failed_count", oid: apOIDInt4, size: 4},
+			apCol{name: "locked_until", oid: apOIDTimestamptz, size: 8},
+			apCol{name: "reset_unlocks", oid: apOIDInt4, size: 4},
+			apCol{name: "updated_at", oid: apOIDTimestamptz, size: 8})
+		reply = append(reply, apDataRow(apText("u-1"), apText("10"), nil, apText("0"), apText("2026-01-01 00:00:00+00"))...)
+		return append(append(reply, apMsg('C', apCStr("INSERT 0 1"))...), apReadyInTx()...)
+	}
+	refuse := func(ready []byte) apPGReply {
+		return func(string) []byte { return append(apErrorResponse("57014", "canceling statement"), ready...) }
+	}
+	inTx := func(tag string) apPGReply {
+		return func(string) []byte { return append(apMsg('C', apCStr(tag)), apReadyInTx()...) }
+	}
+	for name, failing := range map[string]apPGRule{
+		"count refused":  {match: "INSERT INTO auth.mfa_lockouts", reply: refuse(apReadyTxFailed())},
+		"lock refused":   {match: "UPDATE auth.mfa_lockouts", reply: refuse(apReadyTxFailed())},
+		"commit refused": {match: "commit", reply: refuse(apReadyIdle())},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := apStartPG(t, failing,
+				apPGRule{match: "begin", reply: inTx("BEGIN")},
+				apPGRule{match: "INSERT INTO auth.mfa_lockouts", reply: counted},
+				apPGRule{match: "UPDATE auth.mfa_lockouts", reply: inTx("UPDATE 1")},
+			)
+			until := time.Now().Add(15 * time.Minute)
+
+			row, err := NewMFALockoutRepo(db).RecordFailure(context.Background(), "u-1", time.Now(),
+				func(int) time.Time { return until })
+
+			if err == nil || row != nil || !strings.HasPrefix(err.Error(), "record mfa failure: ") {
+				t.Fatalf("RecordFailure = %+v, %v; want the refused step reported", row, err)
+			}
+		})
 	}
 }
 

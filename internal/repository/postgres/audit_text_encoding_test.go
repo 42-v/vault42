@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +114,55 @@ func TestPGMetadata(t *testing.T) {
 	}
 	if pgMetadata(nil) != nil {
 		t.Fatal("nil metadata must stay nil, so the column stays NULL")
+	}
+}
+
+// A metadata value of another type is kept as it is when its JSON holds no NUL,
+// and stands as its type name when encoding/json cannot write it at all.
+func TestPGJSONValue_OtherTypes(t *testing.T) {
+	type note struct{ Text string }
+	if got, ok := pgJSONValue(note{Text: "plain"}).(note); !ok || got.Text != "plain" {
+		t.Errorf("a clean struct was not kept as it was: %#v", got)
+	}
+	if got := pgJSONValue(make(chan int)); got != "unencodable chan int" {
+		t.Errorf("an unencodable value = %#v, want its type name", got)
+	}
+}
+
+// A degraded row keeps every refused value bounded: an oversized metadata
+// object is kept as one cut, quoted string instead of its keys, a refused
+// column value is cut the same way, and event_type is cut to its column.
+func TestDegradedAuditRow_BoundsWhatItKeeps(t *testing.T) {
+	e := &model.AuditEntry{
+		ID:        "00000000-0000-0000-0000-000000000001",
+		EventType: strings.Repeat("e", 150),
+		UserAgent: strings.Repeat("u", 600),
+		Metadata:  map[string]interface{}{"blob": strings.Repeat("m", 3000)},
+	}
+
+	args := degradedAuditRow(e, errors.New("refused"))
+
+	if got := utf8.RuneCountInString(args[2].(string)); got != 100 {
+		t.Errorf("event_type kept %d runes, want 100", got)
+	}
+	out := args[9].(map[string]interface{})
+	if _, kept := out["blob"]; kept {
+		t.Error("the oversized metadata was kept as keys")
+	}
+	unquoted := func(v any) string {
+		t.Helper()
+		s, err := strconv.Unquote(v.(string))
+		if err != nil {
+			t.Fatalf("not a quoted string: %v", v)
+		}
+		return s
+	}
+	if meta := unquoted(out[refusedMetadataKey]); len(meta) != refusedValueLimit || !strings.HasPrefix(meta, `{"blob":"mmm`) {
+		t.Errorf("refused metadata kept %d bytes starting %.20q, want %d", len(meta), meta, refusedValueLimit)
+	}
+	refused := out[refusedColumnsKey].(map[string]string)
+	if ua := unquoted(refused["user_agent"]); ua != strings.Repeat("u", refusedValueLimit) {
+		t.Errorf("refused user agent kept %d bytes, want %d", len(ua), refusedValueLimit)
 	}
 }
 
