@@ -2,6 +2,7 @@ package email
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -143,6 +144,36 @@ func TestCompiledOverride_LegitimateOverrideStillRendersForLiveData(t *testing.T
 		if !strings.Contains(html, `href="`+liveResetURL+`"`) || !strings.Contains(html, liveCode) {
 			t.Errorf("the live link or code is missing from the message:\n%s", html)
 		}
+	}
+}
+
+// Each half of an override is validated alone, with a fixed .Subject in the
+// body. The pair is judged as well, with the subject it really renders: a body
+// that repeats a long subject can outgrow the render bound only as a pair.
+func TestCompileOverride_JudgesTheSubjectAndBodyAsAPair(t *testing.T) {
+	body := strings.Repeat("{{.Subject}} ", 1100)
+	if _, err := CompileOverride(TemplateOverride{Subject: "Short", HTMLContent: body}); err != nil {
+		t.Fatalf("with a short subject the pair is within bounds, got %v", err)
+	}
+	_, err := CompileOverride(TemplateOverride{Subject: strings.Repeat("s", 1000), HTMLContent: body})
+	if !errors.Is(err, errGuard) || !strings.Contains(err.Error(), "renders more than") {
+		t.Fatalf("CompileOverride = %v, want the pair refused for its size", err)
+	}
+}
+
+// The subject is scanned under the live non-secret fields too. One that is
+// clean for the validation app name and not for the real one is refused at send.
+func TestCompiledOverride_RenderScansTheSubjectItProduces(t *testing.T) {
+	c, err := CompileOverride(TemplateOverride{
+		Subject:     `Hello{{if eq .AppName "Acme Portal"}}<blink>{{end}}`,
+		HTMLContent: `<p>Hi</p>`,
+	})
+	if err != nil {
+		t.Fatalf("CompileOverride: %v", err)
+	}
+	subject, html, _, err := c.render(liveData())
+	if !errors.Is(err, errGuard) || subject != "" || html != "" {
+		t.Fatalf("render = %q, %q, %v; want the subject refused", subject, html, err)
 	}
 }
 
