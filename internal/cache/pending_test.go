@@ -65,6 +65,67 @@ func TestM22PendingCacheFailsUntilTheBackendIsReached(t *testing.T) {
 	if v, _ := backend.Get(ctx, "rl:login:x"); v != "1" {
 		t.Fatalf("the backend did not receive the write: %q", v)
 	}
+
+	// Every other call reaches the backend too.
+	if ok, err := p.SetIfNotExists(ctx, "k", "v", time.Minute); err != nil || !ok {
+		t.Fatalf("SetIfNotExists after connect = %v, %v", ok, err)
+	}
+	if ok, err := p.Exists(ctx, "k"); err != nil || !ok {
+		t.Fatalf("Exists after connect = %v, %v", ok, err)
+	}
+	if v, err := p.GetAndDelete(ctx, "k"); err != nil || v != "v" {
+		t.Fatalf("GetAndDelete after connect = %q, %v", v, err)
+	}
+	if err := backend.Set(ctx, "d", "x", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Delete(ctx, "d"); err != nil {
+		t.Fatalf("Delete after connect = %v", err)
+	}
+	if ok, _ := backend.Exists(ctx, "d"); ok {
+		t.Fatal("Delete did not reach the backend")
+	}
+}
+
+// closeCounting is a Cache that counts its Close calls.
+type closeCounting struct {
+	Cache
+	closed atomic.Int32
+}
+
+func (c *closeCounting) Close() error {
+	c.closed.Add(1)
+	return c.Cache.Close()
+}
+
+// A dial that succeeds after Close began is not installed: the connection is
+// closed, onConnect does not run and the cache stays unconnected.
+func TestPendingCacheDropsAConnectionThatArrivesAfterClose(t *testing.T) {
+	dialing := make(chan struct{})
+	release := make(chan struct{})
+	backend := &closeCounting{Cache: NewMemoryCache()}
+	var connected atomic.Bool
+	p := NewPending(func() (Cache, error) {
+		close(dialing)
+		<-release
+		return backend, nil
+	}, time.Millisecond, func() { connected.Store(true) })
+
+	<-dialing
+	closed := make(chan error, 1)
+	go func() { closed <- p.Close() }()
+	<-p.stop
+	close(release)
+
+	if err := <-closed; err != nil {
+		t.Fatalf("Close = %v", err)
+	}
+	if p.Connected() || connected.Load() {
+		t.Fatal("a connection that arrived after Close was installed")
+	}
+	if n := backend.closed.Load(); n != 1 {
+		t.Fatalf("the late connection was closed %d time(s), want 1", n)
+	}
 }
 
 func TestM22PendingCacheCloseStopsDialling(t *testing.T) {
