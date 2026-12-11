@@ -502,7 +502,8 @@ jobs:
         shell: bash
         run: |
           set -eu
-          rendered=$(helm template ci charts/vault --set trustedProxies=none | grep -oE 'ghcr\.io/42-v/vault42:[^"]+' | head -1)
+          rendered=$(helm template ci charts/vault --set trustedProxies=none |
+            grep -oE 'ghcr\.io/42-v/vault42:[^"]+' | head -1)
           appversion=$(grep -oE '^appVersion: "?[^"]+' charts/vault/Chart.yaml | sed 's/^appVersion: "\?//')
           echo "rendered=$rendered appVersion=$appversion"
           [ "$rendered" = "ghcr.io/42-v/vault42:${appversion}" ]

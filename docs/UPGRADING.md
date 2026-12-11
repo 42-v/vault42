@@ -196,7 +196,7 @@ that accepts service tokens.
 
 **Revocation.** Four differences a client or operator can see:
 
-- **Signed out means signed out.** Logout, sign-out-everywhere, a password change or reset,
+* **Signed out means signed out.** Logout, sign-out-everywhere, a password change or reset,
   and the admin lock, ban, forced reset and revoke-all now end the access tokens already
   issued, not only the refresh tokens. A client holding one gets `401` on its next request
   (within 10 seconds for an admin-plane action on a read route or an ordinary write route; at
@@ -205,13 +205,13 @@ that accepts service tokens.
   returns to the login screen at once rather than up to 15 minutes later. After `POST
   /user/password` the session that changed the password must log in again immediately; it
   always had to at its next refresh.
-- **`DELETE /user/account` requires step-up.** Call `POST /auth/confirm` first, as for the
+* **`DELETE /user/account` requires step-up.** Call `POST /auth/confirm` first, as for the
   other destructive routes; without it the answer is `403 requires_confirmation`. The password
   in the body is still required, and wrong ones count against the `/auth/confirm` lockout.
-- **A revoked client stops at once.** `/mint` and `/kms/unwrap` refuse its outstanding token
+* **A revoked client stops at once.** `/mint` and `/kms/unwrap` refuse its outstanding token
   immediately, `/service/documents` within 10 seconds. Previously all three honoured it for
   the rest of its 15 minutes.
-- **Client-credentials tokens are refused on user routes** (`401`). They were admitted as a
+* **Client-credentials tokens are refused on user routes** (`401`). They were admitted as a
   user that did not exist and saw empty collections. The token-type rule above refuses them
   first; the account check refuses any subject that is not a user as well.
 
@@ -231,28 +231,28 @@ During a rolling upgrade a login code mailed by an old pod is looked up under a 
 key by a new pod: it is refused and counted as a second-factor failure. Ask the user to
 request a new code.
 
-- **A login completed with the emailed code is `urn:vault42:aal:1`, and its `amr` no longer
+* **A login completed with the emailed code is `urn:vault42:aal:1`, and its `amr` no longer
   carries `mfa`.** It was `aal:2` with `["pwd","otp","mfa"]`. The code goes to the mailbox the
   reset link goes to, so it is not an independent second factor. A relying party that
   requires `aal:2` will refuse users who have not enrolled TOTP or a passkey.
-- **The emailed code is bound to the challenge that requested it.** A code mailed for one
+* **The emailed code is bound to the challenge that requested it.** A code mailed for one
   login attempt no longer completes another. A client that calls `/auth/login` twice must
   use the newest challenge with the newest code, or call
   `POST /auth/2fa/email-otp/resend` on the challenge it holds.
-- **Second-factor verification can answer `second_factor_locked`.** `429` with
+* **Second-factor verification can answer `second_factor_locked`.** `429` with
   `Retry-After` after 10, 20, 30 and 40 consecutive failed TOTP, backup-code or emailed-code
   attempts (15 minutes, 1 hour, 4 hours, 24 hours), and `403` at 50, which no wait lifts.
   The account holder's way out is a password reset from their mailbox, at most twice
   between successful second factors; after that, `POST /admin/users/{id}/unlock`. Passkey
   sign-in is not affected by the lock.
-- **With `VAULT_MFA_REQUIRED=false`, the first login to an account answers with a
+* **With `VAULT_MFA_REQUIRED=false`, the first login to an account answers with a
   challenge and mails a code**, as it does for every login when the setting is on. Later
   logins are single-step as before. Deployments without a mail provider are unchanged.
-- **Registering an address whose earlier registration was never verified replaces it** and
+* **Registering an address whose earlier registration was never verified replaces it** and
   mails a new link; the earlier link stops working. It used to be dropped silently.
-- **`POST /auth/2fa/totp/verify` with a challenge token answers `404 totp_not_setup` for a
+* **`POST /auth/2fa/totp/verify` with a challenge token answers `404 totp_not_setup` for a
   secret that was never confirmed**, and an unconfirmed setup expires after 15 minutes.
-- **`POST /auth/password/reset/confirm` refuses the current password:** a new password equal
+* **`POST /auth/password/reset/confirm` refuses the current password:** a new password equal
   to the current one is `400 password_recently_used`. Its own rate limit stays 1.2.0's 10 per
   hour per address.
 
@@ -260,15 +260,15 @@ One admin route is new: `POST /admin/users/{id}/reset-mfa` (`users:unenroll`, `s
 
 **Federation and admin plane.**
 
-- **Signing in with a provider whose identity is not yet linked to an existing account no
+* **Signing in with a provider whose identity is not yet linked to an existing account no
   longer links or signs in.** The owner is mailed a single-use confirmation link that works
   only in the browser that started the sign-in. The SPA receives
   `#error=link_confirmation_required` whatever the account's state (locked, banned and
   disabled accounts used to get `403 account_*` here). New accounts are unchanged.
-- **A completed password reset removes every provider link** from the account.
-- **An admin lock no longer ends live admin sessions,** and `POST /admin/admins/{id}/unlock`
+* **A completed password reset removes every provider link** from the account.
+* **An admin lock no longer ends live admin sessions,** and `POST /admin/admins/{id}/unlock`
   clears it.
-- **A request carrying a forwarding header that vault42 does not read** is counted in
+* **A request carrying a forwarding header that vault42 does not read** is counted in
   `vault_unread_forwarding_headers_total`; a steady rate means a proxy is in front of a
   deployment configured with `TRUSTED_PROXIES=none`.
 
