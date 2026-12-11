@@ -415,6 +415,22 @@ func TestLoadConfigAdminTokenFileMissing(t *testing.T) {
 	}
 }
 
+// The Redis password file is held to the same rule: a bridge that cannot read
+// it does not start, rather than connect without the password it was given.
+func TestLoadConfigRedisPasswordFileMissing(t *testing.T) {
+	clearBridgeEnv(t)
+	setRequiredUpstreams(t)
+	t.Setenv("BRIDGE_REDIS_PASSWORD_FILE", filepath.Join(t.TempDir(), "does-not-exist"))
+
+	cfg, err := LoadConfig()
+	if err == nil {
+		t.Fatalf("LoadConfig = %+v, want an error", cfg)
+	}
+	if !strings.Contains(err.Error(), "reading redis password file") {
+		t.Errorf("error = %v, want it to mention reading the redis password file", err)
+	}
+}
+
 // TestLoadConfigTrustedProxies is the parsing half of the most
 // security-sensitive setting in the file. A CIDR that silently failed to parse
 // would leave the list shorter than the operator intended, which fails closed,

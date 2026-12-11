@@ -368,6 +368,42 @@ func TestDecoyWebhookCarriesTheEvidence(t *testing.T) {
 	}
 }
 
+// A decoy hit whose flag was stored as the source's whole /48 names that network
+// in its webhook event.
+func TestDecoyWebhookNamesTheNetworkOfAPrefixFlag(t *testing.T) {
+	payloads := make(chan map[string]interface{}, 2)
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var doc map[string]interface{}
+		if err := json.NewDecoder(r.Body).Decode(&doc); err == nil {
+			payloads <- doc
+		}
+	}))
+	defer hook.Close()
+
+	fs := NewFlagStore(time.Hour, "")
+	for i := range maxFlaggedPerPrefix {
+		fs.Flag(fmt.Sprintf("2001:db8:aa:%x::1", i), "decoy:/wp-login.php", 100)
+	}
+	ws := NewWebhookSender(hook.URL)
+	defer ws.Close()
+	dh := NewDecoyHandler(fs, ws)
+
+	req := httptest.NewRequest(http.MethodPost, "/wp-login.php", nil)
+	dh.ServeDecoy(httptest.NewRecorder(), req, "2001:db8:aa:ffff::5", "wp-login.html", false)
+
+	select {
+	case doc := <-payloads:
+		if doc["event"] != "decoy_hit" || doc["flagged"] != true || doc["network"] != "2001:db8:aa::/48" {
+			t.Errorf("webhook = %v, want a flagged decoy_hit naming 2001:db8:aa::/48", doc)
+		}
+		if _, refused := doc["flag_refused"]; refused {
+			t.Errorf("webhook = %v, a stored prefix flag reported as refused", doc)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no webhook fired for a decoy hit")
+	}
+}
+
 // TestDecoyHandlerConcurrentUse hammers the handler from many goroutines. A
 // scanner sprays decoy paths in parallel by design, so this is the traffic shape
 // the trap actually meets, and every caller must come away flagged with a page
