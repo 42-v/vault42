@@ -344,6 +344,48 @@ func TestBridgeShedsAboveTheInflightCap(t *testing.T) {
 	}
 }
 
+// A decoy hit and a flagged caller's request are shed like any other once
+// their pool is full: 503 with Retry-After and nothing served behind it.
+func TestBridgeShedsDecoyAndHoneypotTrafficAboveTheirCaps(t *testing.T) {
+	for name, tc := range map[string]struct {
+		edit func(*Config)
+		fill func(*Bridge) chan struct{}
+		path string
+	}{
+		"decoy": {
+			edit: func(c *Config) { c.MaxInflight = 1 },
+			fill: func(b *Bridge) chan struct{} { return b.inflight },
+			path: "/wp-login.php",
+		},
+		"honeypot": {
+			edit: func(c *Config) { c.HoneypotMaxInflight = 1 },
+			fill: func(b *Bridge) chan struct{} { return b.honeypotInflight },
+			path: "/auth/login",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, _ := testBridge(t, tc.edit)
+			b.flags.Flag("203.0.113.41", "x", 100)
+			slots := tc.fill(b)
+			slots <- struct{}{}
+			defer func() { <-slots }()
+
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			req.RemoteAddr = "203.0.113.41:5000"
+			req.Header.Set("User-Agent", "Mozilla/5.0")
+			rec := httptest.NewRecorder()
+			b.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+				t.Fatalf("status = %d, Retry-After %q; want a 503 shed", rec.Code, rec.Header().Get("Retry-After"))
+			}
+			if body := rec.Body.String(); body != "Service Unavailable\n" {
+				t.Fatalf("the shed request was served as well: %q", body)
+			}
+		})
+	}
+}
+
 // TestBridgeUpstreamTransportIsBounded pins the transport limits, because a
 // default transport sets neither a connection cap nor a response-header
 // deadline and that is what turns a silent upstream into an unbounded

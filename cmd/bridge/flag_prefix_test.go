@@ -152,6 +152,68 @@ func TestCollapsedPrefixFlagPersistsAndCanBeRemoved(t *testing.T) {
 	}
 }
 
+// A flag stored as the source's whole /48 is logged as such and webhooked as
+// auto_flag_prefix naming the network.
+func TestAPrefixFlagIsReportedWithItsNetwork(t *testing.T) {
+	payloads := make(chan map[string]interface{}, 4)
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var doc map[string]interface{}
+		if err := json.NewDecoder(r.Body).Decode(&doc); err == nil {
+			payloads <- doc
+		}
+	}))
+	defer hook.Close()
+	f := newFixture(t, nil, nil, func(c *Config) { c.WebhookURL = hook.URL })
+
+	out := captureBridgeLog(t, func() {
+		f.bridge.reportFlag(FlagStoredPrefix, "2001:db8:aa::/48", "2001:db8:aa:1::5", "score=40", map[string]interface{}{"score": 40})
+	})
+
+	if !strings.Contains(out, "by flagging its whole network") {
+		t.Errorf("the prefix flag is not logged as one: %q", out)
+	}
+	select {
+	case doc := <-payloads:
+		if doc["event"] != "auto_flag_prefix" || doc["network"] != "2001:db8:aa::/48" {
+			t.Fatalf("webhook = %v, want auto_flag_prefix naming the network", doc)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no webhook for the prefix flag")
+	}
+}
+
+// A Redis that refuses the bridge stops NewBridge: flags that would be neither
+// persisted nor shared are not a configuration to start on.
+func TestNewBridgeStopsOnARedisThatRefusesIt(t *testing.T) {
+	redis := newFakeRedis(t)
+	redis.script(func([]string) redisReply { return redisReply{raw: "-NOAUTH Authentication required.\r\n"} })
+
+	b, err := NewBridge(&Config{
+		RealUpstream:     "http://127.0.0.1:1",
+		HoneypotUpstream: "http://127.0.0.1:2",
+		FlagTTL:          time.Hour,
+		RedisAddr:        redis.addr(),
+	})
+
+	if err == nil || b != nil || !strings.Contains(err.Error(), "refused the bridge") {
+		t.Fatalf("NewBridge = %v, %v; want the refusal", b, err)
+	}
+}
+
+// Only a GET or HEAD can be a passive foreign fetch; a POST naming another
+// site is not one.
+func TestAForeignPostIsNotAPassiveFetch(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/wp-login.php", nil)
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	if passiveForeignFetch(r) {
+		t.Fatal("a cross-site POST was treated as a passive fetch")
+	}
+	r.Method = http.MethodGet
+	if !passiveForeignFetch(r) {
+		t.Fatal("setup: the same request as a GET should be a passive foreign fetch")
+	}
+}
+
 // R6 V2-2. A refused flag was logged as "auto-flagged" / "flagged=true" and
 // webhooked as auto_flag / decoy_hit while the source went on reaching the real
 // vault, and the refusal line named "invalid_ip".
