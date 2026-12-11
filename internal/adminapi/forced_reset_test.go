@@ -215,6 +215,38 @@ func TestRequirePasswordReset_ReportsAFailedRevocationInsteadOfClaimingIt(t *tes
 	}
 }
 
+// The refresh families can be revoked while the session stamp that ends the
+// access tokens they already produced fails. Those tokens still work, so the
+// answer and the audit row both say the sessions were not revoked, and the
+// demand for a reset still stands.
+func TestRequirePasswordReset_AFailedSessionStampIsReportedNotClaimed(t *testing.T) {
+	users := newForcedResetRecorder(&model.User{ID: "u-1"})
+	users.InvalidateSessionsFn = func(context.Context, string) (time.Time, error) {
+		return time.Time{}, errors.New("stamp refused")
+	}
+	logger, rows := auditCapture()
+	h := &Handler{users: users, tokens: &mocks.MockRefreshTokenRepo{}, auditLog: logger}
+
+	rec := httptest.NewRecorder()
+	h.RequirePasswordReset(rec, forcedResetReq(http.MethodPost,
+		"/admin/users/u-1/require-password-reset", "u-1", `{"reason":"takeover"}`))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: the flag committed", rec.Code)
+	}
+	if len(users.setCalls) != 1 || users.setCalls[0] != "u-1" || len(users.clearCalls) != 0 {
+		t.Fatalf("set = %v, clear = %v; want the reset demand for u-1 left standing",
+			users.setCalls, users.clearCalls)
+	}
+	body := decodeBody(t, rec)
+	if body["status"] != "password_reset_required" || body["sessions_revoked"] != false {
+		t.Errorf("answer = %v, want password_reset_required with sessions_revoked false", body)
+	}
+	if len(*rows) != 1 || (*rows)[0].Metadata["sessions_revoked"] != false {
+		t.Errorf("audit rows = %d, want one with sessions_revoked false", len(*rows))
+	}
+}
+
 // The token repository arrives as a positional argument and cmd/admin-gateway
 // has passed nil for it before, on LockUser, where the panic landed after the
 // write had committed. The same shape of mistake here must not turn an imposed
