@@ -16,6 +16,12 @@ import (
 func TestResetConfirm_ClearsImportPending(t *testing.T) {
 	var cleared bool
 	cache := &mocks.MockCache{
+		GetFn: func(_ context.Context, key string) (string, error) {
+			if strings.HasPrefix(key, "reset:") {
+				return "u-imp", nil
+			}
+			return "", nil
+		},
 		GetAndDeleteFn: func(_ context.Context, key string) (string, error) {
 			if strings.HasPrefix(key, "reset:") {
 				return "u-imp", nil

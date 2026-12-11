@@ -52,7 +52,7 @@ func TestARotationKeepsTheBindingAndTheOriginalAuthTimeWithoutRestatingFactors(t
 	ctx := dpop.WithThumbprint(context.Background(), testJKT)
 
 	origin := time.Now().Add(-3 * time.Hour).Truncate(time.Second)
-	pair, err := svc.IssueRotatedPair(ctx, "user-1", []string{"user"}, []string{"read"}, "", "fp", "family-1", origin)
+	pair, err := svc.IssueRotatedPair(ctx, "user-1", []string{"user"}, []string{"read"}, "", "fp", "family-1", origin, time.Time{})
 	if err != nil {
 		t.Fatalf("IssueRotatedPair: %v", err)
 	}

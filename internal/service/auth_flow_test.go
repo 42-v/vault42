@@ -879,6 +879,35 @@ func TestRefreshRejectsBannedUserAndRevokesFamily(t *testing.T) {
 	}
 }
 
+// Tombstone-first is only safe because a tombstone stops authenticating at once. Erasure
+// purges the refresh tokens last of all, so during the cascade, or after one that died
+// part way, a token still in the store must not mint a fresh session for the erased account.
+func TestRefreshRefusesATombstonedAccountAndRevokesFamily(t *testing.T) {
+	fp := vaultcrypto.ComputeFingerprint(vaultcrypto.FingerprintInput{IP: "1.2.3.4", UserAgent: "TestAgent"})
+	revokedFamily := ""
+	svc, _ := newMockAuthService(t, func(o *mockAuthOpts) {
+		o.tokenRepo.GetByTokenHashFn = func(_ context.Context, _ string) (*model.RefreshToken, error) {
+			return &model.RefreshToken{
+				ID: "rt-1", UserID: "user-1", FamilyID: "fam-1",
+				FingerprintHash: fp, ExpiresAt: time.Now().Add(time.Hour),
+			}, nil
+		}
+		o.tokenRepo.MarkUsedFn = func(_ context.Context, _ string) (bool, error) { return true, nil }
+		o.tokenRepo.RevokeFamilyFn = func(_ context.Context, fam string) error { revokedFamily = fam; return nil }
+		o.userRepo.GetByIDFn = func(_ context.Context, id string) (*model.User, error) {
+			return &model.User{ID: id, Deleted: true}, nil
+		}
+	})
+
+	_, err := svc.Refresh(context.Background(), "tok", "1.2.3.4", "TestAgent", vaultcrypto.FingerprintInput{})
+	if !errors.Is(err, ErrTokenInvalid) {
+		t.Fatalf("a tombstone's refresh should return ErrTokenInvalid, got %v", err)
+	}
+	if revokedFamily != "fam-1" {
+		t.Fatalf("a tombstone's refresh must revoke the token family, revoked=%q", revokedFamily)
+	}
+}
+
 func TestRefreshNewTokenInSameFamily(t *testing.T) {
 	fp := vaultcrypto.ComputeFingerprint(vaultcrypto.FingerprintInput{
 		IP: "1.2.3.4", UserAgent: "TestAgent",

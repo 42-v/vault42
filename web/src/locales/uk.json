@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Не вказано --",
   "identity.sexMale": "Чоловіча",
   "identity.sexFemale": "Жіноча",
-  "identity.sexPreferNotToSay": "Не бажаю вказувати",
   "identity.billingAddress": "Адреса для виставлення рахунків",
   "identity.hideBilling": "Сховати",
   "identity.addBilling": "Додати платіжну інформацію",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Цей код уже використано. Будь ласка, скористайтеся новим.",
   "error.password_recently_used": "Ви нещодавно використовували цей пароль. Будь ласка, оберіть інший.",
   "error.no_webauthn_credentials": "До цього облікового запису не прив'язано жодного ключа безпеки.",
-  "error.password_reset_required": "Цей обліковий запис має скинути пароль. Ми надіслали вам посилання електронною поштою."
+  "error.password_reset_required": "Цей обліковий запис має скинути пароль. Ми надіслали вам посилання електронною поштою.",
+
+  "login.twoFactorUnavailable": "Для цього облікового запису потрібен другий фактор, але тут жоден не можна використати. Зверніться до адміністратора.",
+  "login.resendFailed": "Не вдалося повторно надіслати код. Спробуйте ще раз за хвилину.",
+
+  "account.title": "Обліковий запис",
+  "account.profileHeading": "Профіль",
+  "account.displayName": "Відображуване ім'я",
+  "account.profileSaved": "Ваш профіль оновлено.",
+  "account.exportHeading": "Ваші дані",
+  "account.exportDesc": "Завантажте копію персональних даних, що зберігаються про вас, у вигляді файлу JSON.",
+  "account.exportButton": "Завантажити мої дані",
+  "account.linkedHeading": "Пов'язані облікові записи для входу",
+  "account.linkedEmpty": "Пов'язаних облікових записів немає.",
+  "account.unlink": "Відв'язати",
+  "account.unlinkConfirm": "Відв'язати цей обліковий запис? Якщо ви входите через нього і не маєте пароля, ви більше не зможете увійти.",
+  "account.deleteHeading": "Видалення облікового запису",
+  "account.deleteDesc": "Ваш обліковий запис і дані, збережені разом із ним, буде видалено назавжди. Цю дію не можна скасувати.",
+  "account.deletePassword": "Введіть пароль для підтвердження",
+  "account.deleteButton": "Видалити мій обліковий запис",
+  "account.deleted": "Ваш обліковий запис видалено."
 }

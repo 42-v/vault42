@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Nije navedeno --",
   "identity.sexMale": "Muško",
   "identity.sexFemale": "Žensko",
-  "identity.sexPreferNotToSay": "Radije ne bih rekao/la",
   "identity.billingAddress": "Adresa za naplatu",
   "identity.hideBilling": "Sakrij",
   "identity.addBilling": "Dodaj podatke za naplatu",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Ovaj kod je već iskorišten. Upotrijebite novi.",
   "error.password_recently_used": "Nedavno ste koristili ovu lozinku. Odaberite drugu.",
   "error.no_webauthn_credentials": "Na ovom računu nije registriran nijedan sigurnosni ključ.",
-  "error.password_reset_required": "Ovaj račun mora ponovno postaviti lozinku. Poslali smo vam poveznicu e-poštom."
+  "error.password_reset_required": "Ovaj račun mora ponovno postaviti lozinku. Poslali smo vam poveznicu e-poštom.",
+
+  "login.twoFactorUnavailable": "Ovaj račun zahtijeva drugi faktor, ali se ovdje nijedan ne može upotrijebiti. Obratite se svom administratoru.",
+  "login.resendFailed": "Kôd nije moguće ponovno poslati. Pokušajte ponovno za trenutak.",
+
+  "account.title": "Račun",
+  "account.profileHeading": "Profil",
+  "account.displayName": "Prikazno ime",
+  "account.profileSaved": "Vaš je profil ažuriran.",
+  "account.exportHeading": "Vaši podaci",
+  "account.exportDesc": "Preuzmite kopiju osobnih podataka koji se o vama čuvaju kao JSON datoteku.",
+  "account.exportButton": "Preuzmi moje podatke",
+  "account.linkedHeading": "Povezani računi za prijavu",
+  "account.linkedEmpty": "Nema povezanih računa.",
+  "account.unlink": "Prekini vezu",
+  "account.unlinkConfirm": "Prekinuti vezu s ovim računom? Ako se putem njega prijavljujete, a nemate lozinku, više se nećete moći prijaviti.",
+  "account.deleteHeading": "Izbriši račun",
+  "account.deleteDesc": "Ovo trajno briše vaš račun i podatke pohranjene uz njega. To se ne može poništiti.",
+  "account.deletePassword": "Unesite svoju lozinku radi potvrde",
+  "account.deleteButton": "Izbriši moj račun",
+  "account.deleted": "Vaš je račun izbrisan."
 }

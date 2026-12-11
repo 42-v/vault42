@@ -9,7 +9,7 @@ if [ ! -x "$GOSEC_BIN" ]; then
   exit 0
 fi
 
-GOSEC_OUT=$("$GOSEC_BIN" -quiet -fmt=text ./... 2>&1) || true
+GOSEC_OUT=$("$GOSEC_BIN" -quiet -exclude-dir=tmp -fmt=text ./... 2>&1) || true
 GOSEC_HIGH=$(echo "$GOSEC_OUT" | grep -c '^\[' || true)
 if [ "$GOSEC_HIGH" -gt 0 ]; then
   echo "$GOSEC_OUT" | grep '^\[' | head -10

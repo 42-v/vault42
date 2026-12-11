@@ -30,20 +30,25 @@ import (
 //
 // Only POST, PUT and PATCH are in scope. A DELETE cannot put personal data back
 // onto a tombstoned account, and DELETE /user/account in particular MUST stay
-// reachable on one: the erasure cascade spans nine stores with no transaction,
+// reachable on one: the erasure cascade spans eleven stores with no transaction,
 // every step is idempotent, and re-running an interrupted erasure is the
 // documented way to finish it.
 
 // guardedWriteIdents are the identifiers that put middleware.LiveAccount into a
-// chain: the middleware itself plus the two route-builder closures defined in
-// setupRoutes. Both closures are separately asserted to contain liveMw by
+// chain: the middleware itself plus the route-builder closures defined in
+// setupRoutes. Each closure is separately asserted to contain liveMw by
 // TestTheWriteRouteBuildersAllApplyTheErasureGuard, so this list cannot be
 // satisfied by a wrapper that has quietly stopped applying it.
-var guardedWriteIdents = []string{"liveMw", "authedWrite", "confirmedWrite"}
+var guardedWriteIdents = []string{"liveMw", "authedWrite", "confirmedWrite", "authedChallenge", "challengeLimited"}
 
 // writeRouteBuilders are the local helpers whose whole job is to build a chain
 // for a route that writes personal data. Each must apply liveMw.
-var writeRouteBuilders = []string{"authedWrite", "confirmedWrite"}
+//
+// The two challenge builders are here because they accept an access token as well
+// as a challenge token, so "login refuses an erased account before a challenge
+// token exists" never covered them: a token minted before the erasure reached all
+// six routes, and email-otp/resend sent mail for the tombstone.
+var writeRouteBuilders = []string{"authedWrite", "confirmedWrite", "authedChallenge", "challengeLimited"}
 
 // erasureGuardExemptRoutes are the create-or-update registrations that
 // legitimately run no erased-account guard. Each needs a reason, because adding
@@ -53,19 +58,6 @@ var erasureGuardExemptRoutes = map[string]string{
 	"PUT /user/profile": "guarded in the handler and in the SQL instead, by #82: UpdateProfile reads the row and refuses Deleted, and UserRepo.Update carries AND deleted = FALSE and reports ErrUserNotUpdatable when it matches nothing. Adding the middleware here would read the same row a second time on a path that already has to read it.",
 
 	"PATCH /user/devices/{id}": "renames an existing device row and creates none. The erasure cascade calls devices.DeleteAllForUser, so a tombstoned account has no device left to rename and the UPDATE matches nothing.",
-
-	// The challenge-token family. A challenge token is minted only by a
-	// successful login, and AuthService.Login refuses user.Deleted
-	// (internal/service/auth.go) before it mints anything. CompleteMFALogin
-	// re-reads the row and refuses Deleted again, which covers an account erased
-	// inside the challenge window. So no challenge token for an erased account
-	// can exist, and none of these routes is reachable with one.
-	"POST /auth/2fa/totp/verify":            "challenge-token route; login refuses an erased account before a challenge token exists",
-	"POST /auth/2fa/webauthn/verify/begin":  "challenge-token route; login refuses an erased account before a challenge token exists",
-	"POST /auth/2fa/webauthn/verify/finish": "challenge-token route; login refuses an erased account before a challenge token exists",
-	"POST /auth/2fa/backup-code/verify":     "challenge-token route; login refuses an erased account before a challenge token exists",
-	"POST /auth/2fa/email-otp/verify":       "challenge-token route; login refuses an erased account before a challenge token exists",
-	"POST /auth/2fa/email-otp/resend":       "challenge-token route; login refuses an erased account before a challenge token exists",
 }
 
 // inScope reports whether a routing pattern is a create-or-update on a user's
@@ -193,4 +185,16 @@ func parseServerClosures(t *testing.T, path string) map[string]ast.Expr {
 		return true
 	})
 	return bodies
+}
+
+// The guard looks before the handler. The services look again after the write, and that
+// only happens if the deployment gave them something to look with: a service left without
+// it behaves exactly as before, so nothing but this notices the wiring going missing.
+func TestPersonalDataServicesLookAgainAfterTheyWrite(t *testing.T) {
+	src := commentFreeSource(t, filepath.Join(repoRoot(t), "internal", "server", "server.go"))
+	for _, want := range []string{"identitySvc.SetLiveCheck(isLive)", "blobSvc.SetLiveCheck(isLive)"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("internal/server/server.go no longer calls %s, so a write can outlive the erasure it raced", want)
+		}
+	}
 }

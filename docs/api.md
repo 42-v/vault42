@@ -155,7 +155,7 @@ Error codes are lowercase, underscore-separated strings (e.g., `invalid_credenti
 
 ## Rate Limiting
 
-Rate limits are enforced per-IP, per-user, or per-client depending on the endpoint. When rate limiting is active, the following headers are present on every response (including successful ones):
+Rate limits are enforced per-IP, per-user, or per-client depending on the endpoint. "Per IP" means the exact address for IPv4 and the `/64` for IPv6, because a `/64` is what one subscriber is handed; the per-source login lockout counts the same way. When rate limiting is active, the following headers are present on every response (including successful ones):
 
 | Header | Description |
 |--------|-------------|
@@ -346,6 +346,7 @@ vault_audit_events_dropped_total 0
 | `vault_tokens_issued_total` | Counter | Total access tokens issued (login + MFA completion) |
 | `vault_tokens_refreshed_total` | Counter | Total token refresh operations |
 | `vault_refresh_token_replays_total` | Counter | Refresh tokens presented after they were already spent. Each one burned a rotation family; any non-zero rate is a session credential in more than one pair of hands |
+| `vault_refresh_family_revoke_failures_total` | Counter | Refresh-token families a refused rotation (replay, fingerprint anomaly, account state, session lifetime or inactivity) tried to revoke and the store did not. The request was still refused; each one is a family that stayed live. A log line names the family, and the rotation-race `token_revoke` audit row and the `refresh_token_replayed` row carry `family_revoked` |
 | `vault_audit_buffer_full_total` | Counter | Audit events that arrived to a full in-memory buffer. Non-critical events were discarded; critical event types were written straight to the store instead |
 | `vault_audit_events_dropped_total` | Counter | Buffered audit entries discarded because the store rejected the batch and the retry would not fit back into the buffer |
 
@@ -757,8 +758,10 @@ curl -X POST https://vault42.example.com/auth/confirm \
 
 Request a password reset email. Always returns success to prevent user enumeration. Uses constant-time dummy hash verification when the user is not found.
 
+One account is sent at most one link per 5 minutes, whoever asks. A request inside that window answers the same `200`, sends nothing, and leaves the earlier link valid, so nobody who knows an address can flood the mailbox or kill a link its owner is using. Redeeming a link releases the window.
+
 **Authentication:** None
-**Rate limit:** 3 requests per hour (per IP)
+**Rate limit:** 3 requests per hour (per IP), fail-closed
 
 **Request body:**
 
@@ -796,7 +799,7 @@ curl -X POST https://vault42.example.com/auth/password/reset \
 Complete a password reset using the token from the reset email.
 
 **Authentication:** None
-**Rate limit:** 3 requests per hour (per IP)
+**Rate limit:** 10 requests per hour (per IP), fail-closed, in a bucket of its own: spending this limit does not stop anyone behind the same address from requesting a link
 
 **Request body:**
 
@@ -829,14 +832,15 @@ All existing refresh tokens for the user are revoked after a successful reset.
 | 503 | `server_busy` | Argon2id semaphore full (load shedding) |
 | 503 | `rate_limiter_unavailable` | Cache backend down; this limiter fails closed |
 
-**The reset token is spent before the new password is validated.** It is consumed
-by an atomic get-and-delete, deliberately, to close a reuse race -- so
-`password_breached` and `password_recently_used` reject the request *after* the
-token is already gone, and the same link cannot be retried with a better
-password. Only `invalid_request` and `password_too_short` are checked ahead of
-it. A client that lets the user pick a replacement password after one of those
-`400`s must send them through `POST /auth/password/reset` again for a fresh link;
-re-posting the old one returns `invalid_or_expired_token`.
+**The reset token is spent only once the new password has been accepted.** The
+token is looked up without being consumed, the password is checked
+(`password_too_short`, `password_breached`, `password_recently_used`) and hashed
+(`server_busy`), and only then is the token consumed by an atomic get-and-delete,
+which is what makes it single use: of two confirms racing on one link, exactly
+one writes a password and the other gets `invalid_or_expired_token`. After any of
+those `400`s or the `503`, the same link can be posted again with a different
+password. A link retired while the request was in flight (a newer reset request,
+a password change) is refused with `invalid_or_expired_token`.
 
 The two `500`s are not generic faults either. In both, the new password **is
 already in effect** and the token is likewise spent. The correct client response
@@ -1296,7 +1300,7 @@ Erase the authenticated user's account. **This is the most destructive endpoint 
 
 **Mounted only when an account-recovery repository is wired.** Where it is not, the route does not exist and answers a `text/plain` 404 rather than the JSON error envelope.
 
-**Authentication:** Bearer token **and** the current password in the request body. A stolen access token alone cannot erase an account.
+**Authentication:** Bearer token **and** the current password in the request body. A stolen access token alone cannot erase an account. On an account already tombstoned the password is not checked, since the scrub has removed it: re-issuing the request is how an interrupted erasure is finished, and all it can do at that point is remove what remains. `password` must still be present.
 **Rate limit:** 3 requests per hour (per IP), fail-closed
 
 **Request body:**
@@ -1389,6 +1393,9 @@ The endpoint aggregates the live repositories and stores nothing of its own, so 
     {"provider": "google", "provider_user_id": "1234567890",
      "email": "user@example.com", "created_at": "2026-01-04T09:14:00Z"}
   ],
+  "login_countries": [
+    {"country_code": "SK", "first_seen_at": "2026-01-04T09:14:00Z"}
+  ],
   "audit_events": [
     {"timestamp": "2026-08-10T08:03:00Z", "event_type": "login_success",
      "ip": "203.0.113.10", "user_agent": "Mozilla/5.0 ..."}
@@ -1409,7 +1416,7 @@ The endpoint aggregates the live repositories and stores nothing of its own, so 
 
 **Audit events are capped at 1000, most recent first.** Because a silently truncated export is indistinguishable from a complete one, the response always states the shape of the truncation: `audit_events_total` is how many exist, `audit_events_limit` is the cap, and `audit_events_truncated` says whether it was reached. A subject who sees `true` can ask the Operator for the remainder rather than assuming this is everything.
 
-`identity` is `null` when the identity store is disabled or the user has set no profile. `blobs` is `[]` when blob storage is disabled.
+`identity` is `null` when the identity store is disabled or the user has set no profile. `blobs` is `[]` when blob storage is disabled. `identity.marketing_consent` is the record behind `marketing_emails`, as on `GET /user/identity`. `login_countries` is every country the account has signed in from and when each was first seen; a failure to read it fails the export rather than returning an empty list.
 
 **`service_documents` carries the document bodies in full**, unlike `blobs`, which carries metadata only. A service document is arbitrary caller-supplied JSON stored against the user, so it is personal data the subject is entitled to receive and there is no metadata-only form of it that would satisfy the request. This category was missing from this page entirely until 1.0.3, which understated what an export contains -- the wrong direction for a document a data-subject or a DPO reads to decide whether the export is complete. `owner` appears only when the document is owned by someone other than the exporting user.
 
@@ -2896,7 +2903,7 @@ Handle the OAuth2 callback from the identity provider. Validates the state param
 
 A first-time sign-in is auto-provisioned only when the provider proves the caller owns the address. A provider that publishes no per-address verification signal (Facebook) or an OIDC issuer that answers `email_verified:false` cannot prove ownership: the asserted address is attacker-supplied, so creating an account on it would squat a stranger's mailbox and the create-vs-refuse outcome would reveal whether the address is registered. For such providers a first-time callback (no existing linked identity) is refused with a neutral redirect to `{origin}/oauth/callback#error=verification_required`, identical whether or not the address is registered; no account is created and no mail is sent. An identity already linked by `(provider, provider_user_id)` still signs in normally.
 
-If the user has MFA enabled, redirects to `{origin}/oauth/callback#requires_2fa=true&challenge_token=...` instead of issuing full tokens.
+If the user has MFA enabled, redirects to `{origin}/oauth/callback#requires_2fa=true&challenge_token=...&mfa_methods=totp,backup_code` instead of issuing full tokens. `mfa_methods` is comma-separated and names what can complete this challenge, chosen as a password login chooses it: the enrolled factors, or `email_otp` with a code mailed to someone who has none under `VAULT_MFA_REQUIRED`. It is absent when the factors could not be read: the challenge stays required and nothing can complete it, so a client says so instead of drawing an empty form.
 
 **DPoP:** this route is not wrapped in the DPoP middleware (`internal/server/server.go`). The identity provider redirects the browser with a GET, which cannot carry a `DPoP` proof, so the access or challenge token minted here never receives `cnf.jkt` even when `VAULT_DPOP_ENABLED` is on. `POST /auth/oauth2/exchange` returns that already-issued token. A later `POST /auth/2fa/*` verify *is* wrapped, so an MFA-completing federated login can still bind there. See `spec.md` section 0.6.2.
 
@@ -3925,7 +3932,7 @@ Create or replace one template override.
  "text_content": "...", "enabled": true}
 ```
 
-Content passes the same forbidden-pattern validation as filesystem overrides: `<script>`, `<iframe>`, `<object>`, `<embed>`, `<form action=...>`, `javascript:` URIs, `on*=` event handlers, and the Go template `call` and `js` directives are all rejected. Size is capped by `VAULT_MAX_EMAIL_TEMPLATE_SIZE`. `enabled` is a pointer field: omitting it leaves the current value unchanged.
+Content passes the same forbidden-pattern validation as filesystem overrides: `<script>`, `<iframe>`, `<object>`, `<embed>`, `<form action=...>`, `javascript:` URIs, `on*=` event handlers, and the Go template `call` and `js` directives are all rejected. A `subject` may not contain the code, token or link: a subject is shown on a lock screen and stored in the clear by every mail system it passes through. Size is capped by `VAULT_MAX_EMAIL_TEMPLATE_SIZE`. `enabled` is a pointer field: omitting it leaves the current value unchanged.
 
 **Success response (200 OK):** the stored override.
 

@@ -24,7 +24,7 @@ import (
 // branding in effect.
 func AppContext(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		app := r.Header.Get("X-Vault-App")
+		app := lastHeaderLine(r, "X-Vault-App")
 		if email.ValidApp(app) && isTrustedProxy(stripPort(r.RemoteAddr)) {
 			r = r.WithContext(email.WithApp(r.Context(), app))
 		}

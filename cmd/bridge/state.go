@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -62,11 +63,17 @@ func NewFlagStore(ttl time.Duration, redisAddr string) *FlagStore {
 	return fs
 }
 
-// Flag marks an IP as flagged.
-func (fs *FlagStore) Flag(ip, reason string, score int) {
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-
+// Flag marks an IP as flagged, and reports whether it did.
+//
+// A source already held is always renewed. A new one is refused at maxTrackedIPs,
+// the policy every other per-source table here follows, once expired entries have
+// been cleared to make room: one decoy hit per address costs an attacker nothing,
+// and an IPv6 /64 holds plenty of addresses.
+//
+// Redis is written outside the lock. IsFlagged takes it on every request, so
+// holding it across a network call let a Redis that stopped answering freeze the
+// bridge for every client.
+func (fs *FlagStore) Flag(ip, reason string, score int) bool {
 	now := time.Now()
 	entry := &FlagEntry{
 		IP:        ip,
@@ -75,7 +82,18 @@ func (fs *FlagStore) Flag(ip, reason string, score int) {
 		FlaggedAt: now,
 		ExpiresAt: now.Add(fs.ttl),
 	}
+
+	fs.mu.Lock()
+	if _, held := fs.flags[ip]; !held && len(fs.flags) >= maxTrackedIPs {
+		fs.reapLocked(now)
+		if len(fs.flags) >= maxTrackedIPs {
+			fs.mu.Unlock()
+			log.Printf("bridge: flag table full, refused %s", obfuscatedIP(ip)) // #nosec G706 -- masked network, never a full address
+			return false
+		}
+	}
 	fs.flags[ip] = entry
+	fs.mu.Unlock()
 
 	if fs.redis != nil {
 		val := encodeFlagValue(reason, score, now)
@@ -83,17 +101,18 @@ func (fs *FlagStore) Flag(ip, reason string, score int) {
 			log.Printf("bridge: redis SET failed for %s: %v", obfuscatedIP(ip), err) // #nosec G706 -- masked network, never a full address
 		}
 	}
+	return true
 }
 
 // Unflag removes a flagged IP.
 func (fs *FlagStore) Unflag(ip string) bool {
 	fs.mu.Lock()
-	defer fs.mu.Unlock()
-
-	if _, ok := fs.flags[ip]; !ok {
+	_, held := fs.flags[ip]
+	delete(fs.flags, ip)
+	fs.mu.Unlock()
+	if !held {
 		return false
 	}
-	delete(fs.flags, ip)
 
 	if fs.redis != nil {
 		if err := fs.redis.Del("bridge:flag:" + ip); err != nil {
@@ -134,8 +153,10 @@ func (fs *FlagStore) List() []FlagEntry {
 func (fs *FlagStore) Reap() {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
+	fs.reapLocked(time.Now())
+}
 
-	now := time.Now()
+func (fs *FlagStore) reapLocked(now time.Time) {
 	for ip, entry := range fs.flags {
 		if now.After(entry.ExpiresAt) {
 			delete(fs.flags, ip)
@@ -217,31 +238,67 @@ func (fs *FlagStore) loadFromRedis() {
 // Minimal inline RESP2 Redis client — GET, SET (with EX), DEL, SCAN only.
 
 type redisClient struct {
-	conn net.Conn
-	mu   sync.Mutex
-	r    *bufio.Reader
+	addr    string
+	timeout time.Duration
+	conn    net.Conn
+	closed  bool
+	mu      sync.Mutex
+	r       *bufio.Reader
 }
 
+// redisIOTimeout bounds one command. It is on the request path of whoever just
+// tripped a flag, and Redis here is only persistence: the flag has already taken
+// effect in memory.
+const redisIOTimeout = 2 * time.Second
+
+// redisReplyError is an error the server answered with. The stream is still in
+// step after one, unlike after a network failure.
+type redisReplyError string
+
+func (e redisReplyError) Error() string { return "redis: " + string(e) }
+
 func newRedisClient(addr string) (*redisClient, error) {
-	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
-	if err != nil {
+	rc := &redisClient{addr: addr, timeout: redisIOTimeout}
+	if err := rc.dial(); err != nil {
 		return nil, err
 	}
-	return &redisClient{
-		conn: conn,
-		r:    bufio.NewReader(conn),
-	}, nil
+	return rc, nil
+}
+
+func (rc *redisClient) dial() error {
+	conn, err := net.DialTimeout("tcp", rc.addr, 5*time.Second)
+	if err != nil {
+		return err
+	}
+	rc.conn = conn
+	rc.r = bufio.NewReader(conn)
+	return nil
 }
 
 func (rc *redisClient) Close() {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
-	rc.conn.Close() // #nosec G104 -- best-effort close
+	rc.closed = true
+	if rc.conn != nil {
+		rc.conn.Close() // #nosec G104 -- best-effort close
+	}
 }
 
+// do runs one command. Anything but an error reply drops the connection, because
+// a reply that timed out can still arrive and would answer the next command: a
+// flag read back wrong, for good, is worse than a reconnect. The next call redials.
 func (rc *redisClient) do(args ...string) (string, error) {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
+
+	if rc.closed {
+		return "", errors.New("redis: client is closed")
+	}
+	if rc.conn == nil {
+		if err := rc.dial(); err != nil {
+			return "", err
+		}
+	}
 
 	// Build RESP array
 	cmd := fmt.Sprintf("*%d\r\n", len(args))
@@ -249,11 +306,26 @@ func (rc *redisClient) do(args ...string) (string, error) {
 		cmd += fmt.Sprintf("$%d\r\n%s\r\n", len(arg), arg)
 	}
 
+	if err := rc.conn.SetDeadline(time.Now().Add(rc.timeout)); err != nil {
+		rc.drop()
+		return "", err
+	}
 	if _, err := rc.conn.Write([]byte(cmd)); err != nil {
+		rc.drop()
 		return "", err
 	}
 
-	return rc.readReply()
+	reply, err := rc.readReply()
+	var replyErr redisReplyError
+	if err != nil && !errors.As(err, &replyErr) {
+		rc.drop()
+	}
+	return reply, err
+}
+
+func (rc *redisClient) drop() {
+	rc.conn.Close() // #nosec G104 -- the connection is already being abandoned
+	rc.conn = nil
 }
 
 func (rc *redisClient) readReply() (string, error) {
@@ -262,12 +334,15 @@ func (rc *redisClient) readReply() (string, error) {
 		return "", err
 	}
 	line = strings.TrimRight(line, "\r\n")
+	if line == "" {
+		return "", errors.New("redis: empty reply")
+	}
 
 	switch line[0] {
 	case '+': // Simple string
 		return line[1:], nil
 	case '-': // Error
-		return "", fmt.Errorf("redis: %s", line[1:])
+		return "", redisReplyError(line[1:])
 	case ':': // Integer
 		return line[1:], nil
 	case '$': // Bulk string

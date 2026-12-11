@@ -16,6 +16,7 @@ export { useOAuth } from './composables/useOAuth'
 export { useConfirm } from './composables/useConfirm'
 export { useIdentity } from './composables/useIdentity'
 export { useBlobs } from './composables/useBlobs'
+export { useAccount } from './composables/useAccount'
 
 // I18n
 export { createI18n, createI18nPlugin, useT, I18N_KEY } from './i18n'
@@ -55,4 +56,8 @@ export type {
   BlobListResult,
   BlobQuota,
   Capabilities,
+  ProfileUpdate,
+  SocialAccount,
+  DataExport,
+  MarketingConsent,
 } from './types'

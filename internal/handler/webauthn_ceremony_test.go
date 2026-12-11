@@ -696,3 +696,63 @@ func TestWebAuthnVerifyFinish_ForeignCredentialIsRefused(t *testing.T) {
 		t.Error("a foreign credential completed the second factor")
 	}
 }
+
+// A ceremony's session is consumed by the first attempt to finish it. A session still
+// there afterwards lets one signed assertion, or one attestation, be replayed for as long
+// as the session lives, and the challenge is the only thing that makes either fresh.
+func TestWebAuthnRegisterFinish_SessionIsSingleUse(t *testing.T) {
+	wan := newWanfidoWebAuthn(t)
+	auth := newWanfidoAuthenticator(t, "single-use-registration")
+	sessions := newWanfidoSessionCache()
+	challenge := wanfidoRegistrationSession(t, wan, sessions, "user-1")
+
+	credRepo := &mocks.MockWebAuthnRepo{
+		ListByUserFn: func(context.Context, string) ([]*model.WebAuthnCredential, error) { return nil, nil },
+		CreateFn:     func(context.Context, *model.WebAuthnCredential) error { return nil },
+	}
+	h := NewWebAuthnHandler(credRepo, newWanfidoUserRepo(), sessions, wan, nil, false)
+
+	first := httptest.NewRecorder()
+	h.RegisterFinish(first, setAuthContext(auth.attestationRequest(t, challenge, 7), "user-1"))
+	if first.Code != http.StatusOK {
+		t.Fatalf("the first finish answered %d: %s", first.Code, first.Body.String())
+	}
+
+	replay := httptest.NewRecorder()
+	h.RegisterFinish(replay, setAuthContext(auth.attestationRequest(t, challenge, 7), "user-1"))
+	if replay.Code != http.StatusBadRequest || !strings.Contains(replay.Body.String(), "no_pending_registration") {
+		t.Errorf("the replay answered %d: %s", replay.Code, replay.Body.String())
+	}
+}
+
+func TestWebAuthnVerifyFinish_SessionIsSingleUse(t *testing.T) {
+	wan := newWanfidoWebAuthn(t)
+	auth := newWanfidoAuthenticator(t, "single-use-assertion")
+	sessions := newWanfidoSessionCache()
+	existing := []*model.WebAuthnCredential{
+		{ID: "cred-row-1", UserID: "user-1", CredentialID: auth.credID, PublicKey: auth.coseKey(), SignCount: 4},
+	}
+	challenge := wanfidoLoginSession(t, wan, sessions, "user-1", existing)
+
+	credRepo := &mocks.MockWebAuthnRepo{
+		ListByUserFn:      func(context.Context, string) ([]*model.WebAuthnCredential, error) { return existing, nil },
+		UpdateSignCountFn: func(context.Context, string, int) error { return nil },
+	}
+	h := NewWebAuthnHandler(credRepo, newWanfidoUserRepo(), sessions, wan, nil, false)
+
+	assertion := func(count uint32) *http.Request {
+		return setAuthContext(auth.assertionRequest(t, challenge, count, wanfidoFlagUP|wanfidoFlagUV, nil), "user-1")
+	}
+	first := httptest.NewRecorder()
+	h.VerifyFinish(first, assertion(9))
+	if first.Code != http.StatusOK {
+		t.Fatalf("the first finish answered %d: %s", first.Code, first.Body.String())
+	}
+
+	// A higher count, so the clone check cannot be what refuses it.
+	replay := httptest.NewRecorder()
+	h.VerifyFinish(replay, assertion(10))
+	if replay.Code != http.StatusBadRequest || !strings.Contains(replay.Body.String(), "no_pending_verification") {
+		t.Errorf("the replay answered %d: %s", replay.Code, replay.Body.String())
+	}
+}

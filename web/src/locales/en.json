@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Not specified --",
   "identity.sexMale": "Male",
   "identity.sexFemale": "Female",
-  "identity.sexPreferNotToSay": "Prefer not to say",
   "identity.billingAddress": "Billing Address",
   "identity.hideBilling": "Hide",
   "identity.addBilling": "Add billing info",
@@ -357,5 +356,25 @@
   "error.code_already_used": "That code has already been used. Please use a new one.",
   "error.password_recently_used": "You have used this password recently. Please choose a different one.",
   "error.no_webauthn_credentials": "No security keys are registered on this account.",
-  "error.password_reset_required": "This account must reset its password. We have emailed you a reset link."
+  "error.password_reset_required": "This account must reset its password. We have emailed you a reset link.",
+
+  "login.twoFactorUnavailable": "This account needs a second factor, but none can be used here. Contact your administrator.",
+  "login.resendFailed": "The code could not be sent again. Try again in a moment.",
+
+  "account.title": "Account",
+  "account.profileHeading": "Profile",
+  "account.displayName": "Display name",
+  "account.profileSaved": "Your profile has been updated.",
+  "account.exportHeading": "Your data",
+  "account.exportDesc": "Download a copy of the personal data held about you, as a JSON file.",
+  "account.exportButton": "Download my data",
+  "account.linkedHeading": "Linked sign-in accounts",
+  "account.linkedEmpty": "No accounts are linked.",
+  "account.unlink": "Unlink",
+  "account.unlinkConfirm": "Unlink this account? If it is how you sign in and you have no password, you will not be able to sign in again.",
+  "account.deleteHeading": "Delete account",
+  "account.deleteDesc": "This permanently erases your account and the data stored with it. It cannot be undone.",
+  "account.deletePassword": "Enter your password to confirm",
+  "account.deleteButton": "Delete my account",
+  "account.deleted": "Your account has been deleted."
 }

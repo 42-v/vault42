@@ -45,6 +45,7 @@ function createTestRouter() {
       { path: '/identity', component: stub },
       { path: '/storage', component: stub },
       { path: '/profile', component: stub },
+      { path: '/account', component: stub },
       { path: '/sessions', component: stub },
       { path: '/2fa', component: stub },
       { path: '/password', component: stub },
@@ -148,6 +149,17 @@ describe('App Navigation', () => {
     const identityLink = wrapper.findAll('a').find(a => a.text() === 'Identity')
     expect(identityLink).toBeDefined()
     expect(identityLink!.attributes('href')).toBe('/identity')
+  })
+
+  it('links to the account page', async () => {
+    const router = createTestRouter()
+    await router.push('/')
+    await router.isReady()
+
+    const wrapper = mount(App, { global: { plugins: [router] } })
+
+    const link = wrapper.findAll('a').find(a => a.text() === 'Account')
+    expect(link!.attributes('href')).toBe('/account')
   })
 
   it('Storage link points to /storage', async () => {
@@ -289,14 +301,13 @@ describe('App Navigation', () => {
     })
 
     // Mobile menu should not be visible initially
-    expect(wrapper.text()).not.toContain('Account')
+    expect(wrapper.text()).not.toContain('Personal Info')
 
     // Click hamburger
     const hamburgerBtn = wrapper.findAll('button').find(b => b.classes().includes('md:hidden'))
     await hamburgerBtn!.trigger('click')
 
     // Mobile menu should now show
-    expect(wrapper.text()).toContain('Account')
     expect(wrapper.text()).toContain('Personal Info')
     expect(wrapper.text()).toContain('Encrypted Storage')
   })

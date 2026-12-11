@@ -18,7 +18,7 @@ This guide covers deploying Vault42 on a Raspberry Pi 5 or similar ARM64 device 
 The automated setup script handles everything:
 
 ```bash
-VERSION=1.1.3
+VERSION=1.2.0
 
 # Download the release tarball and verify it before unpacking. See
 # ../SECURITY.md for the full signature-verification procedure.
@@ -135,7 +135,7 @@ the chart.
 microk8s helm3 upgrade --install vault42 charts/vault \
   -n vault42 \
   -f charts/vault/values-embedded.yaml \
-  --set image.tag=1.1.3 \
+  --set image.tag=1.2.0 \
   --set secrets.existingSecret=vault42-secrets \
   --set origin=https://vault42.local
 ```
@@ -275,6 +275,8 @@ microk8s kubectl -n vault42 set env deployment/vault42 \
 ```
 
 `REAL_IP_HEADER` and `GEO_IP_HEADER` are proxy-agnostic: set them to whatever header your proxy injects (`X-Real-IP` for nginx, a custom header for anything else). Geo-fencing is inert without `GEO_IP_HEADER` -- an absent header is not a country match, so `GEO_ALLOWLIST` alone blocks nobody. Use `T1` in `GEO_BLOCKLIST` for Cloudflare's Tor exit-node code. The IP blocklist supports runtime updates for dynamic banning.
+
+A proxy may overwrite these headers or append to them. Vault42 reads what the proxy vouches for either way: the last line of `REAL_IP_HEADER`, `GEO_IP_HEADER`, `VAULT_TLS_FINGERPRINT_HEADER` and `X-Vault-App`, and the rightmost comma-separated value of the address and country headers. The fingerprint is one opaque value and is never split, since a raw JA3 contains commas.
 
 **Get `TRUSTED_PROXIES` right or the rest is theatre.** Client IP resolution only honours `REAL_IP_HEADER` and `X-Forwarded-For` when the direct peer is on the trusted list; leave the list empty and every header is ignored, so rate limiting and audit attribution both key on the proxy's own address. Set it too wide and a caller can forge its own IP. The evaluation order is IP allowlist, IP blocklist, geo allowlist, geo blocklist; `/healthz` and `/readyz` bypass all four.
 

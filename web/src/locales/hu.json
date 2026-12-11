@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Nincs megadva --",
   "identity.sexMale": "Férfi",
   "identity.sexFemale": "Nő",
-  "identity.sexPreferNotToSay": "Nem kívánja megadni",
   "identity.billingAddress": "Számlázási cím",
   "identity.hideBilling": "Elrejtés",
   "identity.addBilling": "Számlázási adatok hozzáadása",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Ezt a kódot már felhasználták. Használjon újat.",
   "error.password_recently_used": "Ezt a jelszót nemrég használta. Válasszon másikat.",
   "error.no_webauthn_credentials": "Ehhez a fiókhoz nincs biztonsági kulcs regisztrálva.",
-  "error.password_reset_required": "Ennek a fióknak jelszót kell visszaállítania. E-mailben elküldtük a visszaállítási hivatkozást."
+  "error.password_reset_required": "Ennek a fióknak jelszót kell visszaállítania. E-mailben elküldtük a visszaállítási hivatkozást.",
+
+  "login.twoFactorUnavailable": "Ehhez a fiókhoz második faktor szükséges, de itt egyik sem használható. Forduljon a rendszergazdához.",
+  "login.resendFailed": "A kódot nem sikerült újra elküldeni. Próbálja meg újra egy pillanat múlva.",
+
+  "account.title": "Fiók",
+  "account.profileHeading": "Profil",
+  "account.displayName": "Megjelenített név",
+  "account.profileSaved": "A profilja frissítve lett.",
+  "account.exportHeading": "Az Ön adatai",
+  "account.exportDesc": "Töltse le a Önről tárolt személyes adatok másolatát JSON-fájlként.",
+  "account.exportButton": "Adataim letöltése",
+  "account.linkedHeading": "Összekapcsolt bejelentkezési fiókok",
+  "account.linkedEmpty": "Nincs összekapcsolt fiók.",
+  "account.unlink": "Leválasztás",
+  "account.unlinkConfirm": "Leválasztja ezt a fiókot? Ha ezzel jelentkezik be, és nincs jelszava, többé nem fog tudni bejelentkezni.",
+  "account.deleteHeading": "Fiók törlése",
+  "account.deleteDesc": "Ez véglegesen törli a fiókját és a vele együtt tárolt adatokat. A művelet nem vonható vissza.",
+  "account.deletePassword": "A megerősítéshez adja meg a jelszavát",
+  "account.deleteButton": "Fiókom törlése",
+  "account.deleted": "A fiókja törölve lett."
 }

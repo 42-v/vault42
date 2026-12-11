@@ -58,9 +58,9 @@ Living document. Every attack vector here MUST have a corresponding test in `tes
 
 **Attack:** Create token with `nbf` far in the future, hoping servers don't validate it.
 
-**Defense:** Enforce `nbf` claim validation.
+**Defense:** Enforce `nbf` claim validation. An `nbf` (or `exp`, `iat`) that is present but is not a number in the NumericDate range is refused as malformed by both claim types, rather than read as absent, which would skip the check.
 
-**Test:** `tests/attack/future_nbf_test.go` -- TestFutureNBF
+**Tests:** `tests/attack/future_nbf_test.go` -- TestFutureNBF; `internal/jwt/claim_ambiguity_test.go` -- TestParseWithClaimsRefusesUnreadableMapClaimsTimestamps
 
 ### 1.8 Missing Required Claims
 

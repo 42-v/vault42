@@ -457,10 +457,6 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	authed := func(h http.HandlerFunc) http.Handler {
 		return authMw(fingerprintMw(dpopWrap(h)))
 	}
-	// 2FA verify endpoints accept challenge tokens (+ DPoP when enabled)
-	authedChallenge := func(h http.HandlerFunc) http.Handler {
-		return challengeMw(fingerprintMw(dpopWrap(h)))
-	}
 	// Sensitive endpoints require auth + recent password confirmation
 	confirmed := func(h http.HandlerFunc) http.Handler {
 		return authMw(fingerprintMw(dpopWrap(confirmMw(h))))
@@ -470,13 +466,14 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	// token minted before DELETE /user/account keeps working for the rest of its
 	// TTL; see middleware.LiveAccount for why that is a write-path concern and
 	// not something Auth should be doing on every read.
-	liveMw := middleware.LiveAccount(func(ctx context.Context, userID string) (bool, error) {
+	isLive := func(ctx context.Context, userID string) (bool, error) {
 		// The error is returned beside the verdict rather than branched on:
 		// LiveAccount refuses on either, so a lookup that failed and a lookup
 		// that found a tombstone reach the same answer by the same path.
 		u, err := d.Users.GetByID(ctx, userID)
 		return u != nil && !u.Deleted, err
-	})
+	}
+	liveMw := middleware.LiveAccount(isLive)
 	// authedWrite and confirmedWrite are authed and confirmed with that check in
 	// front of the handler. A route that can put personal data back onto a
 	// tombstoned row uses these; a read-only route does not pay for the lookup.
@@ -487,6 +484,13 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	}
 	confirmedWrite := func(h http.HandlerFunc) http.Handler {
 		return authMw(fingerprintMw(dpopWrap(confirmMw(liveMw(h)))))
+	}
+	// 2FA verify endpoints accept challenge tokens (+ DPoP when enabled). They also
+	// accept an access token, so one minted before an erasure reaches them, and
+	// email-otp/resend would mint a code and send mail for the tombstone. Hence
+	// liveMw here as well, at one extra read per verify.
+	authedChallenge := func(h http.HandlerFunc) http.Handler {
+		return challengeMw(fingerprintMw(dpopWrap(liveMw(h))))
 	}
 
 	// Rate limiting middleware factories
@@ -510,6 +514,13 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	}, rlEnabled)
 	passwordResetRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
 		Name: "pwreset", Limit: 3, Window: time.Hour, KeyFunc: middleware.IPRateLimitKey, FailClosed: true, Weight: vpnScrutiny,
+	}, rlEnabled)
+	// Its own bucket, not passwordResetRL's. The token is 256 bits, so no guessing
+	// budget depends on this; sharing one meant three junk confirms from a NAT denied
+	// reset to everyone behind it for an hour, and that a user whose link had just
+	// been spent by a refused password could not ask for another.
+	passwordResetConfirmRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
+		Name: "pwresetconfirm", Limit: 10, Window: time.Hour, KeyFunc: middleware.IPRateLimitKey, FailClosed: true, Weight: vpnScrutiny,
 	}, rlEnabled)
 	// Two limiters guard the second-factor verify routes, because they bound two
 	// different things and one key cannot do both.
@@ -543,7 +554,7 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	// The challenge chain with the subject-keyed limiter inside it. Declared
 	// here rather than beside authedChallenge because it closes over both.
 	challengeLimited := func(h http.HandlerFunc) http.Handler {
-		return totpRL(challengeMw(fingerprintMw(dpopWrap(totpSubjectRL(h)))))
+		return totpRL(challengeMw(fingerprintMw(dpopWrap(totpSubjectRL(liveMw(h))))))
 	}
 	verifyEmailRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
 		Name: "verifyemail", Limit: 10, Window: time.Hour, KeyFunc: middleware.IPRateLimitKey,
@@ -605,7 +616,7 @@ func (s *Server) setupRoutes() *http.ServeMux {
 
 	// Password reset (public, rate limited)
 	mux.Handle("POST /auth/password/reset", passwordResetRL(http.HandlerFunc(passwordHandler.ResetRequest)))
-	mux.Handle("POST /auth/password/reset/confirm", passwordResetRL(http.HandlerFunc(passwordHandler.ResetConfirm)))
+	mux.Handle("POST /auth/password/reset/confirm", passwordResetConfirmRL(http.HandlerFunc(passwordHandler.ResetConfirm)))
 
 	// Client credentials (public, uses Basic auth, rate limited)
 	//
@@ -734,6 +745,7 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	// Identity store (encrypted PII)
 	if d.Identity != nil {
 		identitySvc = service.NewIdentityService(d.Identity, d.MasterKey, d.HMACSecret)
+		identitySvc.SetLiveCheck(isLive)
 		identityHandler := handler.NewIdentityHandler(identitySvc, d.AuditLog)
 		identityReadRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
 			Name: "identityread", Limit: 30, Window: time.Minute, KeyFunc: middleware.IPRateLimitKey,
@@ -757,6 +769,7 @@ func (s *Server) setupRoutes() *http.ServeMux {
 			MaxBlobsPerUser: cfg.BlobMaxPerUser,
 			QuotaBytes:      cfg.BlobQuotaBytes,
 		})
+		blobSvc.SetLiveCheck(isLive)
 		blobHandler := handler.NewBlobHandler(blobSvc, d.AuditLog, cfg.BlobMinSize, cfg.BlobMaxSize)
 		blobUploadRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
 			Name: "blobupload", Limit: 10, Window: time.Minute, KeyFunc: middleware.IPRateLimitKey,
@@ -830,6 +843,9 @@ func (s *Server) setupRoutes() *http.ServeMux {
 	// Data portability (GDPR Articles 15/20) — aggregates all personal data
 	// held for the requesting user. Reuses the existing services/repositories.
 	dataExportHandler := handler.NewDataExportHandler(d.Users, d.Devices, d.Social, d.AuditEvents, identitySvc, blobSvc, svcDocSvc, d.AuditLog)
+	if d.LoginCountries != nil {
+		dataExportHandler.SetLoginCountries(d.LoginCountries)
+	}
 	dataExportRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
 		Name: "dataexport", Limit: 5, Window: time.Minute, KeyFunc: middleware.IPRateLimitKey,
 	}, rlEnabled)

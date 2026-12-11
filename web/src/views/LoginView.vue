@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { VaultLoginForm, useOAuth, useAuth, useT } from '@vault42/vue'
 import { useRouter, useRoute } from 'vue-router'
 import { safeRedirect } from '../utils/safeRedirect'
@@ -6,8 +7,13 @@ import { safeRedirect } from '../utils/safeRedirect'
 const router = useRouter()
 const route = useRoute()
 const { authorize } = useOAuth()
-const { user } = useAuth()
+const { user, oauthProviders } = useAuth()
 const { t } = useT()
+
+// VAULT_OIDC_PROVIDERS names its own: an operator's IdP has no logo here, only a name.
+const WITH_A_LOGO = ['github', 'google', 'facebook']
+const otherProviders = computed(() => oauthProviders.value.filter(name => !WITH_A_LOGO.includes(name)))
+const providerLabel = (name: string) => name.charAt(0).toUpperCase() + name.slice(1)
 
 function onSuccess() {
   // Redirect to MFA onboarding if MFA is required but user has no methods configured
@@ -41,6 +47,10 @@ function onForgotPasswordClick() {
         {{ t('password.changedPleaseLogin') }}
       </div>
 
+      <div v-if="route.query.reason === 'account_deleted'" class="vault42-alert-success mb-4" role="status">
+        {{ t('account.deleted') }}
+      </div>
+
       <div class="vault42-card">
         <VaultLoginForm
           @success="onSuccess"
@@ -48,11 +58,12 @@ function onForgotPasswordClick() {
           @forgot-password-click="onForgotPasswordClick"
         />
 
-        <!-- OAuth divider + buttons -->
-        <div class="mt-6 pt-6 border-t border-vault42-border">
+        <!-- OAuth divider + buttons, for the providers this server has configured -->
+        <div v-if="oauthProviders.length > 0" class="mt-6 pt-6 border-t border-vault42-border">
           <p class="text-xs text-vault42-muted text-center mb-4">{{ t('login.orContinueWith') }}</p>
-          <div class="flex gap-3">
+          <div class="flex flex-wrap gap-3">
             <button
+              v-if="oauthProviders.includes('github')"
               class="vault42-btn-outline flex-1 flex items-center justify-center gap-2 text-sm"
               @click="authorize('github')"
             >
@@ -62,6 +73,7 @@ function onForgotPasswordClick() {
               {{ t('login.github') }}
             </button>
             <button
+              v-if="oauthProviders.includes('google')"
               class="vault42-btn-outline flex-1 flex items-center justify-center gap-2 text-sm"
               @click="authorize('google')"
             >
@@ -74,6 +86,7 @@ function onForgotPasswordClick() {
               {{ t('login.google') }}
             </button>
             <button
+              v-if="oauthProviders.includes('facebook')"
               class="vault42-btn-outline flex-1 flex items-center justify-center gap-2 text-sm"
               @click="authorize('facebook')"
             >
@@ -81,6 +94,14 @@ function onForgotPasswordClick() {
                 <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
               </svg>
               {{ t('login.facebook') }}
+            </button>
+            <button
+              v-for="name in otherProviders"
+              :key="name"
+              class="vault42-btn-outline flex-1 flex items-center justify-center gap-2 text-sm"
+              @click="authorize(name)"
+            >
+              {{ providerLabel(name) }}
             </button>
           </div>
         </div>

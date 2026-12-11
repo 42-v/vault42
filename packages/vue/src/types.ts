@@ -2,6 +2,13 @@
 export interface VaultClientOptions {
   /** Called on every request to add headers (e.g. fingerprint consistency) */
   onRequest?: (init: RequestInit) => RequestInit
+  /**
+   * Send a DPoP proof (RFC 9449) with every request, so that on a server with
+   * `VAULT_DPOP_ENABLED` the tokens a password login mints are bound to a key only this
+   * browser can use. Harmless on a server without it. Needs a secure context: a request
+   * that cannot be signed fails with `dpop_unavailable` rather than going out without one.
+   */
+  dpop?: boolean
 }
 
 /**
@@ -17,12 +24,15 @@ export interface VaultError {
   message?: string
 }
 
-/** Result of `POST /auth/register`. */
+/**
+ * Result of `POST /auth/register`. The same answer whether or not the address already
+ * had an account, so that registering cannot be used to find out who does.
+ */
 export interface RegisterResult {
-  /** The new account's identifier. */
-  user_id: string
-  /** The registered address. Not yet verified at this point. */
-  email: string
+  /** Machine-readable outcome. */
+  status: string
+  /** Human-readable note from the server. Not translated. */
+  message: string
 }
 
 /**
@@ -41,10 +51,16 @@ export interface LoginResult {
   expires_in: number
   /** True when the password step succeeded but a second factor is outstanding. */
   requires_2fa?: boolean
+  /** The canonical name for `requires_2fa`, sent alongside it. */
+  mfa_required?: boolean
   /** Short-lived token authorising only the second-factor verification call. */
   challenge_token?: string
   /** Factors the server will accept, e.g. `totp`, `webauthn`, `backup_code`, `email_otp`. */
+  mfa_methods?: string[]
+  /** @deprecated The pre-1.0.0 name for `mfa_methods`, removed at the next major version. */
   available_methods?: string[]
+  /** True when an imported account has to claim itself before it can sign in. */
+  import_claim_required?: boolean
 }
 
 /**
@@ -82,8 +98,6 @@ export interface UserProfile {
   mfa_methods: string[]
   /** RFC 3339 timestamp. */
   created_at: string
-  /** RFC 3339 timestamp. */
-  updated_at: string
 }
 
 /**
@@ -245,6 +259,8 @@ export interface MFAStatus {
   /** Unused backup codes left. Regenerating replaces the whole set. */
   backup_codes_remaining: number
   /** Factors accepted at sign-in for this user. */
+  mfa_methods: string[]
+  /** @deprecated The pre-1.0.0 name for `mfa_methods`, removed at the next major version. */
   available_methods: string[]
   /** Whether policy obliges this user to hold a second factor. */
   mfa_required: boolean
@@ -310,7 +326,7 @@ export interface WebAuthnAssertionOptions {
 
 /** A registered WebAuthn credential (from GET /auth/2fa/webauthn/credentials). */
 export interface WebAuthnCredential {
-  /** base64url credential identifier, for `deleteCredential`. */
+  /** The server's identifier for this enrolment, for `deleteCredential`. Not the WebAuthn credential ID. */
   id: string
   /** Authenticator signature counter, used server-side to detect cloned authenticators. */
   sign_count: number
@@ -329,24 +345,49 @@ export interface ConfirmResult {
 // --- Identity ---
 
 /**
- * The user's stored identity record. Every field is optional: a user may have
- * filled in none, some or all of it, and a partial object is a valid update.
+ * The user's stored identity record. Every field is optional because a user may
+ * have filled in none, some or all of it. A write replaces the whole record, so a
+ * field left out of a `PUT` is erased; the exceptions are `marketing_emails`, which
+ * keeps its stored value and consent record when omitted, and the two read-only
+ * fields, which the server refuses.
  */
 export interface IdentityData {
   /** Given name. */
   given_name?: string
   /** Family name. */
   family_name?: string
+  /** Handle chosen by the user. */
+  username?: string
   /** ISO 3166-1 alpha-2 country code. */
   country?: string
+  /** State or region. */
+  state?: string
   /** Date of birth as `YYYY-MM-DD`. */
   date_of_birth?: string
-  /** Self-described sex. */
+  /** `male`, `female`, or absent. The server rejects anything else. */
   sex?: string
+  /** Marketing preference. Provenance is in `marketing_consent`. */
+  marketing_emails?: boolean
   /** Billing address and tax identity. */
   billing?: BillingInfo
-  /** RFC 3339 timestamp. Server-maintained; ignored on write. */
+  /** Opaque app-specific data, up to 64 KiB. */
+  dynamic?: Record<string, unknown>
+  /** RFC 3339 timestamp. Read-only: a write carrying it is refused. */
   updated_at?: string
+  /** How the marketing preference was recorded. Read-only: a write carrying it is refused. */
+  marketing_consent?: MarketingConsent
+}
+
+/** The provenance behind {@link IdentityData.marketing_emails}. */
+export interface MarketingConsent {
+  /** The recorded preference. */
+  granted: boolean
+  /** Where it came from, e.g. `profile` or `import`. */
+  source: string
+  /** RFC 3339 time it was recorded, absent for records that never held one. */
+  at?: string
+  /** Whether it counts as consent. An imported flag may be a default nobody chose. */
+  affirmative: boolean
 }
 
 /** Billing address and tax identity, nested in {@link IdentityData}. */
@@ -369,7 +410,7 @@ export interface BillingInfo {
 
 /** Metadata for one stored blob. The contents are not included. */
 export interface BlobMeta {
-  /** Blob identifier. For a named blob this is the name. */
+  /** Server-assigned identifier. A named blob has one too: its name is stored only as a hash. */
   id: string
   /** Caller-supplied label. Printable ASCII only, because it travels in a header. */
   label?: string
@@ -406,6 +447,8 @@ export interface BlobListResult {
   /** The stored blobs' metadata. */
   blobs: BlobMeta[]
   /** Number of blobs. */
+  total: number
+  /** @deprecated The pre-1.0.0 name for `total`, removed at the next major version. */
   count: number
   /** Current quota usage. */
   quota: BlobQuota
@@ -423,6 +466,36 @@ export interface BlobQuota {
   max_count: number
 }
 
+// --- Account ---
+
+/** The profile fields a user can change. An omitted field stays as it is. */
+export interface ProfileUpdate {
+  /** Up to 100 characters. */
+  display_name?: string
+  /** Must be an HTTPS URL. */
+  avatar_url?: string
+  /** BCP 47 language tag, e.g. `en` or `sk`. */
+  locale?: string
+}
+
+/** A provider linked to the account as a way of signing in. */
+export interface SocialAccount {
+  /** Identifier to pass to `unlinkSocialAccount`. */
+  id: string
+  /** The provider's name, e.g. `github`. */
+  provider: string
+  /** The address the provider reported, when it reported one. */
+  email?: string
+  /** RFC 3339 time it was linked. */
+  created_at: string
+}
+
+/**
+ * The user's data as `GET /user/data-export` returns it. Left open on purpose: it is
+ * for handing to the user intact, and its full shape is in `docs/api.md`.
+ */
+export type DataExport = Record<string, unknown>
+
 // --- Capabilities ---
 
 /**
@@ -434,11 +507,14 @@ export interface Capabilities {
   registration_enabled: boolean
   /** Whether every account must hold a second factor. */
   mfa_required: boolean
-  /** Configured social providers, matching {@link OAuthProvider} values. */
+  /** Configured providers: the three named by {@link OAuthProvider}, and any OIDC ones under the name the operator gave them. */
   oauth_providers: string[]
 }
 
 // --- OAuth ---
 
-/** The social identity providers this client can start a flow against. */
-export type OAuthProvider = 'github' | 'google' | 'facebook'
+/**
+ * The identity provider to start a flow against. The three built in, or the name of an
+ * OIDC provider from `VAULT_OIDC_PROVIDERS`, as listed by `GET /auth/capabilities`.
+ */
+export type OAuthProvider = 'github' | 'google' | 'facebook' | (string & {})

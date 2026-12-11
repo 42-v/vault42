@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Ni navedeno --",
   "identity.sexMale": "Moški",
   "identity.sexFemale": "Ženski",
-  "identity.sexPreferNotToSay": "Raje ne povem",
   "identity.billingAddress": "Naslov za obračun",
   "identity.hideBilling": "Skrij",
   "identity.addBilling": "Dodaj podatke za obračun",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Ta koda je že bila uporabljena. Uporabite novo.",
   "error.password_recently_used": "To geslo ste nedavno uporabili. Izberite drugo.",
   "error.no_webauthn_credentials": "Za ta račun ni registriranih varnostnih ključev.",
-  "error.password_reset_required": "Ta račun mora ponastaviti geslo. Po e-pošti smo vam poslali povezavo za ponastavitev."
+  "error.password_reset_required": "Ta račun mora ponastaviti geslo. Po e-pošti smo vam poslali povezavo za ponastavitev.",
+
+  "login.twoFactorUnavailable": "Ta račun zahteva drugi dejavnik, vendar tu ni mogoče uporabiti nobenega. Obrnite se na skrbnika.",
+  "login.resendFailed": "Kode ni bilo mogoče znova poslati. Poskusite znova čez trenutek.",
+
+  "account.title": "Račun",
+  "account.profileHeading": "Profil",
+  "account.displayName": "Prikazno ime",
+  "account.profileSaved": "Vaš profil je bil posodobljen.",
+  "account.exportHeading": "Vaši podatki",
+  "account.exportDesc": "Prenesite kopijo osebnih podatkov, ki jih hranimo o vas, kot datoteko JSON.",
+  "account.exportButton": "Prenesi moje podatke",
+  "account.linkedHeading": "Povezani računi za prijavo",
+  "account.linkedEmpty": "Povezanih računov ni.",
+  "account.unlink": "Prekini povezavo",
+  "account.unlinkConfirm": "Želite prekiniti povezavo s tem računom? Če se prijavljate prek njega in nimate gesla, se ne boste mogli več prijaviti.",
+  "account.deleteHeading": "Izbriši račun",
+  "account.deleteDesc": "S tem trajno izbrišete svoj račun in podatke, shranjene z njim. Tega ni mogoče razveljaviti.",
+  "account.deletePassword": "Za potrditev vnesite svoje geslo",
+  "account.deleteButton": "Izbriši moj račun",
+  "account.deleted": "Vaš račun je bil izbrisan."
 }

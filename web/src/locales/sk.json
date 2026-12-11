@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Nešpecifikované --",
   "identity.sexMale": "Muž",
   "identity.sexFemale": "Žena",
-  "identity.sexPreferNotToSay": "Nechcem uviesť",
   "identity.billingAddress": "Fakturačná adresa",
   "identity.hideBilling": "Skryť",
   "identity.addBilling": "Pridať fakturačné údaje",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Tento kód už bol použitý. Použite prosím nový.",
   "error.password_recently_used": "Toto heslo ste nedávno použili. Zvoľte prosím iné.",
   "error.no_webauthn_credentials": "K tomuto účtu nie sú zaregistrované žiadne bezpečnostné kľúče.",
-  "error.password_reset_required": "Tento účet si musí obnoviť heslo. Poslali sme vám e-mailom odkaz na obnovenie."
+  "error.password_reset_required": "Tento účet si musí obnoviť heslo. Poslali sme vám e-mailom odkaz na obnovenie.",
+
+  "login.twoFactorUnavailable": "Tento účet vyžaduje druhý faktor, ale žiadny tu nemožno použiť. Obráťte sa na správcu.",
+  "login.resendFailed": "Kód sa nepodarilo odoslať znova. Skúste to o chvíľu.",
+
+  "account.title": "Účet",
+  "account.profileHeading": "Profil",
+  "account.displayName": "Zobrazované meno",
+  "account.profileSaved": "Váš profil bol aktualizovaný.",
+  "account.exportHeading": "Vaše údaje",
+  "account.exportDesc": "Stiahnite si kópiu osobných údajov, ktoré o vás uchovávame, ako súbor JSON.",
+  "account.exportButton": "Stiahnuť moje údaje",
+  "account.linkedHeading": "Prepojené účty na prihlásenie",
+  "account.linkedEmpty": "Nie sú prepojené žiadne účty.",
+  "account.unlink": "Odpojiť",
+  "account.unlinkConfirm": "Odpojiť tento účet? Ak sa cez neho prihlasujete a nemáte heslo, už sa nebudete môcť prihlásiť.",
+  "account.deleteHeading": "Vymazať účet",
+  "account.deleteDesc": "Tým sa natrvalo odstráni váš účet a údaje s ním uložené. Nedá sa to vrátiť späť.",
+  "account.deletePassword": "Na potvrdenie zadajte svoje heslo",
+  "account.deleteButton": "Vymazať môj účet",
+  "account.deleted": "Váš účet bol vymazaný."
 }

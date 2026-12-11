@@ -104,7 +104,9 @@ func (r *stubUserRepo) SetBanned(_ context.Context, _ string, _ bool, _ string) 
 	return nil
 }
 func (r *stubUserRepo) SetRoles(_ context.Context, _ string, _ []string) error { return nil }
-func (r *stubUserRepo) SoftDeleteScrub(_ context.Context, _, _ string) error   { return nil }
+func (r *stubUserRepo) SoftDeleteScrub(context.Context, string, string, repository.ErasureRecord) error {
+	return nil
+}
 
 // Verify interface compliance at compile time.
 var _ repository.UserRepository = (*stubUserRepo)(nil)

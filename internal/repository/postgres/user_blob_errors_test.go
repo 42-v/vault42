@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/internal/repository"
 )
 
 // The user repository is the account-state store: it is what login consults to decide
@@ -59,7 +60,7 @@ func TestUserRepo_SurfacesDatabaseFailures(t *testing.T) {
 	if err := repo.Update(ctx, user); err == nil {
 		t.Error("Update reported success against an unreachable database")
 	}
-	if err := repo.SoftDeleteScrub(ctx, "u-1", "deleted-u-1@deleted.invalid"); err == nil {
+	if err := repo.SoftDeleteScrub(ctx, "u-1", "deleted-u-1@deleted.invalid", repository.ErasureRecord{DeletedBy: "self"}); err == nil {
 		t.Error("SoftDeleteScrub reported success — erasure would report an account scrubbed with its email still in the table")
 	}
 	if err := repo.UpdatePassword(ctx, "u-1", "$argon2id$new"); err == nil {

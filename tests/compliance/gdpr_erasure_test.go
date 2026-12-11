@@ -21,6 +21,7 @@ import (
 	"github.com/42-v/vault42/internal/audit"
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/internal/repository"
 	"github.com/42-v/vault42/internal/repository/postgres"
 	"github.com/42-v/vault42/internal/service"
 )
@@ -174,6 +175,9 @@ func TestGDPR_Art17_AccountErasure(t *testing.T) {
 	// production planes call this; a suite that skipped it would assert Art. 17
 	// against a cascade the product does not run.
 	svc.SetLoginCountries(loginCountries)
+	// The same goes for the service documents, which both planes also attach by setter.
+	serviceDocs := postgres.NewServiceDocumentRepo(db)
+	svc.SetServiceDocs(serviceDocs)
 
 	// --- Fixture: a user with data in every user-linked store ---
 
@@ -299,7 +303,23 @@ func TestGDPR_Art17_AccountErasure(t *testing.T) {
 		t.Fatalf("seed audit entry: %v", err)
 	}
 
-	// The ten stores DeleteAccount cascades over, in the order it runs them.
+	const docClientID = "b1b2b3b4-0000-4000-8000-00000000d0c5"
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO auth.clients (id, name, secret_hash, role)
+		VALUES ($1, 'gdpr-suite-service', 'x', 'service')`, docClientID); err != nil {
+		t.Fatalf("seed client: %v", err)
+	}
+	docID, _ := vaultcrypto.RandomUUID()
+	docSubject := vaultcrypto.HMACSign([]byte(service.CanonicalSubject(userID)+":svcdoc"), hmacSecret)
+	if _, err := serviceDocs.Upsert(ctx, &repository.ServiceDocument{
+		ID: docID, ClientID: docClientID, SubjectHash: docSubject,
+		DocKey: "prefs", Visibility: repository.VisibilityPrivate,
+		DataEnc: []byte("doc-ct"), SizeBytes: 6, StoredBytes: 34, Version: 1,
+	}); err != nil {
+		t.Fatalf("seed service document: %v", err)
+	}
+
+	// The eleven stores DeleteAccount cascades over, in the order it runs them.
 	// The seeded counts double as the vacuous-pass guard: a store that never had
 	// rows would make its post-erasure zero meaningless.
 	erasableStores := []struct {
@@ -310,6 +330,7 @@ func TestGDPR_Art17_AccountErasure(t *testing.T) {
 	}{
 		{"identity.profiles", `SELECT COUNT(*) FROM identity.profiles WHERE pseudonym_id=$1`, identityPseudonym, 1},
 		{"objects.blobs", `SELECT COUNT(*) FROM objects.blobs WHERE pseudonym_id=$1`, blobPseudonym, 2},
+		{"objects.service_documents", `SELECT COUNT(*) FROM objects.service_documents WHERE subject_hash=$1`, docSubject, 1},
 		{"auth.devices", `SELECT COUNT(*) FROM auth.devices WHERE user_id=$1`, userID, 1},
 		{"auth.social_accounts", `SELECT COUNT(*) FROM auth.social_accounts WHERE user_id=$1`, userID, 1},
 		{"auth.password_history", `SELECT COUNT(*) FROM auth.password_history WHERE user_id=$1`, userID, 2},
@@ -338,7 +359,7 @@ func TestGDPR_Art17_AccountErasure(t *testing.T) {
 	tombstoneEmail := "deleted-" + userID + "@deleted.invalid"
 
 	// GDPR Art. 17(1): erasure of personal data means every user-linked store,
-	// not just the account row. Each of the ten cascade targets in
+	// not just the account row. Each of the eleven cascade targets in
 	// ErasureService.DeleteAccount must be empty, by row count.
 	t.Run("art_17_1_every_user_linked_store_erased", func(t *testing.T) {
 		for _, s := range erasableStores {

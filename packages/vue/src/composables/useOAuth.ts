@@ -52,20 +52,24 @@ export function useOAuth() {
    * @returns The recognised fields, or null when the fragment is empty or
    * carries none of them. `error` is set when the provider or the server
    * rejected the flow; `requires_2fa` with `challenge_token` means the login is
-   * half-complete and needs a second factor.
+   * half-complete and needs a second factor, and `mfa_methods` then names what can
+   * complete it. It is absent when the server could not read the user's factors, and
+   * nothing can complete the challenge in that case.
    */
   function parseCallback(hash: string): {
     code?: string
     requires_2fa?: boolean
     challenge_token?: string
+    mfa_methods?: string[]
     error?: string
   } | null {
     if (!hash || hash.length < 2) return null
     const params = new URLSearchParams(hash.substring(1))
-    const result: Record<string, string | boolean> = {}
+    const result: Record<string, string | boolean | string[]> = {}
     if (params.has('code')) result.code = params.get('code')!
     if (params.has('requires_2fa')) result.requires_2fa = params.get('requires_2fa') === 'true'
     if (params.has('challenge_token')) result.challenge_token = params.get('challenge_token')!
+    if (params.has('mfa_methods')) result.mfa_methods = params.get('mfa_methods')!.split(',').filter(Boolean)
     if (params.has('error')) result.error = params.get('error')!
     return Object.keys(result).length > 0 ? result : null
   }

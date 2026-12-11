@@ -186,6 +186,15 @@ func (l *Logger) SetDetector(d *alert.Detector) {
 	l.detector.Store(d)
 }
 
+// Recorded feeds the detector an event whose audit row the database wrote
+// itself, inside the statement that did the thing being audited. The row must
+// not be written twice, and the alert must not go missing because Log never ran:
+// migration 046 moved account_erased into auth.erase_user_identity(), and the
+// mass-erasure rule watches that class.
+func (l *Logger) Recorded(ctx context.Context, eventType, userID string) {
+	l.observe(ctx, &model.AuditEntry{Timestamp: time.Now(), EventType: eventType, UserID: userID})
+}
+
 // observe feeds one recorded event to the detector.
 //
 // Three properties, each of which is the reason a line here reads the way it

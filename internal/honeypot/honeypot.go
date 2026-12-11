@@ -463,7 +463,7 @@ func LoggingMiddleware(alerter *Alerter) func(http.Handler) http.Handler {
 				event := Event{
 					Timestamp:   start,
 					EventType:   eventType,
-					IP:          r.RemoteAddr,
+					IP:          eventIP(r),
 					UserAgent:   r.UserAgent(),
 					Headers:     CollectHeaders(r),
 					RequestBody: captureBody(r),
@@ -480,8 +480,11 @@ func LoggingMiddleware(alerter *Alerter) func(http.Handler) http.Handler {
 
 			next.ServeHTTP(rw, r)
 
+			// Read into a name the V16.4.1 log gate recognizes, rather than called inside
+			// the argument list, so this stays visible to it as the whole address it is.
+			ip := eventIP(r)
 			log.Printf("honeypot: %s %s %s %d %s ua=%q risk=%d", // #nosec G706 -- sanitized via SafeLogValue
-				httputil.SafeLogValue(r.Method), httputil.SafeLogValue(r.URL.Path), httputil.SafeLogValue(r.RemoteAddr),
+				httputil.SafeLogValue(r.Method), httputil.SafeLogValue(r.URL.Path), httputil.SafeLogValue(ip),
 				rw.status, time.Since(start).Round(time.Millisecond),
 				httputil.SafeLogValue(r.UserAgent()), risk)
 		})
@@ -560,4 +563,17 @@ func (rw *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // Err returns a formatted error for honeypot operations.
 func Err(msg string) error {
 	return fmt.Errorf("honeypot: %s", msg)
+}
+
+// eventIP is who to attribute a request to. Behind the bridge RemoteAddr is the
+// bridge pod, so it named one host:port for every attacker, and a bracketed IPv6
+// peer with its port is longer than the audit column, so the row was lost with it.
+func eventIP(r *http.Request) string {
+	if ip := httputil.ClientIPFromContext(r.Context()); ip != "" {
+		return ip
+	}
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
 }

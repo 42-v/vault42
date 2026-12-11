@@ -62,7 +62,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -76,7 +76,7 @@ jobs:
       # builder panics on Go 1.27's standard library (it has generic methods);
       # keep this in step with GOVULNCHECK_VERSION in scripts/release-check.sh.
       - name: Install govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
 
       - name: Run govulncheck
         run: govulncheck ./...
@@ -108,7 +108,7 @@ jobs:
     # non-test pass's 174, so the previous 20 does not leave enough headroom.
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -118,7 +118,7 @@ jobs:
           cache: false
 
       - name: Install gosec
-        run: go install github.com/securego/gosec/v2/cmd/gosec@v2.28.0
+        run: go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
 
       # gosec exits non-zero on any finding at all, including the LOW and MEDIUM
       # ones this gate deliberately tolerates, so its exit status cannot be the
@@ -146,16 +146,7 @@ jobs:
       # So the split is: production must stay at zero, which this step enforces,
       # and test files are scanned separately under a ratchet rather than either
       # being ignored or being allowed to fail the release on fixture noise.
-      # GOTOOLCHAIN on both gosec runs: gosec 2.28.0 and 2.29.0 bundle an x/tools
-      # that cannot read Go 1.27.2's export data, so under the go.mod toolchain
-      # every package that imports the standard library type-checks partly and
-      # the report quietly shrinks (127 HIGH test findings became 79). Loading
-      # under 1.27.1 analyses the same source completely. Drop this once a gosec
-      # release carries x/tools >= v0.52.0; keep it in step with
-      # GOSEC_GOTOOLCHAIN in scripts/release-check.sh.
       - name: Run gosec (production code)
-        env:
-          GOTOOLCHAIN: go1.27.1
         run: gosec -fmt json -out gosec-results.json ./... || true
 
       - name: Check findings
@@ -197,8 +188,6 @@ jobs:
           PY
 
       - name: Run gosec (test files)
-        env:
-          GOTOOLCHAIN: go1.27.1
         run: gosec -tests -fmt json -out gosec-tests.json ./... || true
 
       # A ratchet, not a suppression list. Each rule's HIGH/CRITICAL count may
@@ -221,7 +210,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -277,7 +266,7 @@ jobs:
             dockerfile: Dockerfile.bridge
             tag: vault-bridge:scan
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -308,7 +297,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -342,7 +331,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -353,3 +342,51 @@ jobs:
 
       - name: Run attack tests
         run: go test ./tests/attack/... -count=1 -v -timeout 300s
+
+  # ci.yml fuzzes five named targets on a pull request, for a minute each, and
+  # go test only runs the seeds of the rest. This is where every target actually
+  # gets fuzzed. It is not a pull-request gate because a crash it finds is usually
+  # in code nobody touched that day, and it is not part of the release's
+  # full_scan because a release should not wait the better part of an hour on it.
+  fuzz-sweep:
+    name: Fuzz sweep
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.full_scan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Fuzz every target
+        run: scripts/fuzz-all.sh --fuzztime 90s
+
+      - name: Upload what the fuzzer found
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crashers
+          path: '**/testdata/fuzz/**'
+          if-no-files-found: ignore
+
+  # Nothing else in CI asks whether what main says it is has actually shipped.
+  release-drift:
+    name: Release drift
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: The version main names has been tagged
+        run: scripts/check-release-drift.sh

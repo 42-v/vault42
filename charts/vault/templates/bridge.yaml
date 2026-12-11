@@ -28,7 +28,7 @@ data:
   BRIDGE_REAL_IP_HEADER: {{ .Values.bridge.realIPHeader | quote }}
   {{- end }}
   {{- if .Values.bridge.redis.enabled }}
-  BRIDGE_REDIS_ADDR: {{ .Values.bridge.redis.addr | quote }}
+  BRIDGE_REDIS_ADDR: {{ if .Values.redis.enabled }}{{ include "vault.redisAddr" . | quote }}{{ else }}{{ .Values.bridge.redis.addr | quote }}{{ end }}
   {{- end }}
 ---
 # Bridge Deployment

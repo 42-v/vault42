@@ -118,7 +118,7 @@ spec:
             - name: ADMIN_GW_AUTO_MIGRATE
               value: {{ .Values.adminGateway.autoMigrate | quote }}
             - name: DB_HOST
-              value: {{ .Values.database.host | quote }}
+              value: {{ include "vault.dbHost" . | quote }}
             - name: DB_PORT
               value: {{ .Values.database.port | quote }}
             - name: DB_NAME
@@ -135,6 +135,20 @@ spec:
             # same one the server mounts; it is already in this volume.
             - name: HMAC_SECRET_FILE
               value: {{ .Values.secrets.mountPath }}/{{ .Values.secrets.keys.hmacSecret }}
+            # The vault reads the same three. The gateway has its own erasure path,
+            # which without the public key writes no escrow, and it is the only reader
+            # of the template limit. The key routes need to know which mode this is: in
+            # file mode they answer 503 rather than act on a key nobody signs with.
+            {{- if .Values.secrets.keys.recoveryPublicKey }}
+            - name: VAULT_RECOVERY_PUBLIC_KEY_FILE
+              value: "{{ .Values.secrets.mountPath }}/{{ .Values.secrets.keys.recoveryPublicKey }}"
+            {{- end }}
+            - name: VAULT_MAX_EMAIL_TEMPLATE_SIZE
+              value: {{ .Values.email.maxTemplateSize | int64 | quote }}
+            {{- if .Values.keyRotation.enabled }}
+            - name: VAULT_KEY_ROTATION_DB
+              value: "true"
+            {{- end }}
             - name: DB_ADMIN_PASSWORD_FILE
               value: {{ .Values.secrets.mountPath }}/{{ .Values.adminGateway.dbAdminPasswordKey }}
             - name: DB_MIG_PASSWORD_FILE

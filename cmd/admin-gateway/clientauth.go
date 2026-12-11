@@ -444,7 +444,10 @@ func loadCRL(path string, issuers []*x509.Certificate) (*x509.RevocationList, er
 // cannot authenticate a revocation list.
 func signedByAny(crl *x509.RevocationList, issuers []*x509.Certificate) bool {
 	return slices.ContainsFunc(issuers, func(ca *x509.Certificate) bool {
-		return crl.CheckSignatureFrom(ca) == nil
+		// The list is attributed by the issuer it declares, so the signer has to be
+		// that issuer. Otherwise one CA's key could withdraw another's revocations with
+		// an empty list, and a high number would make its real list look like a rollback.
+		return bytes.Equal(ca.RawSubject, crl.RawIssuer) && crl.CheckSignatureFrom(ca) == nil
 	})
 }
 

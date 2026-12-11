@@ -19,6 +19,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/42-v/vault42/internal/adminapi"
 	"github.com/42-v/vault42/internal/audit"
 	"github.com/42-v/vault42/internal/config"
@@ -157,22 +159,13 @@ func main() {
 	// on rotation. Pass these copies; never cfg.MasterKey.
 	masterKey := append([]byte(nil), cfg.MasterKey...)
 
-	// LoadConfig already refused a non-32-byte key and keystore.New errors only
-	// on that length check, so this cannot fail today. The error is still read
-	// rather than discarded, because discarding it means that a second error
-	// path added to keystore.New later arrives here as a nil dereference on the
-	// following line, which is a crash reported from the wrong place. The branch
-	// is unreachable by construction and is excluded from coverage rather than
-	// reached by a test.
-	ks, err := keystore.New(db.Pool, masterKey, time.Hour)
-	if err != nil {
-		fatalAfterDrain(ctx, auditLogger, "admin-gateway: keystore init: %v", err)
+	// ks stays nil in file mode, which makes the key routes answer 503.
+	var ks *keystore.KeyStore
+	if cfg.KeyRotationDB {
+		ks = openKeyStore(ctx, db.Pool, masterKey, auditLogger)
+		ks.StartRefreshLoop(ctx, 60*time.Second)
+		defer ks.Stop()
 	}
-	if err := ks.EnsureKey(ctx, nil); err != nil {
-		log.Printf("admin-gateway: keystore ensure key error: %v", err)
-	}
-	ks.StartRefreshLoop(ctx, 60*time.Second)
-	defer ks.Stop()
 
 	// Reap expired admin sessions on a timer so the table does not accumulate
 	// spent rows and their token hash, IP and user-agent. Stop blocks on return,
@@ -363,4 +356,24 @@ func verifyPlaneAgreement(ctx context.Context, store config.CrossPlaneConfigStor
 		}
 		log.Printf("admin-gateway: WARNING: %v; erasure agreement with the vault plane is unverified", err)
 	}
+}
+
+// openKeyStore returns the database key store the /admin/keys routes act on. Those
+// routes only exist when the vault signs from it: in file mode nothing signs with that
+// store, so listing, rotating and revoking there acted on a key with no bearing on
+// anything and reported success.
+//
+// It reads the store and never creates a key. EnsureKey here used to beat the vault to
+// it, so the vault found a key already present and never imported SIGNING_KEY_FILE.
+func openKeyStore(ctx context.Context, pool *pgxpool.Pool, masterKey []byte, auditLogger *audit.Logger) *keystore.KeyStore {
+	ks, err := keystore.New(pool, masterKey, time.Hour)
+	if err != nil {
+		fatalAfterDrain(ctx, auditLogger, "admin-gateway: keystore init: %v", err)
+	}
+	// Not fatal, and an empty store is not an error: the refresh loop picks up what the
+	// vault writes, and this gateway may well have started first.
+	if err := ks.Refresh(ctx); err != nil {
+		log.Printf("admin-gateway: keystore refresh error: %v", err)
+	}
+	return ks
 }

@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Није наведено --",
   "identity.sexMale": "Мушко",
   "identity.sexFemale": "Женско",
-  "identity.sexPreferNotToSay": "Не желим да наведем",
   "identity.billingAddress": "Адреса за наплату",
   "identity.hideBilling": "Сакриј",
   "identity.addBilling": "Додај податке за наплату",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Овај код је већ искоришћен. Употребите нови.",
   "error.password_recently_used": "Недавно сте користили ову лозинку. Изаберите другу.",
   "error.no_webauthn_credentials": "На овом налогу није регистрован ниједан безбедносни кључ.",
-  "error.password_reset_required": "Овај налог мора да ресетује лозинку. Послали смо вам везу за ресетовање е-поштом."
+  "error.password_reset_required": "Овај налог мора да ресетује лозинку. Послали смо вам везу за ресетовање е-поштом.",
+
+  "login.twoFactorUnavailable": "Овај налог захтева други фактор, али се овде ниједан не може употребити. Обратите се свом администратору.",
+  "login.resendFailed": "Кôд није могуће поново послати. Покушајте поново за тренутак.",
+
+  "account.title": "Налог",
+  "account.profileHeading": "Профил",
+  "account.displayName": "Приказно име",
+  "account.profileSaved": "Ваш профил је ажуриран.",
+  "account.exportHeading": "Ваши подаци",
+  "account.exportDesc": "Преузмите копију личних података који се чувају о вама као JSON датотеку.",
+  "account.exportButton": "Преузми моје податке",
+  "account.linkedHeading": "Повезани налози за пријаву",
+  "account.linkedEmpty": "Нема повезаних налога.",
+  "account.unlink": "Прекини везу",
+  "account.unlinkConfirm": "Прекинути везу са овим налогом? Ако се преко њега пријављујете, а немате лозинку, нећете се више моћи пријавити.",
+  "account.deleteHeading": "Обриши налог",
+  "account.deleteDesc": "Ово трајно брише ваш налог и податке сачуване уз њега. То се не може поништити.",
+  "account.deletePassword": "Унесите своју лозинку ради потврде",
+  "account.deleteButton": "Обриши мој налог",
+  "account.deleted": "Ваш налог је обрисан."
 }

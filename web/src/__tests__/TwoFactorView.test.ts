@@ -218,8 +218,10 @@ describe('TwoFactorView', () => {
   })
 
   it('keeps the dialog open and skips the action when the password is wrong', async () => {
-    mockConfirm.mockResolvedValue(false)
-    mockConfirmError.value = { code: 'invalid_credentials' }
+    mockConfirm.mockImplementation(async () => {
+      mockConfirmError.value = { code: 'invalid_credentials' }
+      return false
+    })
     const wrapper = mountView()
 
     await buttonByText(wrapper, 'Begin Setup')!.trigger('click')
@@ -228,6 +230,16 @@ describe('TwoFactorView', () => {
     expect(mockSetupTOTP).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('Confirm Your Password')
     expect(wrapper.find('.vault42-alert-error').text()).toBe('Invalid email or password.')
+  })
+
+  it('does not greet a reopened dialog with the last attempt\'s error', async () => {
+    mockConfirmError.value = { code: 'invalid_credentials' }
+    const wrapper = mountView()
+
+    await buttonByText(wrapper, 'Begin Setup')!.trigger('click')
+
+    expect(wrapper.text()).toContain('Confirm Your Password')
+    expect(wrapper.find('.vault42-alert-error').exists()).toBe(false)
   })
 
   it('ignores a confirm click with an empty password instead of calling the API', async () => {

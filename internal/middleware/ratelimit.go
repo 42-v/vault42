@@ -89,7 +89,23 @@ func TLSFingerprint(r *http.Request) string {
 	if !isTrustedProxy(stripPort(r.RemoteAddr)) {
 		return ""
 	}
-	return strings.TrimSpace(r.Header.Get(h))
+	// One opaque value: a raw JA3 has commas of its own, so this takes the last
+	// line and does not split it.
+	return strings.TrimSpace(lastHeaderLine(r, h))
+}
+
+// lastHeaderLine returns the last field line of a header a trusted proxy sets.
+//
+// A proxy that appends leaves the client's own line first and its own last.
+// Header.Get returns the first, so reading a proxy-vouched value with it hands
+// the decision to the client, which is the mistake ClientIP's walk below exists
+// to avoid. A proxy that overwrites leaves one line, which this also returns.
+func lastHeaderLine(r *http.Request, name string) string {
+	values := r.Header.Values(name)
+	if len(values) == 0 {
+		return ""
+	}
+	return values[len(values)-1]
 }
 
 // loadRealIPHeader returns the configured real IP header name (empty = disabled).
@@ -375,13 +391,12 @@ func IPIntelWeight(db *ipintel.DB, heavy int) func(*http.Request) int {
 
 // LoginRateLimitKey generates a rate limit key from client IP.
 func LoginRateLimitKey(r *http.Request) string {
-	ip := ClientIP(r)
-	return fmt.Sprintf("login:%s", ip)
+	return fmt.Sprintf("login:%s", httputil.LimiterIP(ClientIP(r)))
 }
 
 // IPRateLimitKey generates a rate limit key from IP only.
 func IPRateLimitKey(r *http.Request) string {
-	return fmt.Sprintf("ip:%s", ClientIP(r))
+	return fmt.Sprintf("ip:%s", httputil.LimiterIP(ClientIP(r)))
 }
 
 // GeneralRateLimitKey generates a key from the authenticated user ID.
@@ -390,7 +405,7 @@ func GeneralRateLimitKey(r *http.Request) string {
 	if claims != nil {
 		return fmt.Sprintf("user:%s", claims.Subject)
 	}
-	return fmt.Sprintf("anon:%s", ClientIP(r))
+	return fmt.Sprintf("anon:%s", httputil.LimiterIP(ClientIP(r)))
 }
 
 // normalizeIP validates a proxy-supplied address and returns it in canonical

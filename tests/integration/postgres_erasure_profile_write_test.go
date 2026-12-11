@@ -61,7 +61,7 @@ func TestErasedUserProfileWriteIsRefused(t *testing.T) {
 	// Erase one of them the way the product does, through the function that is
 	// the tombstone's only legitimate writer.
 	if _, err := adminPool.Exec(ctx,
-		`SELECT auth.erase_user_identity($1, $2)`,
+		`SELECT auth.erase_user_identity($1, $2, 'self', 'test', NULL, NULL, NULL)`,
 		erasedID, "deleted-"+erasedID+"@deleted.invalid"); err != nil {
 		t.Fatalf("erase: %v", err)
 	}

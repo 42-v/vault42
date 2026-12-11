@@ -30,6 +30,34 @@ describe('detectLocale', () => {
     vi.restoreAllMocks()
   })
 
+  // Both Chinese locales share a prefix, so a Taiwan or Hong Kong browser got whichever was
+  // first in the list: a page in the script its reader does not use.
+  it.each([
+    ['zh-TW', 'zh-Hant'],
+    ['zh-HK', 'zh-Hant'],
+    ['zh-Hant-HK', 'zh-Hant'],
+    ['zh-CN', 'zh-Hans'],
+    ['zh-SG', 'zh-Hans'],
+    ['zh', 'zh-Hans'],
+  ])('reads the script from %s', (browser, expected) => {
+    setBrowserLanguages([browser])
+    expect(detectLocale(AVAILABLE, 'en')).toBe(expected)
+  })
+
+  it.each([
+    ['nb-NO', 'no'],
+    ['nn', 'no'],
+    ['no', 'no'],
+  ])('treats %s as Norwegian', (browser, expected) => {
+    setBrowserLanguages([browser])
+    expect(detectLocale(AVAILABLE, 'en')).toBe(expected)
+  })
+
+  it('moves past a tag the browser should never have sent', () => {
+    setBrowserLanguages(['not a tag!', 'sk-SK'])
+    expect(detectLocale(AVAILABLE, 'en')).toBe('sk')
+  })
+
   it('honours a stored preference over the browser language', () => {
     localStorage.setItem(STORAGE_KEY, 'ja')
     setBrowserLanguages(['de-DE', 'de'])
@@ -95,6 +123,12 @@ describe('detectLocale', () => {
     setBrowserLanguages(['zh'])
     const resolved = detectLocale(AVAILABLE, 'en')
     expect(['zh-Hans', 'zh-Hant']).toContain(resolved)
+  })
+
+  // A tag Intl.Locale refuses yields no script to choose between the Chinese bundles.
+  it('still serves a Chinese bundle when a malformed tag hides the script', () => {
+    setBrowserLanguages(['zh-TW-'])
+    expect(['zh-Hans', 'zh-Hant']).toContain(detectLocale(AVAILABLE, 'en'))
   })
 
   it('returns the fallback when nothing in the preference list is available', () => {

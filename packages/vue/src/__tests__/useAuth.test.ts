@@ -129,6 +129,92 @@ function expectLoggedOut(composable: ReturnType<AuthModule['useAuth']>, client: 
 }
 
 describe('useAuth', () => {
+  describe('configured providers', () => {
+    it('holds none until the server has named some', () => {
+      const { composable } = mountAuth()
+      expect(composable.oauthProviders.value).toEqual([])
+    })
+
+    it('takes them from the capabilities answer', async () => {
+      routeFetch({
+        '/auth/capabilities': jsonResponse({ registration_enabled: true, mfa_required: false, oauth_providers: ['github'] }),
+        '/auth/refresh': errorResponse('invalid_token', 401),
+      })
+      const { composable } = mountAuth()
+      await composable.init()
+      expect(composable.oauthProviders.value).toEqual(['github'])
+    })
+
+    // A server from before the field, or one whose list marshals as null.
+    it.each([
+      ['leaves the field out', { registration_enabled: true, mfa_required: false }],
+      ['sends null', { registration_enabled: true, mfa_required: false, oauth_providers: null }],
+    ])('offers none when the capabilities answer %s', async (_name, caps) => {
+      routeFetch({
+        '/auth/capabilities': jsonResponse(caps),
+        '/auth/refresh': errorResponse('invalid_token', 401),
+      })
+      const { composable } = mountAuth()
+      await composable.init()
+      expect(composable.oauthProviders.value).toEqual([])
+    })
+
+    it('offers none when the capabilities call fails', async () => {
+      routeFetch({
+        '/auth/capabilities': errorResponse('internal_error', 500),
+        '/auth/refresh': errorResponse('invalid_token', 401),
+      })
+      const { composable } = mountAuth()
+      await composable.init()
+      expect(composable.oauthProviders.value).toEqual([])
+    })
+  })
+
+  describe('resend2FAEmailOTP', () => {
+    function resendHeaders(): Headers {
+      const [, init] = callsTo('/auth/2fa/email-otp/resend')[0]
+      return new Headers((init as RequestInit).headers)
+    }
+
+    // The first resend is the one a person actually presses: nothing has armed the
+    // challenge yet, so without this the call went out anonymous and came back 401.
+    it('sends the challenge token on the first resend', async () => {
+      routeFetch({ '/auth/2fa/email-otp/resend': jsonResponse({ status: 'sent' }) })
+      const { composable, client } = mountAuth()
+      composable.requires2FA.value = true
+      composable.challengeToken.value = 'challenge-1'
+
+      await composable.resend2FAEmailOTP()
+
+      expect(resendHeaders().get('Authorization')).toBe('Bearer challenge-1')
+      expect(client.accessToken).toBeNull()
+    })
+
+    it('keeps the session bearer when no challenge is in progress', async () => {
+      routeFetch({ '/auth/2fa/email-otp/resend': jsonResponse({ status: 'sent' }) })
+      const { composable, client } = mountAuth()
+      composable.accessToken.value = 'session-1'
+      client.accessToken = 'session-1'
+
+      await composable.resend2FAEmailOTP()
+
+      expect(resendHeaders().get('Authorization')).toBe('Bearer session-1')
+      expect(client.accessToken).toBe('session-1')
+    })
+
+    it('rethrows a failed resend without arming the challenge afterwards', async () => {
+      routeFetch({ '/auth/2fa/email-otp/resend': errorResponse('rate_limited', 429) })
+      const { composable, client } = mountAuth()
+      composable.requires2FA.value = true
+      composable.challengeToken.value = 'challenge-1'
+
+      await expect(composable.resend2FAEmailOTP()).rejects.toMatchObject({ code: 'rate_limited' })
+
+      expect(client.accessToken).toBeNull()
+      expect(composable.requires2FA.value).toBe(true)
+    })
+  })
+
   it('starts logged out with no credential in any ref', () => {
     const { composable, client } = mountAuth()
 
@@ -236,6 +322,7 @@ describe('useAuth', () => {
       expect(composable.isLoading.value).toBe(true)
       expect(composable.isAuthenticated.value).toBe(false)
 
+      await vi.waitFor(() => expect(release).toBeTypeOf('function'))
       release(jsonResponse({ access_token: 'tok1', token_type: 'Bearer', expires_in: 900 }))
       await p
 
@@ -574,6 +661,7 @@ describe('useAuth', () => {
       const a = composable.init()
       const b = composable.init()
 
+      await vi.waitFor(() => expect(release).toBeTypeOf('function'))
       release(jsonResponse({ access_token: 'tok1', token_type: 'Bearer', expires_in: 900 }))
       await Promise.all([a, b])
 
@@ -595,6 +683,7 @@ describe('useAuth', () => {
       const a = composable.init()
       const b = getAuthState().init()
 
+      await vi.waitFor(() => expect(release).toBeTypeOf('function'))
       release(jsonResponse({ access_token: 'tok1', token_type: 'Bearer', expires_in: 900 }))
       await Promise.all([a, b])
 

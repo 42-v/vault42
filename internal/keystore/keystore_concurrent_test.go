@@ -8,25 +8,54 @@ import (
 	"time"
 )
 
-// TestKeyStore_ConcurrentReadActiveKey verifies that concurrent reads of the
-// active key are safe (no data race under -race detector).
+// TestKeyStore_ConcurrentReadActiveKey has readers run against a refresh swapping the key.
+// With no writer there is nothing for the lock to protect, and the test passed with the
+// lock removed. A key signed under the wrong kid is a token nobody can verify, so a reader
+// must see the pair together, and -race sees the rest.
 func TestKeyStore_ConcurrentReadActiveKey(t *testing.T) {
 	ks := &KeyStore{
 		publicKeys: make(map[string]*rsa.PublicKey),
 		stopCh:     make(chan struct{}),
 	}
+	keyA, keyB := &rsa.PrivateKey{}, &rsa.PrivateKey{}
+	ks.applyKeys(keyA, "kid-a", map[string]*rsa.PublicKey{})
+
+	stop := make(chan struct{})
+	var writer sync.WaitGroup
+	writer.Add(1)
+	go func() {
+		defer writer.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if i%2 == 0 {
+				ks.applyKeys(keyB, "kid-b", map[string]*rsa.PublicKey{})
+			} else {
+				ks.applyKeys(keyA, "kid-a", map[string]*rsa.PublicKey{})
+			}
+		}
+	}()
 
 	var wg sync.WaitGroup
 	for i := 0; i < 100; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			key, kid := ks.ActiveKey()
-			_ = key
-			_ = kid
+			for j := 0; j < 200; j++ {
+				key, kid := ks.ActiveKey()
+				if (key == keyA) != (kid == "kid-a") {
+					t.Errorf("read key %p with kid %q, which are not a pair", key, kid)
+					return
+				}
+			}
 		}()
 	}
 	wg.Wait()
+	close(stop)
+	writer.Wait()
 }
 
 // TestKeyStore_ConcurrentAllPublicKeys verifies that concurrent reads of all

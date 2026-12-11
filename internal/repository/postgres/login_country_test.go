@@ -75,7 +75,7 @@ func TestLoginCountryRepo_ErasureAgainstPostgres(t *testing.T) {
 	}
 
 	// Tombstone the row exactly as SoftDeleteScrub does, then erase.
-	if _, err := db.Pool.Exec(ctx, `SELECT auth.erase_user_identity($1, $2)`,
+	if _, err := db.Pool.Exec(ctx, `SELECT auth.erase_user_identity($1, $2, 'self', 'test', NULL, NULL, NULL)`,
 		userID, "deleted-"+userID+"@deleted.invalid"); err != nil {
 		t.Fatalf("tombstone user: %v", err)
 	}

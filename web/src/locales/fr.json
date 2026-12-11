@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Non spécifié --",
   "identity.sexMale": "Masculin",
   "identity.sexFemale": "Féminin",
-  "identity.sexPreferNotToSay": "Préfère ne pas préciser",
   "identity.billingAddress": "Adresse de facturation",
   "identity.hideBilling": "Masquer",
   "identity.addBilling": "Ajouter les informations de facturation",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Ce code a déjà été utilisé. Veuillez en utiliser un nouveau.",
   "error.password_recently_used": "Vous avez utilisé ce mot de passe récemment. Veuillez en choisir un autre.",
   "error.no_webauthn_credentials": "Aucune clé de sécurité n'est enregistrée sur ce compte.",
-  "error.password_reset_required": "Ce compte doit réinitialiser son mot de passe. Nous vous avons envoyé un lien par e-mail."
+  "error.password_reset_required": "Ce compte doit réinitialiser son mot de passe. Nous vous avons envoyé un lien par e-mail.",
+
+  "login.twoFactorUnavailable": "Ce compte nécessite un second facteur, mais aucun ne peut être utilisé ici. Contactez votre administrateur.",
+  "login.resendFailed": "Le code n'a pas pu être renvoyé. Réessayez dans un instant.",
+
+  "account.title": "Compte",
+  "account.profileHeading": "Profil",
+  "account.displayName": "Nom d'affichage",
+  "account.profileSaved": "Votre profil a été mis à jour.",
+  "account.exportHeading": "Vos données",
+  "account.exportDesc": "Téléchargez une copie des données personnelles conservées à votre sujet, au format JSON.",
+  "account.exportButton": "Télécharger mes données",
+  "account.linkedHeading": "Comptes de connexion liés",
+  "account.linkedEmpty": "Aucun compte n'est lié.",
+  "account.unlink": "Dissocier",
+  "account.unlinkConfirm": "Dissocier ce compte ? S'il vous sert à vous connecter et que vous n'avez pas de mot de passe, vous ne pourrez plus vous connecter.",
+  "account.deleteHeading": "Supprimer le compte",
+  "account.deleteDesc": "Cela efface définitivement votre compte et les données qui y sont associées. Cette action est irréversible.",
+  "account.deletePassword": "Saisissez votre mot de passe pour confirmer",
+  "account.deleteButton": "Supprimer mon compte",
+  "account.deleted": "Votre compte a été supprimé."
 }

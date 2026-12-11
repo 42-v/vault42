@@ -15,13 +15,128 @@ executed, it says so.
 2. **Verify the images.** `cosign verify`, per
    [SECURITY.md](../SECURITY.md#verifying-releases). An unverified image is not an upgrade.
 3. **Check the Secret has every key the new chart mounts.** `helm get notes` lists them, and
-   the list is generated from the chart rather than written by hand. Two of them fail
-   quietly if missing: without `pepper` the production profile refuses to start
-   (`VAULT_PEPPER_FILE required (>=32 bytes)`), and without `signing-key` each replica signs
-   with its own ephemeral key, so tokens minted by one replica are rejected by the others.
+   the list is generated from the chart rather than written by hand. Two of them stop the
+   pod if missing: without `pepper` the production profile refuses to start
+   (`VAULT_PEPPER_FILE required (>=32 bytes)`), and without `signing-key` the vault exits with
+   `SIGNING_KEY_FILE is set and cannot be read`. Up to 1.1.3 it booted instead, each replica
+   on its own ephemeral key, so tokens minted by one were rejected by the others.
 4. **Re-apply anything set outside Helm.** `helm upgrade` regenerates the whole pod spec, so
    `kubectl set env` values are discarded. See
    [deployment-guide.md](deployment-guide.md#upgrades).
+
+---
+
+## 1.1.3 to 1.2.0
+
+**Chart.** `spec.selector` is unchanged. An ingress in bridge mode now routes to the bridge,
+where it used to skip it, and only the bridge's pods reach the vault's port 8080. `DB_HOST` and
+`REDIS_ADDR` are derived from the release when the chart deploys Postgres or Redis, so
+`helm install <anything> -f values-embedded.yaml` works under any release name. The gateway
+gains `VAULT_RECOVERY_PUBLIC_KEY_FILE`, `VAULT_MAX_EMAIL_TEMPLATE_SIZE` and, with
+`keyRotation.enabled`, `VAULT_KEY_ROTATION_DB`; the honeypot gets egress to its webhook. With `metrics.enabled` and
+`metrics.prometheusRule.enabled`, the PrometheusRule gains one critical alert,
+`VaultRefreshFamilyRevokeFailed` (see below).
+
+**Secret.** No new keys. The gateway reads the recovery public key the vault already mounts.
+
+**Schema.** v1.1.3 shipped 43 migrations; this release ships 45, so an upgrade applies 2.
+045 adds one nullable column, `auth.refresh_tokens.family_auth_time TIMESTAMPTZ`: the instant
+the user authenticated to open a refresh-token family, written only when that differs from
+the family's birth, which is a federated login dated by the identity provider's `auth_time`.
+NULL means the family's origin is its authentication instant, which is every password,
+passkey and MFA login and every family opened before the upgrade, so there is no backfill and
+existing sessions rotate exactly as they did. No grant changes: 001's table-level `INSERT`
+and `SELECT` cover the column, and 038's `UPDATE (used, revoked)` keeps it unwritable after
+the insert. A 1.1.3 binary rolled back onto the 045 schema names no such column and runs
+unchanged; federated families opened by 1.2.0 then rotate with the callback instant as
+`auth_time` again, as they did in 1.1.3.
+
+046 replaces `auth.erase_user_identity(UUID, TEXT)` with a seven-argument form that also
+writes the escrow record and the `account_erased` audit row, in the same transaction as the
+tombstone, and drops the two-argument form. `EXECUTE` stays with `vault_app` and
+`vault_admin` and nobody else. It is `DROP FUNCTION` plus `CREATE FUNCTION`: no table is
+rewritten or locked beyond the catalog. An erasure is now one audit row written at the
+tombstone, not one written after the cascade, so a cascade that fails midway leaves the
+row plus the re-run's `retry` row. A 1.1.3 binary rolled back onto the 046 schema calls the
+two-argument form, which no longer exists, so account erasure fails closed with an error
+on both planes until it is rolled forward; nothing else is affected. Anything outside the
+repository that calls the function directly has to move to the new signature.
+
+**Behaviour.** What an operator, a client or an integrator can see:
+
+* **A password change can answer 503 under load.** `POST /user/password` and
+  `POST /auth/password/reset/confirm` compare the new password against the last five with
+  Argon2id. A comparison refused for capacity used to read as "no match", so a recently used
+  password passed whenever a slot freed up before the hash; it now answers 503 `server_busy`,
+  the same as the hash itself does. Retry after a back-off. A password history that cannot be
+  read is refused with 500 `internal_error` rather than read as empty.
+* **A reset link survives a refused password.** `POST /auth/password/reset/confirm` spends
+  the link only once the new password has been accepted and hashed. After a `400`
+  (`password_too_short`, `password_breached`, `password_recently_used`) or the `503`, the same
+  link can be posted again with another password; a client that sent the user back to request
+  a new mail no longer has to. Two confirms racing on one link still write one password.
+* **The reset routes count in separate rate-limit buckets.** `POST /auth/password/reset` and
+  `POST /auth/password/reset/confirm` count in `pwreset` (3 per hour per address) and
+  `pwresetconfirm` (10 per hour), where they used to share one bucket of 3. Link requests can no longer
+  spend the confirm that finishes the reset. Both still fail closed without the cache.
+* **`POST /auth/confirm` refuses when its lockout counter cannot be read.** A cache error other
+  than a missing key answers 500 `internal_error` instead of skipping the lockout.
+* **Tokens with unreadable time claims are refused.** A JWT whose `exp`, `nbf` or `iat` is
+  present but is not a number in the NumericDate range is malformed, and so is one naming a
+  member twice under names Go's JSON decoder folds together (`iss` and `iſs`, at any depth,
+  including `cnf.jkt`). Tokens vault42 mints carry neither. The difference shows on an OIDC
+  provider whose ID token does: its login now fails instead of passing with that bound
+  unchecked.
+* **Federated logins keep the provider's `auth_time`, capped at the callback.** A refreshed
+  token from an OAuth/OIDC login states the instant the provider asserted, not the callback
+  instant, so a relying party enforcing `max_age` sees the real age of the login after a
+  refresh too. An asserted instant later than the callback is replaced by the callback
+  instant, on the login token and on the family.
+* **A new metric and alert.** `vault_refresh_family_revoke_failures_total` counts refresh-token
+  families a refused rotation (replay, fingerprint anomaly, account state, session lifetime or
+  inactivity) set out to revoke and the store did not. The request is still refused; each one
+  is a family that stayed live, and the service log names it (`not revoked after`). The chart's
+  `VaultRefreshFamilyRevokeFailed` fires on any increase over 15 minutes. Revoke the named
+  families once the token store is healthy.
+* **`SIGNING_KEY_FILE` set and unreadable now stops the process.** It used to boot on an
+  ephemeral key, so each pod signed with its own and tokens failed at random. The exception is a
+  file `VAULT_SECRET_FILE_CONSUME` removed on an earlier boot.
+* **`VAULT_SECRET_FILE_CONSUME` waits for validation.** Files read during startup are wiped once
+  the configuration has been accepted, so a refused config no longer destroys the key material.
+* **The gateway's key routes follow `VAULT_KEY_ROTATION_DB`.** The chart sets it. Outside the chart
+  set it on the gateway as well, or `/admin/keys` answers `503`. In file mode they always should
+  have: they were acting on a key nothing signed with.
+* **Admin mutations answer `404` for an id that matches nothing,** where they answered `200` and
+  audited a success. `POST /admin/clients` now requires `role`, as seeding always has.
+* **`PUT` and `DELETE` on three internal `admin_config` keys answer `403 reserved_key`.**
+* **An admin lockout no longer ends live sessions.** It stops new logins. Revoke a session to end it.
+* **Seeded addresses are folded.** A row seeded with capitals could never log in, so nothing that
+  worked changes, but seeding the same address again now creates the folded account beside the
+  old unusable row. Remove the old row if you have one.
+* **Rate limits and the per-source lockout count an IPv6 `/64` as one source.** IPv4 keys are
+  unchanged, so IPv4 counters survive the deploy; IPv6 counters start over once.
+* **One account is mailed at most one reset link per 5 minutes,** and `POST
+  /auth/password/reset/confirm` has its own limit of 10 per hour.
+* **Vue SDK types changed to match the wire.** `RegisterResult` is `{ status, message }`, and code
+  reading `user_id` or `email` from it was reading `undefined`. `UserProfile.updated_at` is gone for
+  the same reason. `OAuthProvider` now accepts any string, since OIDC providers are named by the
+  operator. `available_methods` and `count` are marked deprecated in favour of `mfa_methods` and
+  `total`; the server still sends both.
+* **The OAuth callback fragment gained `mfa_methods`.** A client of your own that reads the fragment
+  should use it; without it, it has no way to tell which factor to ask for.
+* **`GET /user/data-export` gained `login_countries` and `identity.marketing_consent`.** Additive.
+* **A stored email template whose subject carries `{{.Code}}`, `{{.Token}}` or `{{.URL}}` is refused
+  at load,** logged as `refused at load`, and that mail goes out with the embedded default until the
+  override is fixed. So is a body that prints or compares the whole data, such as `{{printf "%v" .}}`.
+  `PUT /admin/email-templates/{app}/{name}` answers the same refusal for new ones.
+* **`vault rotate-jwks` exits 0 when it worked.** A script that treated its exit 1 as normal should
+  stop doing so.
+* **A provider's discovery document can no longer point at loopback,** unless the issuer is on
+  loopback too or the host is in `VAULT_OUTBOUND_ALLOWED_HOSTS`.
+* **The login page hides providers the server does not offer.** A deployment that relied on the
+  buttons being there has none to lose: they led to `400 unknown_provider`.
+
+**Frontend image.** No change.
 
 ---
 
@@ -31,7 +146,7 @@ executed, it says so.
 
 **Secret.** No new keys.
 
-**Schema.** v1.1.2 shipped 43 migrations; this release ships 43, so an upgrade applies 0.
+**Schema.** 1.1.3 added no migrations to the 43 that v1.1.2 carried.
 
 **Behaviour.** No route, configuration key or response changes. Built with Go 1.27.3, whose
 crypto/x509 refuses any chain through one of a list of known compromised intermediate
@@ -191,8 +306,8 @@ one go (033 is deliberately absent -- the runner sorts filenames and skips what 
 gaps are harmless). Take the backup first.
 
 Still current if you are coming from 0.9.x: 1.0.1 through 1.0.4 added no migrations, so the
-count is the same 39 whichever of them you land on. This release is the first since 1.0.0 to
-add one: 041 takes it to 40.
+count is the same 39 whichever of them you land on. 1.1.0 was the first release since 1.0.0
+to add any: 041 took the count to 40, and 1.1.0 ended at 43 (see [1.0.4 to 1.1.0](#104-to-110)).
 
 **Every idle session is logged out once.** This release adds an inactivity timeout,
 `VAULT_INACTIVITY_TIMEOUT`, defaulting to `1h` — the figure NIST SP 800-63B-4 §2.2.3 gives

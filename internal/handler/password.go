@@ -188,6 +188,16 @@ func (h *PasswordHandler) ResetRequest(w http.ResponseWriter, r *http.Request) {
 	// superseded mail. sendResetLink in the service does the same.
 	tokenHash := vaultcrypto.SHA256Hex(token)
 	if h.cache != nil {
+		// At most one link per account per window, taken before anything is retired.
+		// The caller is unauthenticated and the per-IP limiter does not bound this,
+		// so without it anyone who knows the address could mail the holder at will
+		// and kill the link they were in the middle of using. sendResetLink holds
+		// the same invariant. Fail closed: an unthrottled send is worse than a link
+		// the user asks for again, and the token needs this same cache anyway.
+		reserved, err := h.cache.SetIfNotExists(r.Context(), resetWindowKey(user.ID), "1", resetRequestWindow)
+		if err != nil || !reserved {
+			return
+		}
 		if oldHash, err := h.cache.GetAndDelete(r.Context(), "pwreset_user:"+user.ID); err == nil && oldHash != "" {
 			h.cache.Delete(r.Context(), "reset:"+oldHash) // #nosec G104 -- best-effort invalidation
 		}
@@ -215,6 +225,13 @@ func (h *PasswordHandler) ResetRequest(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// resetRequestWindow is how often one account can be sent a reset link. Short
+// enough that a mail lost to a spam filter can be asked for again in the same
+// sitting, long enough that a stranger cannot make a mailbox of it.
+const resetRequestWindow = 5 * time.Minute
+
+func resetWindowKey(userID string) string { return "pwreset_sent:" + userID }
+
 // ResetConfirm handles POST /auth/password/reset/confirm.
 func (h *PasswordHandler) ResetConfirm(w http.ResponseWriter, r *http.Request) {
 	var input PasswordResetConfirmInput
@@ -228,13 +245,22 @@ func (h *PasswordHandler) ResetConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Atomic get-and-delete to prevent TOCTOU race on token reuse
-	tokenHash := vaultcrypto.SHA256Hex(input.Token)
-	userID, err := h.cache.GetAndDelete(r.Context(), "reset:"+tokenHash)
+	// Look the token up without consuming it. The link is spent only once the
+	// new password has passed every check that can refuse it: consuming first
+	// meant a password refused as breached or recently used (or a hash refused
+	// for capacity) cost the user the link, and the only way on was to request
+	// another mail. Single use comes from the GetAndDelete further down.
+	tokenKey := "reset:" + vaultcrypto.SHA256Hex(input.Token)
+	userID, err := h.cache.Get(r.Context(), tokenKey)
 	if err != nil || userID == "" {
 		WriteError(w, http.StatusBadRequest, "invalid_or_expired_token")
 		return
 	}
+
+	// Redeeming a link proved the caller holds the inbox, and the checks below can
+	// still refuse with the link already spent. The window must not stand between
+	// them and the next one.
+	h.cache.Delete(r.Context(), resetWindowKey(userID)) // #nosec G104 -- best-effort; the window expires on its own
 
 	// Fetch user, and refuse the same states ResetRequest refuses.
 	//
@@ -266,17 +292,30 @@ func (h *PasswordHandler) ResetConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.updatePassword(r.Context(), user.ID, input.Password); err != nil {
-		switch {
-		case errors.Is(err, errPasswordBreached):
-			WriteError(w, http.StatusBadRequest, "password_breached")
-		case errors.Is(err, errPasswordRecentlyUsed):
-			WriteError(w, http.StatusBadRequest, "password_recently_used")
-		case errors.Is(err, vaultcrypto.ErrArgon2Overloaded):
-			WriteError(w, http.StatusServiceUnavailable, "server_busy")
-		default:
-			WriteError(w, http.StatusInternalServerError, "internal_error")
-		}
+	if err := h.checkNewPassword(r.Context(), user.ID, input.Password); err != nil {
+		writeSetPasswordError(w, err)
+		return
+	}
+	hash, err := vaultcrypto.HashPassword(input.Password, h.pepper)
+	if err != nil {
+		writeSetPasswordError(w, err)
+		return
+	}
+
+	// Now spend the link. GetAndDelete is atomic, so of two confirms racing on
+	// one token exactly one gets the user id back; the other gets nothing and is
+	// refused here, after its checks and hash but before any write. A token
+	// retired in between (a newer reset request, a password change) is gone and
+	// refused the same way. The id must also be the one the lookup saw, so the
+	// account the password was checked against is the account written to.
+	consumed, err := h.cache.GetAndDelete(r.Context(), tokenKey)
+	if err != nil || consumed == "" || consumed != userID {
+		WriteError(w, http.StatusBadRequest, "invalid_or_expired_token")
+		return
+	}
+
+	if err := h.storePasswordHash(r.Context(), user.ID, hash); err != nil {
+		writeSetPasswordError(w, err)
 		return
 	}
 
@@ -409,16 +448,7 @@ func (h *PasswordHandler) ChangePassword(w http.ResponseWriter, r *http.Request)
 	}
 
 	if err := h.updatePassword(r.Context(), user.ID, input.NewPassword); err != nil {
-		switch {
-		case errors.Is(err, errPasswordBreached):
-			WriteError(w, http.StatusBadRequest, "password_breached")
-		case errors.Is(err, errPasswordRecentlyUsed):
-			WriteError(w, http.StatusBadRequest, "password_recently_used")
-		case errors.Is(err, vaultcrypto.ErrArgon2Overloaded):
-			WriteError(w, http.StatusServiceUnavailable, "server_busy")
-		default:
-			WriteError(w, http.StatusInternalServerError, "internal_error")
-		}
+		writeSetPasswordError(w, err)
 		return
 	}
 
@@ -431,26 +461,70 @@ func (h *PasswordHandler) ChangePassword(w http.ResponseWriter, r *http.Request)
 	WriteJSON(w, http.StatusOK, StatusResponse{Status: "password_changed"})
 }
 
-// updatePassword checks HIBP breach database, history, hashes, stores, records history, and revokes sessions.
+// writeSetPasswordError answers a refusal from checkNewPassword, HashPassword
+// or storePasswordHash with the same codes on every route that sets a password.
+func writeSetPasswordError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errPasswordBreached):
+		WriteError(w, http.StatusBadRequest, "password_breached")
+	case errors.Is(err, errPasswordRecentlyUsed):
+		WriteError(w, http.StatusBadRequest, "password_recently_used")
+	case errors.Is(err, vaultcrypto.ErrArgon2Overloaded):
+		WriteError(w, http.StatusServiceUnavailable, "server_busy")
+	default:
+		WriteError(w, http.StatusInternalServerError, "internal_error")
+	}
+}
+
+// updatePassword checks, hashes and stores a new password in one step. The
+// reset confirm calls the parts itself, because it must spend its token between
+// the hash and the store.
 func (h *PasswordHandler) updatePassword(ctx context.Context, userID, newPassword string) error {
+	if err := h.checkNewPassword(ctx, userID, newPassword); err != nil {
+		return err
+	}
+	hash, err := vaultcrypto.HashPassword(newPassword, h.pepper)
+	if err != nil {
+		return err
+	}
+	return h.storePasswordHash(ctx, userID, hash)
+}
+
+// checkNewPassword runs the refusals that depend on the chosen password: the
+// HIBP breach check and the last five hashes. It writes nothing.
+func (h *PasswordHandler) checkNewPassword(ctx context.Context, userID, newPassword string) error {
 	if h.hibpEnabled && h.hibp.IsBreached(newPassword) {
 		return errPasswordBreached
 	}
 
 	if h.pwHistory != nil {
-		history, _ := h.pwHistory.GetRecentByUser(ctx, userID, 5)
+		// A failed read used to be discarded, which made it an empty history and
+		// passed every password. A check that could not run refuses, as 500.
+		history, err := h.pwHistory.GetRecentByUser(ctx, userID, 5)
+		if err != nil {
+			return fmt.Errorf("read password history: %w", err)
+		}
 		for _, entry := range history {
-			if match, _ := vaultcrypto.VerifyPassword(newPassword, entry.PasswordHash, h.pepper); match {
+			// A capacity rejection arrives as (false, ErrArgon2Overloaded). Reading
+			// only the bool turned every comparison into "no match" under load, so a
+			// recently used password passed whenever a slot freed up before the hash
+			// that follows. Any other error (an unparseable stored hash) is still no
+			// match.
+			match, err := vaultcrypto.VerifyPassword(newPassword, entry.PasswordHash, h.pepper)
+			if errors.Is(err, vaultcrypto.ErrArgon2Overloaded) {
+				return err
+			}
+			if match {
 				return errPasswordRecentlyUsed
 			}
 		}
 	}
+	return nil
+}
 
-	hash, err := vaultcrypto.HashPassword(newPassword, h.pepper)
-	if err != nil {
-		return err
-	}
-
+// storePasswordHash stores an already computed hash, records it in the
+// history, revokes every session and retires any pending reset link.
+func (h *PasswordHandler) storePasswordHash(ctx context.Context, userID, hash string) error {
 	if err := h.users.UpdatePassword(ctx, userID, hash); err != nil {
 		return err
 	}

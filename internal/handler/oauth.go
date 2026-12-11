@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/42-v/vault42/internal/cache"
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/dpop"
+	vaultemail "github.com/42-v/vault42/internal/email"
 	"github.com/42-v/vault42/internal/httputil"
 	"github.com/42-v/vault42/internal/middleware"
 	"github.com/42-v/vault42/internal/model"
@@ -619,6 +621,9 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			fragment := url.Values{}
 			fragment.Set("requires_2fa", "true")
 			fragment.Set("challenge_token", challengeToken)
+			if methods := h.federatedChallengeMethods(r.Context(), acct.ID, acct.Email); len(methods) > 0 {
+				fragment.Set("mfa_methods", strings.Join(methods, ","))
+			}
 			redirectURL := h.origin + "/oauth/callback#" + fragment.Encode()
 			http.Redirect(w, r, redirectURL, http.StatusFound)
 			return
@@ -638,9 +643,16 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	// assertion arrive. Emitting zero instead would drop auth_time from the token
 	// entirely (internal/service/token.go omits the claim for a zero instant),
 	// and emitting the epoch would date every federated session to 1970.
+	//
+	// The same instant is the ceiling. The id_token reader only discards values
+	// past 2^40 s, so an issuer with a skewed or hostile clock could assert a login
+	// hours in the future, and the token issued here would pass every relying
+	// party's max_age check until that instant had passed. A provider cannot have
+	// authenticated anyone later than the moment its assertion arrived here.
+	callbackAt := time.Now()
 	authTime := userInfo.AuthTime
-	if authTime.IsZero() {
-		authTime = time.Now()
+	if authTime.IsZero() || authTime.After(callbackAt) {
+		authTime = callbackAt
 	}
 
 	// Issue tokens. The only factor vault42 observed is the provider assertion,
@@ -706,9 +718,15 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			// what keeps those two facts from disagreeing if the route ever
 			// gains the middleware: a token carrying cnf.jkt on a family that
 			// recorded no binding is the rotation hole in its original form.
-			DPoPJKT:   dpop.Thumbprint(r.Context()),
-			ExpiresAt: pair.RefreshExpAt,
-			CreatedAt: time.Now(),
+			DPoPJKT: dpop.Thumbprint(r.Context()),
+			// The family is born at this callback, but the user authenticated
+			// at authTime, which is earlier whenever the provider answered out
+			// of an SSO session. Without it every rotation restates auth_time
+			// as the family's birth, and a relying party's max_age check then
+			// accepts a staler login than the one this token was issued for.
+			FamilyAuthTime: authTime,
+			ExpiresAt:      pair.RefreshExpAt,
+			CreatedAt:      time.Now(),
 		}, sessionCap); err != nil {
 			if errors.Is(err, repository.ErrSessionLimitReached) {
 				WriteError(w, http.StatusTooManyRequests, "session_limit_reached")
@@ -793,4 +811,26 @@ func (h *OAuthHandler) Exchange(w http.ResponseWriter, r *http.Request) {
 	}
 
 	WriteJSON(w, http.StatusOK, tokenData)
+}
+
+// federatedChallengeMethods names the second factors that can complete a challenge this
+// callback just issued, chosen the way Login chooses them. The login form draws its
+// inputs from this list, so without it a social sign-in reached a form with nothing on it.
+//
+// Someone with no factor under VAULT_MFA_REQUIRED is mailed a code, as Login does.
+// A status that cannot be read names nothing, and the challenge stays required: that
+// failure is what made it required, and the form says so rather than drawing nothing.
+func (h *OAuthHandler) federatedChallengeMethods(ctx context.Context, userID, address string) []string {
+	status, err := h.mfaSvc.GetStatus(ctx, userID)
+	if err != nil {
+		return nil
+	}
+	if len(status.Methods) > 0 {
+		return status.Methods
+	}
+	if h.authSvc == nil {
+		return nil
+	}
+	h.authSvc.QueueEmailOTP(userID, address, vaultemail.AppFromContext(ctx))
+	return []string{"email_otp"}
 }
