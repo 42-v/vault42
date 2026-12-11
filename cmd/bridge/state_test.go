@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -1376,4 +1377,274 @@ func TestFlagStoreCloseIsSafeWithoutRedis(t *testing.T) {
 	fs := NewFlagStore(time.Hour, "")
 	fs.Close()
 	fs.Close()
+}
+
+// liveFlag is a flag entry that has an hour left to run.
+func liveFlag(key string) *FlagEntry {
+	now := time.Now()
+	return &FlagEntry{IP: key, Reason: "x", Score: 100, FlaggedAt: now, ExpiresAt: now.Add(time.Hour)}
+}
+
+// A Redis that answers but refuses every command leaves NewFlagStore running
+// from memory, and says so.
+func TestNewFlagStoreSaysWhenRedisRefusesIt(t *testing.T) {
+	redis := newFakeRedis(t)
+	redis.script(func([]string) redisReply { return redisReply{raw: "-NOAUTH Authentication required.\r\n"} })
+
+	var fs *FlagStore
+	out := captureBridgeLog(t, func() { fs = NewFlagStore(time.Hour, redis.addr()) })
+	defer fs.Close()
+
+	if fs.redis != nil {
+		t.Error("kept a Redis client that refuses every command")
+	}
+	if !strings.Contains(out, "refused the bridge") || !strings.Contains(out, "running memory-only") {
+		t.Errorf("the refusal was not logged: %q", out)
+	}
+}
+
+// A collapsed /48 read back from Redis is held to the hard limit like any
+// automatic flag: refused while every entry is live, admitted once one lapses.
+func TestACollapsedPrefixFromRedisIsHeldToTheHardLimit(t *testing.T) {
+	fs, _ := newFlagStore(time.Hour, "", "")
+	fs.limit = 4
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	for i := range fs.hardLimit() {
+		fs.set(liveFlag(fmt.Sprintf("10.0.0.%d", i+1)))
+	}
+	wide := liveFlag("2001:db8:aa::/48")
+
+	if o, key := fs.put(wide, false); o != FlagRefused || key != wide.IP {
+		t.Fatalf("a full table took the /48: %v %q", o, key)
+	}
+	if _, ok := fs.flags[wide.IP]; ok {
+		t.Fatal("the refused /48 is in the table")
+	}
+
+	fs.flags["10.0.0.1"].ExpiresAt = time.Now().Add(-time.Second)
+	if o, _ := fs.put(wide, false); o != FlagStoredPrefix {
+		t.Fatalf("a lapsed flag did not make room for the /48: %v", o)
+	}
+	if _, ok := fs.flags["10.0.0.1"]; ok {
+		t.Error("the lapsed flag is still in the table")
+	}
+}
+
+// A /64 in a saturated /48 becomes the /48 flag, and that too is refused when
+// the table already holds its hard limit.
+func TestASaturatedPrefixIsRefusedAtTheHardLimit(t *testing.T) {
+	fs, _ := newFlagStore(time.Hour, "", "")
+	fs.limit = maxFlaggedPerPrefix
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	for i := range maxFlaggedPerPrefix {
+		fs.set(liveFlag(fmt.Sprintf("2001:db8:bb:%x::/64", i)))
+	}
+	for i := 0; len(fs.flags) < fs.hardLimit(); i++ {
+		fs.set(liveFlag(fmt.Sprintf("10.1.0.%d", i+1)))
+	}
+
+	o, key := fs.put(liveFlag("2001:db8:bb:ffff::/64"), false)
+
+	if o != FlagRefused || key != "2001:db8:bb::/48" {
+		t.Fatalf("got %v %q, want the /48 refused", o, key)
+	}
+	if _, ok := fs.flags["2001:db8:bb::/48"]; ok || len(fs.flags) != fs.hardLimit() {
+		t.Fatalf("the table grew past its hard limit: %d entries", len(fs.flags))
+	}
+}
+
+// The per-/48 count follows the /64 flags exactly: dropping one that is not in
+// the table leaves it alone, dropping one that is takes one off.
+func TestDroppingASixtyFourKeepsItsPrefixCountExact(t *testing.T) {
+	fs, _ := newFlagStore(time.Hour, "", "")
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	fs.set(liveFlag("2001:db8:cc:1::/64"))
+	fs.set(liveFlag("2001:db8:cc:2::/64"))
+
+	fs.drop("2001:db8:cc:3::/64")
+	if n := fs.perPrefix["2001:db8:cc::/48"]; n != 2 {
+		t.Fatalf("dropping an unflagged /64 moved its /48's count to %d, want 2", n)
+	}
+	fs.drop("2001:db8:cc:1::/64")
+	if n := fs.perPrefix["2001:db8:cc::/48"]; n != 1 {
+		t.Fatalf("after dropping one of two /64s the /48 counts %d, want 1", n)
+	}
+}
+
+// Unflagging a /64 also deletes the keys an older bridge wrote under full
+// addresses in it. A SCAN or DEL that fails is logged, under the masked
+// network, and leaves the key where it was.
+func TestUnflagLogsTheOlderKeysItCouldNotRemove(t *testing.T) {
+	redis := newFakeRedis(t)
+	fs, err := newFlagStore(time.Hour, redis.addr(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Close()
+	const legacy = "bridge:flag:2001:db8:dd:1::5"
+	redis.preload(legacy, encodeFlagValue("older bridge", 100, time.Now()))
+
+	for name, failing := range map[string]string{"SCAN": "SCAN failed while removing older flags", "DEL": "DEL failed for"} {
+		t.Run(name, func(t *testing.T) {
+			redis.script(func(args []string) redisReply {
+				if strings.EqualFold(args[0], name) {
+					return redisReply{raw: "-ERR " + strings.ToLower(name) + " unavailable\r\n"}
+				}
+				return redis.defaultReply(args)
+			})
+			out := captureBridgeLog(t, func() { fs.Unflag("2001:db8:dd:1::/64") })
+
+			if !strings.Contains(out, failing) || !strings.Contains(out, "2001:db8:dd:1::") {
+				t.Errorf("the failure was not logged with the network: %q", out)
+			}
+			if strings.Contains(out, "2001:db8:dd:1::5") {
+				t.Errorf("the log names the full address: %q", out)
+			}
+			if _, ok := redis.snapshot()[legacy]; !ok {
+				t.Error("the older key is gone although the command failed")
+			}
+		})
+	}
+}
+
+// Redis is shared, so what loadFromRedis takes back is checked: a key that is
+// not an address is skipped and a reason longer than Flag would store is cut.
+func TestLoadFromRedisSkipsNonAddressesAndCutsLongReasons(t *testing.T) {
+	redis := newFakeRedis(t)
+	now := time.Now()
+	redis.preload("bridge:flag:not-an-address", encodeFlagValue("x", 100, now))
+	redis.preload("bridge:flag:203.0.113.9", encodeFlagValue(strings.Repeat("r", maxStoredReasonLen+50), 100, now))
+
+	fs, err := newFlagStore(time.Hour, redis.addr(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Close()
+
+	list := fs.List()
+	if len(list) != 1 || list[0].IP != "203.0.113.9" {
+		t.Fatalf("loaded %+v, want only 203.0.113.9", list)
+	}
+	if n := len(list[0].Reason); n != maxStoredReasonLen {
+		t.Errorf("reason loaded at %d bytes, want it cut to %d", n, maxStoredReasonLen)
+	}
+}
+
+// An older full-address flag is moved to its /64 key at load. When the new key
+// cannot be written the old one is kept, and when the old one cannot be deleted
+// that is logged; either way the flag is in the table.
+func TestLoadFromRedisLogsAnOlderFlagItCouldNotMove(t *testing.T) {
+	const legacy = "bridge:flag:2001:db8:ee:1::7"
+	for verb, want := range map[string]string{
+		"SET": "redis SET failed while moving an older flag",
+		"DEL": "redis DEL failed while moving an older flag",
+	} {
+		t.Run(verb, func(t *testing.T) {
+			redis := newFakeRedis(t)
+			redis.preload(legacy, encodeFlagValue("older bridge", 100, time.Now()))
+			redis.script(func(args []string) redisReply {
+				if strings.EqualFold(args[0], verb) {
+					return redisReply{raw: "-ERR " + strings.ToLower(verb) + " unavailable\r\n"}
+				}
+				return redis.defaultReply(args)
+			})
+
+			var fs *FlagStore
+			out := captureBridgeLog(t, func() {
+				var err error
+				if fs, err = newFlagStore(time.Hour, redis.addr(), ""); err != nil {
+					t.Fatal(err)
+				}
+			})
+			defer fs.Close()
+
+			if !strings.Contains(out, want) {
+				t.Errorf("the failed move was not logged: %q", out)
+			}
+			if !fs.IsFlagged("2001:db8:ee:1::9") {
+				t.Error("the older flag is not in the table")
+			}
+			if _, ok := redis.snapshot()[legacy]; !ok {
+				t.Error("the older key was deleted although the move did not complete")
+			}
+		})
+	}
+}
+
+// AUTH that dies with the connection drops it and is reported; AUTH refused by
+// a server with no password set is logged and the connection is kept.
+func TestRedisConnectHandlesAnAUTHThatIsNotARefusal(t *testing.T) {
+	t.Run("connection lost", func(t *testing.T) {
+		redis := newFakeRedis(t)
+		redis.script(func([]string) redisReply { return redisReply{close: true} })
+
+		rc, err := newRedisClient(redis.addr(), "a-password")
+
+		if err == nil || errors.Is(err, errRedisRefused) {
+			t.Fatalf("err = %v, want a connection error that is not a refusal", err)
+		}
+		if rc == nil || rc.conn != nil {
+			t.Fatal("the dead connection was kept, or the client was not returned for a later redial")
+		}
+	})
+	t.Run("no password set", func(t *testing.T) {
+		redis := newFakeRedis(t)
+		redis.script(func(args []string) redisReply {
+			if strings.EqualFold(args[0], "AUTH") {
+				return redisReply{raw: "-ERR Client sent AUTH, but no password is set\r\n"}
+			}
+			return redis.defaultReply(args)
+		})
+
+		var rc *redisClient
+		var err error
+		out := captureBridgeLog(t, func() { rc, err = newRedisClient(redis.addr(), "a-password") })
+
+		if err != nil || rc == nil || rc.conn == nil {
+			t.Fatalf("the connection was not kept: rc=%v err=%v", rc, err)
+		}
+		defer rc.Close()
+		if !strings.Contains(out, "redis did not accept AUTH (ERR); continuing without it") {
+			t.Errorf("the ignored AUTH was not logged: %q", out)
+		}
+		if err := rc.Set("bridge:flag:192.0.2.1", "x|1|2026-01-01T00:00:00Z", time.Minute); err != nil {
+			t.Errorf("the kept connection does not serve commands: %v", err)
+		}
+	})
+}
+
+// The reply code is the first word, or the whole reply when it is one word.
+func TestRedisErrorCodeOfAOneWordReply(t *testing.T) {
+	if got := redisError("NOAUTH").code(); got != "NOAUTH" {
+		t.Errorf("code() = %q, want NOAUTH", got)
+	}
+	if got := redisError("WRONGPASS invalid password").code(); got != "WRONGPASS" {
+		t.Errorf("code() = %q, want WRONGPASS", got)
+	}
+}
+
+// One SCAN page can hold more keys than were asked for; Scan returns no more
+// than limit.
+func TestRedisScanReturnsNoMoreThanTheLimit(t *testing.T) {
+	redis := newFakeRedis(t)
+	redis.script(func(args []string) redisReply {
+		if strings.EqualFold(args[0], "SCAN") {
+			return redisReply{raw: respScanPage("0", []string{"k1", "k2", "k3", "k4", "k5"})}
+		}
+		return redis.defaultReply(args)
+	})
+	rc, err := newRedisClient(redis.addr(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+
+	keys, err := rc.Scan("*", 3)
+
+	if err != nil || len(keys) != 3 {
+		t.Fatalf("Scan(limit 3) = %v, %v; want three keys", keys, err)
+	}
 }
