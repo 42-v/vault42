@@ -479,12 +479,7 @@ func main() {
 		},
 		cfg.EmailFromAllowedDomains,
 	)
-	// A refused override reaches the audit trail as well as the log and the
-	// vault_email_override_refused_total counter (R5-PLAT-5).
-	mailer.OnOverrideRefused(func(ctx context.Context, app, templateName string) {
-		_ = auditLogger.Log(ctx, audit.EmailOverrideRefused, "", app, "", "", "", "", // #nosec G104 -- best-effort; the mail already went out on the built-in template
-			map[string]interface{}{"template": templateName})
-	})
+	mailer.OnOverrideRefused(auditOverrideRefusals(auditLogger))
 	authSvc.SetMailer(mailer)
 
 	authSvc.SetRateLimitRepo(rateLimitRepo)
@@ -851,6 +846,17 @@ func main() {
 //
 // The exception is a file VAULT_SECRET_FILE_CONSUME removed on an earlier boot, whose
 // absence is the expected state.
+// auditOverrideRefusals is the mailer's hook for a per-app override refused at
+// send: the refusal reaches the audit trail as well as the log and the
+// vault_email_override_refused_total counter (R5-PLAT-5). The row names the app
+// as its client and the template in its metadata.
+func auditOverrideRefusals(auditLogger *audit.Logger) func(ctx context.Context, app, templateName string) {
+	return func(ctx context.Context, app, templateName string) {
+		_ = auditLogger.Log(ctx, audit.EmailOverrideRefused, "", app, "", "", "", "", // #nosec G104 -- best-effort; the mail already went out on the built-in template
+			map[string]interface{}{"template": templateName})
+	}
+}
+
 func loadSigningKeyFile() (string, bool) {
 	if os.Getenv("SIGNING_KEY_FILE") == "" {
 		return "", false
