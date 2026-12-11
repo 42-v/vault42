@@ -104,7 +104,10 @@ func newTestOAuthHandler(t *testing.T, providers map[string]oauth2.Provider, opt
 		}
 	}
 
-	tokenSvc, _ := newTestTokenService(t)
+	tokenSvc := setup.tokenSvc
+	if tokenSvc == nil {
+		tokenSvc, _ = newTestTokenService(t)
+	}
 	auditLog := newTestAuditLogger()
 	authSvc := service.NewAuthService(
 		setup.users, setup.tokens, &mocks.MockDeviceRepo{}, &mocks.MockPasswordHistoryRepo{},
@@ -130,6 +133,13 @@ type oauthSetup struct {
 	// emailSender stays an interface so an unset one reaches NewAuthService as a true
 	// nil rather than a typed nil pointer the service would try to call.
 	emailSender vaultemail.Sender
+	// tokenSvc, when set, replaces the default token service, for a test that
+	// has to read what the callback issued back with the signing key.
+	tokenSvc *service.TokenService
+}
+
+func withTokenService(ts *service.TokenService) func(*oauthSetup) {
+	return func(s *oauthSetup) { s.tokenSvc = ts }
 }
 
 func withEmailSender(sender vaultemail.Sender) func(*oauthSetup) {
