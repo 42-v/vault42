@@ -109,3 +109,18 @@ func TestParseTrustedAcceptsBareAddresses(t *testing.T) {
 		t.Error("ParseTrusted accepted junk")
 	}
 }
+
+// Last answers the rightmost element that is not empty, and nothing for a
+// value that holds no element at all.
+func TestLastSkipsEmptyElements(t *testing.T) {
+	for in, want := range map[string]string{
+		"198.51.100.1, 203.0.113.7, ":   "203.0.113.7",
+		"198.51.100.1,203.0.113.7,  , ": "203.0.113.7",
+		" , ,":                          "",
+		"":                              "",
+	} {
+		if got := Last(in); got != want {
+			t.Errorf("Last(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
