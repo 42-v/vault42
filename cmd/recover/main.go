@@ -333,9 +333,10 @@ func run(args []string, stdout, stderr io.Writer, open escrowOpener) (code int) 
 			}
 		}
 		// Marshaled before anything is written, so a record JSON cannot express
-		// (a year past 9999 in a payload's created_at) is that record's failure
-		// and not a fatal one: one sealed row used to end the run with nothing
-		// emitted (L-43). Only a failed write to the output is fatal.
+		// (a payload's created_at with a UTC offset of +24:00, which encoding/json
+		// reads and refuses to write) is that record's failure and not a fatal
+		// one: one sealed row used to end the run with nothing emitted (L-43).
+		// Only a failed write to the output is fatal.
 		line, err := json.Marshal(rec)
 		if err != nil {
 			fmt.Fprintf(stderr, "recover: skipped a record (id=%s): cannot encode it: %v\n", row.id, err)
