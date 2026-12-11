@@ -92,7 +92,7 @@ func TestBooleanEnvironmentVariablesAcceptEverySpellingAnOperatorWrites(t *testi
 // operator had told it to leave alone.
 //
 // The dev profile used to be left out because it forced auto-migration on;
-// since L-44 it honours an explicit false like the others (the chart's serving
+// since L-44 it honors an explicit false like the others (the chart's serving
 // container sets it and holds no migration password).
 func TestAnExplicitFalseIsHonoredByEveryProfileDefault(t *testing.T) {
 	for _, profile := range []string{"embedded", "production", "honeypot", "dev"} {

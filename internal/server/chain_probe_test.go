@@ -72,7 +72,7 @@ const chainProbeKID = "beefcafe-0000-0001"
 // runs. The stub answers that every subject is a live account with nothing
 // revoked, so the gate admits what it admitted when it did not exist and the
 // probes keep measuring the gates they were written for. The revocation
-// behaviour itself is driven in revocation_gate_test.go.
+// behavior itself is driven in revocation_gate_test.go.
 func chainProbeDeps(t *testing.T) (*Deps, *rsa.PrivateKey, cache.Cache) {
 	t.Helper()
 	memCache := cache.NewMemoryCache()

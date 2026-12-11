@@ -135,7 +135,7 @@ func main() {
 	// Before EnsureFirstAdmin, not after. In the other order a deployment that
 	// declares its admins in VAULT_SEED_FILE still got the bootstrap account
 	// first: a super_admin named "admin" that nobody asked for, protected by a
-	// password alone until somebody enrols TOTP on it, and with no route that
+	// password alone until somebody enrolls TOTP on it, and with no route that
 	// can change that password. With the seed applied first the table is not
 	// empty, so EnsureFirstAdmin records the bootstrap marker and creates
 	// nothing.

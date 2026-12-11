@@ -1134,7 +1134,7 @@ var internalConfigKeys = map[string]bool{
 
 // defaultConfigKeyAllowlist is what the config write routes accept when
 // ADMIN_GW_CONFIG_KEY_ALLOWLIST is unset: the "ops." namespace. No vault42
-// component reads behaviour from auth.admin_config, so an entry here is an
+// component reads behavior from auth.admin_config, so an entry here is an
 // operator's own note or flag; a namespace keeps those apart from any key a
 // later release starts keeping for itself.
 var defaultConfigKeyAllowlist = []string{"ops.*"}

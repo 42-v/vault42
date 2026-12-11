@@ -38,7 +38,7 @@ func (f *fixture) serve(method, path, ip string, headers ...string) *httptest.Re
 }
 
 // R2-BRG-1. Real Chrome sent thirteen request shapes to a decoy path that the
-// old no-cors-subresource test did not recognise, and each flagged whoever
+// old no-cors-subresource test did not recognize, and each flagged whoever
 // rendered the attacker's page for BRIDGE_FLAG_TTL. None of the passive ones
 // (a GET the visitor's browser sends because a page told it to) may flag, nor
 // leave anything behind for the visitor's own next request to inherit.
@@ -365,7 +365,7 @@ func TestOneIPv6PrefixCannotFlushTheFlagTable(t *testing.T) {
 		t.Error("a /64 past the /48's quota that earned a flag is not flagged")
 	}
 	if f.bridge.flags.IsFlagged("2001:db8:cccd::1") {
-		t.Error("collapsing one /48 flagged its neighbour /48")
+		t.Error("collapsing one /48 flagged its neighbor /48")
 	}
 
 	// The rate rule counts the /64, not each address.
@@ -488,7 +488,8 @@ func TestFlaggedTrafficCannotStarveRealUsersOrFloodTheHoneypot(t *testing.T) {
 	// One flagged address holds at most its share, so it cannot shut the
 	// other flagged addresses out of the honeypot either.
 	sl := newSourceLimiter(honeypotPerSource(8))
-	if !sl.acquire("a") || !sl.acquire("a") || sl.acquire("a") {
+	first, second, third := sl.acquire("a"), sl.acquire("a"), sl.acquire("a")
+	if !first || !second || third {
 		t.Error("one address took more than a quarter of the honeypot pool")
 	}
 	if !sl.acquire("b") {
@@ -526,7 +527,7 @@ func TestReadinessDoesNotDependOnTheHoneypot(t *testing.T) {
 	}
 }
 
-// requirepass wraps the fake Redis in the behaviour of a server with a
+// requirepass wraps the fake Redis in the behavior of a server with a
 // password: AUTH with the right one unlocks the connection's commands.
 func requirepass(f *fakeRedis, password string) {
 	var mu sync.Mutex

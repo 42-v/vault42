@@ -362,7 +362,7 @@ func (r *UserRepo) UpdatePasswordRemovingSocialLinks(ctx context.Context, id, pa
 	if err != nil {
 		return fmt.Errorf("update password: begin: %w", err)
 	}
-	defer tx.Rollback(ctx) // #nosec G104 -- no-op after Commit
+	defer func() { _ = tx.Rollback(ctx) }() // no-op after commit
 
 	if _, err := tx.Exec(ctx, `DELETE FROM auth.social_accounts WHERE user_id=$1`, id); err != nil {
 		return fmt.Errorf("%w: %w", repository.ErrSocialUnlinkFailed, err)
@@ -384,7 +384,7 @@ func (r *UserRepo) UpdatePasswordRemovingSocialLinks(ctx context.Context, id, pa
 
 // ReplacePendingPassword is UpdatePassword for a signup nobody has completed.
 // The pending test is part of the UPDATE, so it and a concurrent
-// VerifyEmailForPassword are serialised by the row lock: whichever commits
+// VerifyEmailForPassword are serialized by the row lock: whichever commits
 // first wins and the other changes nothing. Reading "pending" first and
 // writing unconditionally later let a verification click land in between, and
 // the account ended up verified with the second registrant's password
@@ -415,12 +415,12 @@ func (r *UserRepo) VerifyEmailForPassword(ctx context.Context, id, passwordDiges
 }
 
 // effectiveSessionsValidAfter is the instant before which no token issued to
-// the account is honoured: its own stamp or the fleet-wide one (migration 051),
+// the account is honored: its own stamp or the fleet-wide one (migration 051),
 // whichever is later. GREATEST ignores a NULL.
 const effectiveSessionsValidAfter = `GREATEST(sessions_valid_after, (SELECT valid_after FROM auth.global_session_epoch WHERE singleton))`
 
 // InvalidateSessions stamps sessions_valid_after, the instant before which no
-// access or 2fa_challenge token issued to the account is honoured (migration
+// access or 2fa_challenge token issued to the account is honored (migration
 // 048). Logout, sign-out-everywhere, a password change or reset and the
 // operator's lock, ban and forced reset all call it, next to the refresh-token
 // revocation each of them already performed: that revocation ends the rows the
@@ -439,7 +439,7 @@ const effectiveSessionsValidAfter = `GREATEST(sessions_valid_after, (SELECT vali
 // that a login following the revocation is not issued one of them.
 //
 // An id that matches nothing is not an error: the account is gone, and there is
-// nothing left for a token to be honoured against. The zero time is returned.
+// nothing left for a token to be honored against. The zero time is returned.
 func (r *UserRepo) InvalidateSessions(ctx context.Context, id string) (time.Time, error) {
 	var validAfter time.Time
 	err := r.db.Pool.QueryRow(ctx,
@@ -462,7 +462,7 @@ func (r *UserRepo) InvalidateSessions(ctx context.Context, id string) (time.Time
 // account lookups fold into sessions_valid_after. It used to stamp every row
 // of auth.users in one statement, which at half a million accounts held a lock
 // on all of them for longer than the gateway's statement timeout and was then
-// cancelled (R5-AUTH-5).
+// canceled (R5-AUTH-5).
 func (r *UserRepo) InvalidateAllSessions(ctx context.Context) error {
 	tag, err := r.db.Pool.Exec(ctx, `UPDATE auth.global_session_epoch SET valid_after = clock_timestamp() WHERE singleton`)
 	if err != nil {

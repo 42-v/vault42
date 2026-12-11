@@ -19,7 +19,7 @@ import (
 //
 // Every one drives the chain the deployment serves, s.Chain(s.setupRoutes()),
 // for the reason chain_probe_test.go gives. A refusal by the account or client
-// gate is recognised by its challenge, not by its status: several handlers
+// gate is recognized by its challenge, not by its status: several handlers
 // answer 401 on their own, and a test that counted those would pass with the
 // gate removed.
 
@@ -108,15 +108,23 @@ func TestATokenItsAccountMayNoLongerUseIsRefusedOnEveryUserRoute(t *testing.T) {
 		user *model.User
 		why  string
 	}{
-		{"signed out since", &model.User{ID: claims.Subject, SessionsValidAfter: &later},
-			"logout, sign-out-everywhere, a password change or reset left the access token and its step-up window working"},
-		{"banned", &model.User{ID: claims.Subject, Banned: true},
-			"a banned account kept reading and writing for the rest of the token lifetime"},
+		{
+			"signed out since", &model.User{ID: claims.Subject, SessionsValidAfter: &later},
+			"logout, sign-out-everywhere, a password change or reset left the access token and its step-up window working",
+		},
+		{
+			"banned", &model.User{ID: claims.Subject, Banned: true},
+			"a banned account kept reading and writing for the rest of the token lifetime",
+		},
 		{"disabled", &model.User{ID: claims.Subject, Disabled: true}, "a disabled account kept its session"},
-		{"locked by an operator", &model.User{ID: claims.Subject, LockedUntil: &later},
-			"an operator's lock did not reach the token already issued"},
-		{"not an account", nil,
-			"a client-credentials token was admitted to a user route as a user nobody created"},
+		{
+			"locked by an operator", &model.User{ID: claims.Subject, LockedUntil: &later},
+			"an operator's lock did not reach the token already issued",
+		},
+		{
+			"not an account", nil,
+			"a client-credentials token was admitted to a user route as a user nobody created",
+		},
 	}
 
 	for _, st := range states {
@@ -344,7 +352,7 @@ func TestSignOutEverywhereEndsTheTokenThatAskedForIt(t *testing.T) {
 	}
 	if rec := send(http.MethodPost, "/auth/2fa/totp/setup"); !gateRefused(rec) {
 		t.Errorf("POST /auth/2fa/totp/setup with the signed-out token = %d %s, want the account gate's 401. "+
-			"The step-up window survived the sign-out: a copied token can enrol its own authenticator.",
+			"The step-up window survived the sign-out: a copied token can enroll its own authenticator.",
 			rec.Code, strings.TrimSpace(rec.Body.String()))
 	}
 	if ok, _ := memCache.Exists(ctx, "confirm:"+claims.Subject); ok {

@@ -358,6 +358,8 @@ func (fs *FlagStore) flag(ip, reason string, score int, manual bool) (FlagOutcom
 		return outcome, netKey
 	case FlagStoredPrefix:
 		log.Printf("bridge: %s holds %d flagged /64s; flagged the whole /48 reason=%q", obfuscatedIP(netKey), maxFlaggedPerPrefix, reason) // #nosec G706 -- masked network, reason quoted
+	case FlagStored:
+		// The source's own key holds the flag: nothing to say beyond the caller's line.
 	}
 
 	if fs.redis != nil {
@@ -726,7 +728,7 @@ func (rc *redisClient) Close() {
 	rc.drop()
 }
 
-// do runs one command on the connection it has, dialling first when there is
+// do runs one command on the connection it has, dialing first when there is
 // none, unless the last dial failed less than redisRedialEvery ago. A command
 // that fails on a dead connection drops it and fails; the next call redials. The
 // client used to hold the one connection it was born with, so after a Redis

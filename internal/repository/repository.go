@@ -78,7 +78,7 @@ type UserRepository interface {
 	// the password has been replaced since.
 	VerifyEmailForPassword(ctx context.Context, id, passwordDigest string) (bool, error)
 	// InvalidateSessions stamps the instant before which no access or
-	// 2fa_challenge token issued to the user is honoured, and returns it.
+	// 2fa_challenge token issued to the user is honored, and returns it.
 	InvalidateSessions(ctx context.Context, id string) (time.Time, error)
 	// InvalidateAllSessions is InvalidateSessions for every user at once.
 	InvalidateAllSessions(ctx context.Context) error

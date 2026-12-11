@@ -433,6 +433,8 @@ func (w *wire) dataRow(row escrowRow, formats []int16, corruptTimestamp bool) {
 		if format(formats, 3) == 1 {
 			timestamp = []byte{0x80, 0, 0, 0, 0, 0, 0, 0}
 		}
+	case pgtype.Finite:
+		// The encoded deletedAt above stands.
 	}
 	if corruptTimestamp {
 		timestamp = []byte{0x00, 0x00, 0x00, 0x01} // too short for either encoding

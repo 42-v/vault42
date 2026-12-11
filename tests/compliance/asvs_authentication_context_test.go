@@ -108,7 +108,7 @@ func TestASVS_V6_8_4_FederatedLoginAssumesTheMinimumAuthenticationStrength(t *te
 	//
 	// IssueChallenge, not IssueChallengeToken: the callback needs the challenge's
 	// jti to bind the emailed code to it. Both mint the same challenge. The
-	// behavioural half is TestOAuthChallengeCarriesTheFederatedFirstFactor in
+	// behavioral half is TestOAuthChallengeCarriesTheFederatedFirstFactor in
 	// package handler, which reads the issued challenge's factors back.
 	if !strings.Contains(callback, "h.tokenSvc.IssueChallenge(r.Context(), userID, fp, service.MethodFederated)") {
 		t.Error("V6.8.4: the OAuth callback no longer issues a second-factor challenge carrying " +

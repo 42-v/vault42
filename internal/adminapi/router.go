@@ -32,7 +32,7 @@ func NewRouter(auth *AuthHandler, api *Handler, opts ...RouterOpts) http.Handler
 	// recordMutation writes the admin_request row a state-changing route must
 	// leave before it runs, and refuses the route when it cannot (see
 	// RecordMutation). withPerm applies it to every permission-gated route, so
-	// a route added later is covered by being mounted like its neighbours
+	// a route added later is covered by being mounted like its neighbors
 	// rather than by someone remembering; it passes reads through itself.
 	recordMutation := RecordMutation(api.auditLog)
 

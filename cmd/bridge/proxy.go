@@ -406,7 +406,11 @@ func (b *Bridge) reportFlag(outcome FlagOutcome, netKey, ip, detail string, fiel
 	case FlagStoredPrefix:
 		event = "auto_flag_prefix"
 		log.Printf("bridge: auto-flagged %s by flagging its whole network %s %s", obfuscatedIP(ip), obfuscatedIP(netKey), detail) // #nosec G706 -- masked networks, detail built from constants and integers
+	case FlagRefused:
+		fallthrough
 	default:
+		// An outcome this switch does not know is reported as refused, never
+		// as a flag that was stored.
 		event = "flag_refused"
 		log.Printf("bridge: flag refused for %s (flag table full) %s", obfuscatedIP(netKey), detail) // #nosec G706 -- masked network, detail built from constants and integers
 	}

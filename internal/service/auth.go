@@ -670,7 +670,7 @@ func ParseVerificationLinkValue(v string) (userID, digest string) {
 // SECURITY INVARIANT: one live verification link per account, and it is the
 // newest. Retiring the previous link when a new one is minted is a read and a
 // delete followed by two writes, so two registrations in flight together can
-// each leave a token behind. Only the one the reverse key names is honoured,
+// each leave a token behind. Only the one the reverse key names is honored,
 // which makes the last write the winner whatever the interleaving was.
 //
 // A missing reverse key is accepted. A link mailed before this key existed has
@@ -760,7 +760,7 @@ func (s *AuthService) sendVerificationEmailWithValue(ctx context.Context, to, us
 
 	tokenHash := vaultcrypto.SHA256Hex(token)
 	// Retire the link this one supersedes, then record this one as current.
-	// handler.VerifyEmail honours only the current one, so the order of these
+	// handler.VerifyEmail honors only the current one, so the order of these
 	// writes against a concurrent registration's does not matter.
 	RetireVerificationToken(ctx, s.cache, userID)
 	// The link is bound to the password on the row now. A registration that

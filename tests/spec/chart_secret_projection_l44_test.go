@@ -126,7 +126,7 @@ func namedItem(t *testing.T, list any, name string) map[string]any {
 func projectedKeys(t *testing.T, volume map[string]any) []string {
 	t.Helper()
 	items, _ := mapAt(volume, "secret")["items"].([]any)
-	var out []string
+	out := make([]string, 0, len(items))
 	for _, raw := range items {
 		m, _ := raw.(map[string]any)
 		k, _ := m["key"].(string)

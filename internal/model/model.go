@@ -120,7 +120,7 @@ type User struct {
 	// login:status scope is told why.
 	MustResetPassword bool `json:"must_reset_password"`
 	// SessionsValidAfter is the instant before which no access or
-	// 2fa_challenge token issued to this account is honoured (migration 048).
+	// 2fa_challenge token issued to this account is honored (migration 048).
 	// Logout, sign-out-everywhere, a password change or reset and the
 	// operator's lock, ban and forced reset each move it to the database's
 	// clock; internal/revocation compares it with a token's iat on every

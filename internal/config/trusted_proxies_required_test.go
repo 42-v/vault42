@@ -64,7 +64,7 @@ func TestTrustedProxiesNoneIsParsedAsTheAcknowledgement(t *testing.T) {
 			t.Fatalf("TRUSTED_PROXIES=none was refused by the value check: %v", err)
 		}
 		if !isTrustedProxiesNone(envList("TRUSTED_PROXIES")) {
-			t.Fatal("TRUSTED_PROXIES=None was not recognised")
+			t.Fatal("TRUSTED_PROXIES=None was not recognized")
 		}
 	})
 	t.Run("beside an address", func(t *testing.T) {

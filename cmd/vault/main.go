@@ -103,10 +103,11 @@ func main() {
 	// believes is in force and is not, and this is the line every other
 	// configuration refusal already comes out of. cmp.Or reports the first
 	// non-nil error; both calls are pure, so evaluating both costs nothing.
-	if migrateOnly {
-		// Validation is the serving container's; see above.
-	} else if err := cmp.Or(cfg.Validate(), outbound.ValidateAllowedHosts(cfg.OutboundAllowedHosts)); err != nil {
-		log.Fatalf("Invalid configuration: %v", err)
+	// Skipped for the migrate container: validation is the serving container's; see above.
+	if !migrateOnly {
+		if err := cmp.Or(cfg.Validate(), outbound.ValidateAllowedHosts(cfg.OutboundAllowedHosts)); err != nil {
+			log.Fatalf("Invalid configuration: %v", err)
+		}
 	}
 	// The process is committed to running now, so what Load read can be wiped.
 	config.ConsumeLoadedSecrets()
@@ -183,7 +184,7 @@ func main() {
 	// In the production profile there is no memory fallback (M-22). The
 	// fail-closed limiters are documented to answer 503 while the shared cache is
 	// down, and the fallback made them per-pod counters instead while /readyz
-	// said ready. The process keeps dialling in the background; until the first
+	// said ready. The process keeps dialing in the background; until the first
 	// success every cache call fails (so those limiters answer 503) and /readyz
 	// answers 503 not_ready. The dev profile keeps the memory fallback.
 	var pendingCache *cache.Pending

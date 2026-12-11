@@ -9,7 +9,7 @@ import (
 
 // R5-PLAT-5. A mail client turns a bare host in text ("see evil.example/123")
 // into a link, so a code printed next to one leaves with the click. The guard
-// recognised scheme and www. autolinks only and accepted this shape.
+// recognized scheme and www. autolinks only and accepted this shape.
 func TestGuardRefusesBareHostAutolinkCarryingASecret(t *testing.T) {
 	for _, html := range []string{
 		`see evil.example/{{.Code}} now`,

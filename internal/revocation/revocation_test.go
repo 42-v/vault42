@@ -125,14 +125,14 @@ func TestEndSessionsWaitsOutTheRevocationSecond(t *testing.T) {
 		t.Errorf("EndSessions waited %v with nothing to wait for", d)
 	}
 
-	cancelled, cancel := context.WithCancel(ctx)
+	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	start = time.Now()
-	if err := EndSessions(cancelled, &stubUsers{validAfter: time.Now().Add(time.Minute)}, nil, "u-1"); err != nil {
+	if err := EndSessions(canceled, &stubUsers{validAfter: time.Now().Add(time.Minute)}, nil, "u-1"); err != nil {
 		t.Fatalf("EndSessions: %v", err)
 	}
 	if d := time.Since(start); d > 200*time.Millisecond {
-		t.Errorf("EndSessions kept a cancelled request waiting %v", d)
+		t.Errorf("EndSessions kept a canceled request waiting %v", d)
 	}
 
 	// A database clock far ahead of this one costs the bound, not the gap.

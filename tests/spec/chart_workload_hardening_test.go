@@ -649,8 +649,10 @@ func containersOf(t *testing.T, w workload) []container {
 				name = fmt.Sprintf("%s[%d]", key, i)
 			}
 			restart, _ := spec["restartPolicy"].(string)
-			out = append(out, container{name: name, spec: spec,
-				init: key == "initContainers", sidecar: restart == "Always"})
+			out = append(out, container{
+				name: name, spec: spec,
+				init: key == "initContainers", sidecar: restart == "Always",
+			})
 		}
 	}
 	if len(out) == 0 {

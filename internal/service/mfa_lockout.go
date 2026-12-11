@@ -110,7 +110,7 @@ type SecondFactorLockState struct {
 
 // SetMFALockouts attaches the durable second-factor lockout store. Without one
 // the lock is off and only the expiring cache counters bound guessing, which is
-// the pre-049 behaviour; production wiring always passes one.
+// the pre-049 behavior; production wiring always passes one.
 func (s *AuthService) SetMFALockouts(r repository.MFALockoutRepository) {
 	s.mfaLockouts = r
 }

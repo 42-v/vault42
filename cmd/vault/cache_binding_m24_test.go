@@ -8,7 +8,7 @@ import (
 
 // M-24: the HMAC binding of reset:, verify: and confirm: values only protects
 // anything if the one cache every consumer shares is the bound one. The
-// wrapper's own behaviour is tested in internal/cache; this pins the wiring:
+// wrapper's own behavior is tested in internal/cache; this pins the wiring:
 // main wraps appCache right after creating it (including the memory fallback)
 // and before anything is handed the cache.
 func TestMainBindsTheSharedCache_M24(t *testing.T) {

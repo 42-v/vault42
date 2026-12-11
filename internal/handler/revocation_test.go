@@ -133,7 +133,7 @@ func TestChangePassword_EndsTheSessionsAlreadyIssued(t *testing.T) {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	if len(invalidated) != 1 || invalidated[0] != "user-123" {
-		t.Errorf("InvalidateSessions calls = %v, want [user-123]: the tokens signed under the old password are still honoured", invalidated)
+		t.Errorf("InvalidateSessions calls = %v, want [user-123]: the tokens signed under the old password are still honored", invalidated)
 	}
 
 	// A revocation that could not be written is not reported as a success.

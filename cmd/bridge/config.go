@@ -215,7 +215,7 @@ func LoadConfig() (*Config, error) {
 func trustedProxyEntry(entry string) (*net.IPNet, error) {
 	p, err := forwarded.ParseTrustedPrefix(entry)
 	if err != nil {
-		return nil, fmt.Errorf("BRIDGE_TRUSTED_PROXIES entry %q is not an IP address or CIDR range: %v", entry, err)
+		return nil, fmt.Errorf("BRIDGE_TRUSTED_PROXIES entry %q is not an IP address or CIDR range: %w", entry, err)
 	}
 	if forwarded.WideTrustedPrefix(p) {
 		return nil, fmt.Errorf("BRIDGE_TRUSTED_PROXIES entry %q trusts a range wider than an IPv4 /8 or an IPv6 /32: every client inside it could name any address in the forwarding header and have the bridge flag it; list the ingress, tunnel or load balancer itself, or leave BRIDGE_TRUSTED_PROXIES empty when clients connect directly", entry)

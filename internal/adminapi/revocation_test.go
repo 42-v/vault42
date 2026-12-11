@@ -32,7 +32,7 @@ func TestBanUser_EndsTheAccessTokensAlreadyIssued(t *testing.T) {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	if len(invalidated) != 1 || invalidated[0] != "u-1" {
-		t.Errorf("InvalidateSessions calls = %v, want [u-1]: the banned account's access token is still honoured", invalidated)
+		t.Errorf("InvalidateSessions calls = %v, want [u-1]: the banned account's access token is still honored", invalidated)
 	}
 	if body := decodeBody(t, rec); body["sessions_revoked"] != true {
 		t.Errorf("sessions_revoked = %v, want true", body["sessions_revoked"])
@@ -97,7 +97,7 @@ func TestResetUserMFA_EndsTheAccessTokenThatPlantedTheFactor(t *testing.T) {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
 	if len(invalidated) != 1 || invalidated[0] != "u1" {
-		t.Fatalf("InvalidateSessions calls = %v, want [u1]: the access token that planted the factor is still honoured", invalidated)
+		t.Fatalf("InvalidateSessions calls = %v, want [u1]: the access token that planted the factor is still honored", invalidated)
 	}
 	if body := decodeBody(t, rec); body["sessions_revoked"] != true {
 		t.Errorf("sessions_revoked = %v, want true", body["sessions_revoked"])

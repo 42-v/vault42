@@ -270,7 +270,7 @@ func RBACCheck(perm rbac.Permission, auditLog *audit.Logger) func(http.Handler) 
 // Safe methods pass straight through: a read changes nothing, and a row per
 // page load would bury the trail. It sits inside SessionAuth and RBACCheck, so
 // the admin is known and a refusal -- which those two record themselves --
-// never reaches it. auditLog may be nil, as it may for its neighbours, in
+// never reaches it. auditLog may be nil, as it may for its neighbors, in
 // which case nothing is recorded and nothing is refused; the wired gateway
 // always supplies one.
 func RecordMutation(auditLog *audit.Logger) func(http.Handler) http.Handler {

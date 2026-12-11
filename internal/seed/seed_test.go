@@ -53,6 +53,7 @@ func (m *mockUserRepo) UpdatePassword(context.Context, string, string) error { r
 func (m *mockUserRepo) ReplacePendingPassword(context.Context, string, string) (bool, error) {
 	return true, nil
 }
+
 func (m *mockUserRepo) VerifyEmailForPassword(context.Context, string, string) (bool, error) {
 	return true, nil
 }

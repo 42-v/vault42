@@ -294,7 +294,7 @@ func TestResetConfirm_OnlyTheCurrentLinkWorksAndASuccessfulResetEndsThemAll(t *t
 
 	if rec := fixResetConfirm(t, h, orphan, "a-new-long-password-1"); rec.Code != http.StatusBadRequest ||
 		!strings.Contains(rec.Body.String(), "invalid_or_expired_token") {
-		t.Fatalf("the superseded link was honoured: %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("the superseded link was honored: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := fixResetConfirm(t, h, current, "a-new-long-password-1"); rec.Code != http.StatusOK {
 		t.Fatalf("the current link was refused: %d %s", rec.Code, rec.Body.String())

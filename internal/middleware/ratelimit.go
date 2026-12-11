@@ -407,8 +407,6 @@ func GeneralRateLimitKey(r *http.Request) string {
 // disagree about who the client is.
 const maxXFFHops = forwarded.MaxHops
 
-func normalizeIP(v string) string { return forwarded.NormalizeIP(v) }
-
 func lastRealIP(value string) string { return forwarded.Last(value) }
 
 func clientIPResolver() forwarded.Resolver {

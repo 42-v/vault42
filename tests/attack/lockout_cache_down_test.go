@@ -88,9 +88,11 @@ func (r *stubUserRepo) Unlock(_ context.Context, id string) error {
 func (r *stubUserRepo) ReplacePendingPassword(ctx context.Context, id, hash string) (bool, error) {
 	return true, r.UpdatePassword(ctx, id, hash)
 }
+
 func (r *stubUserRepo) VerifyEmailForPassword(ctx context.Context, id, _ string) (bool, error) {
 	return true, r.VerifyEmail(ctx, id)
 }
+
 func (r *stubUserRepo) VerifyEmail(_ context.Context, id string) error {
 	if u, ok := r.users[id]; ok {
 		u.EmailVerified = true
@@ -109,6 +111,7 @@ func (r *stubUserRepo) SetMustResetPassword(_ context.Context, _ string, _ bool)
 func (r *stubUserRepo) SetBanned(_ context.Context, _ string, _ bool, _ string) error {
 	return nil
 }
+
 func (r *stubUserRepo) InvalidateSessions(_ context.Context, _ string) (time.Time, error) {
 	return time.Time{}, nil
 }

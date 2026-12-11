@@ -967,7 +967,7 @@ func (c *Config) checkTrustedProxies() error {
 // the same verdicts; tests/spec holds the two together.
 func TrustedProxyEntryProblem(entry string) error {
 	if _, err := forwarded.ParseTrustedPrefix(entry); err != nil {
-		return fmt.Errorf("TRUSTED_PROXIES entry %q is not an IP address or CIDR range: %v", entry, err)
+		return fmt.Errorf("TRUSTED_PROXIES entry %q is not an IP address or CIDR range: %w", entry, err)
 	}
 	if wideTrustedProxy(entry) {
 		return fmt.Errorf("TRUSTED_PROXIES entry %q trusts a range wider than an IPv4 /8 or an IPv6 /32: every client inside it could then name any address in X-Forwarded-For, and with 0.0.0.0/0 or ::/0 that is every client; list the ingress, tunnel or load balancer itself", entry)

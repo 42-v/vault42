@@ -111,7 +111,7 @@ type chainExpectation struct {
 // says who a token was issued to; it does not say they may still use it. Before
 // those two roles existed a banned user's token, a signed-out one, a challenge
 // minted under a password since changed and a revoked client's token were all
-// honoured until they expired, and a client-credentials token was admitted to
+// honored until they expired, and a client-credentials token was admitted to
 // every user route as a user nobody had created.
 //
 //	chainMachine   — a client-credentials token, sender-constrained, whose client
@@ -333,7 +333,7 @@ func chainWhyItMatters(want, got []string) string {
 	case chainHasRole(want, roleAccount) && !chainHasRole(got, roleAccount):
 		return "This route no longer asks whether the token's subject may still use it. A banned or " +
 			"signed-out account's token, and a client-credentials token posing as a user, are " +
-			"honoured here until they expire."
+			"honored here until they expire."
 	case chainHasRole(want, roleClientState) && !chainHasRole(got, roleClientState):
 		return "This route no longer asks whether the client is still active, so revoking a client " +
 			"does not stop the token it already holds."

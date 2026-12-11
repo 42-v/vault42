@@ -78,7 +78,7 @@ func TestClientCertificateMustCarryClientAuthEKU(t *testing.T) {
 
 		f.mustReach(t, f.pki.noEKULeaf(t, "admin-operator", false), "a legacy operator certificate under the opt-out")
 		if !strings.Contains(c.stderr.String(), "SECURITY WARNING: ADMIN_GW_ALLOW_CLIENT_CERT_WITHOUT_EKU") {
-			t.Error("the opt-out was honoured without a startup warning")
+			t.Error("the opt-out was honored without a startup warning")
 		}
 
 		c.stopCleanly(t)

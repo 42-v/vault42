@@ -38,7 +38,7 @@ import (
 // Attaching an identity to somebody's account is a change to how that account
 // can be entered, so it now takes proof of control of the account rather than
 // an assertion about it. The callback writes nothing. It mails the owner a
-// single-use link and stops; the link is honoured only in the browser that ran
+// single-use link and stops; the link is honored only in the browser that ran
 // the provider sign-in. Opening it therefore shows both halves at once: the
 // person holds the provider identity (their browser carries the cookie the
 // callback set) and reads the account's mailbox (they have the token). The
@@ -282,7 +282,7 @@ func (h *OAuthHandler) mailLinkConfirmation(w http.ResponseWriter, r *http.Reque
 // any other, second factor included.
 //
 // A GET that changes state, deliberately. The token arrives by mail and mail
-// clients and scanners fetch links, so the request is honoured only with the
+// clients and scanners fetch links, so the request is honored only with the
 // cookie the callback set in the browser that ran the provider sign-in. A
 // fetch without it leaves the pending link untouched for the person it was
 // meant for.

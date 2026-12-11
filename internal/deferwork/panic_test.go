@@ -29,7 +29,8 @@ func TestJobPanicDoesNotEndTheProcess(t *testing.T) {
 		done := make(chan struct{})
 		Go(func(context.Context) {
 			var m map[string]int
-			m["x"] = 1 // a runtime.Error, not a string: the shape real bugs have
+			// A runtime.Error, not a string: the shape real bugs have.
+			m["x"] = 1 //nolint:staticcheck // SA5000 is the point: the nil-map write is the panic under test
 		})
 		Go(func(context.Context) { close(done) })
 		select {

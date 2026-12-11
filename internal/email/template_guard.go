@@ -710,7 +710,7 @@ func findAutolinkStart(text string, i int) (int, bool) {
 // as "evil.example" in "see evil.example/{{.Code}} now".
 //
 // Gmail and Outlook auto-link that text as readily as one with a scheme, and
-// the guard recognised only http(s)://, // and www., so a bare host carried
+// the guard recognized only http(s)://, // and www., so a bare host carried
 // the live code off-host past both the write-time and the send-time scan
 // (R5-PLAT-5). A masked secret counts as a host byte here too, so a secret
 // written as a subdomain ("{{.Code}}.evil.example") is a host as well.

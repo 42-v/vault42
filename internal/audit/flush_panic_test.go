@@ -23,7 +23,7 @@ func (p *panickyAuditRepo) InsertBatch(_ context.Context, entries []*model.Audit
 	if !p.panicked {
 		p.panicked = true
 		var m map[string]int
-		m["x"] = 1
+		m["x"] = 1 //nolint:staticcheck // SA5000 is the point: the nil-map write is the panic under test
 	}
 	p.inserted = append(p.inserted, entries...)
 	return nil

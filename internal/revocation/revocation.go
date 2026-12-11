@@ -78,7 +78,7 @@ type AccountState struct {
 	// writes this column (migration 029), so a wrong password typed by a
 	// stranger cannot end anybody's session through it.
 	LockedUntil time.Time
-	// SessionsValidAfter is the instant before which no token is honoured,
+	// SessionsValidAfter is the instant before which no token is honored,
 	// zero when nothing has been revoked. See SessionEnded.
 	SessionsValidAfter time.Time
 }
@@ -164,7 +164,7 @@ func (s AccountState) encode() string {
 	return "1|" + string(flags) + "|" + strconv.FormatInt(locked, 10) + "|" + strconv.FormatInt(valid, 10)
 }
 
-// decodeAccountState is the inverse of encode. Anything it does not recognise
+// decodeAccountState is the inverse of encode. Anything it does not recognize
 // is reported as such and treated by the caller as a miss, so an entry written
 // by another version, or damaged, costs a read rather than deciding a request.
 func decodeAccountState(v string) (AccountState, bool) {
@@ -312,7 +312,7 @@ const maxSettle = 2 * time.Second
 // admin gateway's lock, ban and forced reset do not come through here and do
 // not wait: none of them is followed by a login.
 //
-// A cancelled request stops waiting. The revocation has been written by then.
+// A canceled request stops waiting. The revocation has been written by then.
 func EndSessions(ctx context.Context, users SessionInvalidator, c cache.Cache, userID string) error {
 	validAfter, err := users.InvalidateSessions(ctx, userID)
 	if err != nil {

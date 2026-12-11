@@ -150,7 +150,7 @@ const resetLinksSpent = "spent"
 //
 // Making the issuing sequence atomic would need a primitive the cache does not
 // have. Making redemption depend on the reverse key needs none. Only the token
-// that key names is honoured, so the last write to it wins whatever the
+// that key names is honored, so the last write to it wins whatever the
 // interleaving was; and updatePassword overwrites it with resetLinksSpent for
 // as long as any link issued before it could still be alive, so every other
 // link is dead from that moment whether or not anything tracked it.

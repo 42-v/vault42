@@ -45,7 +45,7 @@ func applyProfileDefaults(c *Config) {
 		}
 
 		// Dev overrides — only if not explicitly set via env vars. An explicit
-		// VAULT_AUTO_MIGRATE=false is honoured too (L-44): the chart migrates
+		// VAULT_AUTO_MIGRATE=false is honored too (L-44): the chart migrates
 		// in an init container and tells the serving container not to, and
 		// that container does not hold the migration role's password.
 		if _, set, _ := parseBoolEnv("VAULT_AUTO_MIGRATE"); !set {

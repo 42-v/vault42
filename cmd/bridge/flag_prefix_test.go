@@ -35,7 +35,7 @@ func serveFrom(f *fixture, ip, method, path string) *httptest.ResponseRecorder {
 // scanFromSaturatedPrefix runs a scanner from 2001:db8:eeee:ffff::5 (a decoy
 // POST, ten failed logins, then forty API requests under the rate threshold),
 // optionally after 256 sacrificial decoy POSTs from other /64s of the same /48.
-func scanFromSaturatedPrefix(t *testing.T, saturate bool) (f *fixture, flagged bool, real, honey int) {
+func scanFromSaturatedPrefix(t *testing.T, saturate bool) (f *fixture, flagged bool, toReal, toHoneypot int) {
 	t.Helper()
 	f = newFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/auth/login" {
@@ -97,7 +97,7 @@ func TestSaturatedPrefixStillFlagsItsOtherSixtyFours(t *testing.T) {
 		t.Error("a fresh /64 in the collapsed /48 is not routed to the honeypot")
 	}
 	if fs.IsFlagged("2001:db8:eeef::1") {
-		t.Error("the /48 flag reached a neighbouring /48")
+		t.Error("the /48 flag reached a neighboring /48")
 	}
 	if fs.Refused() != 0 {
 		t.Errorf("refused = %d, want 0: a saturated /48 is collapsed, not refused", fs.Refused())

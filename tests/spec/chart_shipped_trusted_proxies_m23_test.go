@@ -9,7 +9,7 @@ import (
 
 // M-23: the shipped non-default values files trusted 10.0.0.0/8 (values-bridge
 // also 172.16.0.0/12 and 192.168.0.0/16) for X-Forwarded-For. Inside a cluster
-// that is every pod, so any neighbour pod could name its own client address and
+// that is every pod, so any neighbor pod could name its own client address and
 // get an unlimited supply of rate-limit buckets and lockout counters. The
 // examples an operator copies now name nothing wider than one cluster's pod
 // CIDR (/16) for IPv4 or a /48 for IPv6, and say to narrow it further.
@@ -37,13 +37,13 @@ func TestShippedValuesTrustNoWholePrivateNetwork_M23(t *testing.T) {
 					}
 					prefix = netip.PrefixFrom(addr, addr.BitLen())
 				}
-				min := 16
+				narrowest := 16
 				if prefix.Addr().Is6() && !prefix.Addr().Is4In6() {
-					min = 48
+					narrowest = 48
 				}
-				if prefix.Bits() < min {
+				if prefix.Bits() < narrowest {
 					t.Errorf("%s %s trusts %s: every pod in it can forge X-Forwarded-For. "+
-						"Ship nothing wider than a /%d as the example.", f, key, entry, min)
+						"Ship nothing wider than a /%d as the example.", f, key, entry, narrowest)
 				}
 			}
 		}

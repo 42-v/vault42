@@ -55,7 +55,7 @@ func TestOAuth_Callback_RolesComeFromTheAccount(t *testing.T) {
 		want  []string
 	}{
 		{"an account with no roles gets the default", nil, []string{"user"}},
-		{"a role an admin assigned in place of user is honoured", []string{"restricted"}, []string{"restricted"}},
+		{"a role an admin assigned in place of user is honored", []string{"restricted"}, []string{"restricted"}},
 		{"an elevated application role is kept", []string{"user", "operator"}, []string{"user", "operator"}},
 		{"an admin-tier name poked into the row is stripped", []string{"user", "super_admin", "Admin"}, []string{"user"}},
 	}

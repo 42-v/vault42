@@ -91,6 +91,7 @@ func (m *mockUserRepo) UpdatePassword(context.Context, string, string) error    
 func (m *mockUserRepo) ReplacePendingPassword(context.Context, string, string) (bool, error) {
 	return true, nil
 }
+
 func (m *mockUserRepo) VerifyEmailForPassword(context.Context, string, string) (bool, error) {
 	return true, nil
 }
@@ -106,6 +107,7 @@ func (m *mockUserRepo) SetBanned(context.Context, string, bool, string) error   
 func (m *mockUserRepo) InvalidateSessions(context.Context, string) (time.Time, error) {
 	return time.Time{}, nil
 }
+
 func (m *mockUserRepo) InvalidateAllSessions(ctx context.Context) error {
 	if m.InvalidateAllFn != nil {
 		return m.InvalidateAllFn(ctx)

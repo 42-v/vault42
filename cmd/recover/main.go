@@ -332,7 +332,7 @@ func run(args []string, stdout, stderr io.Writer, open escrowOpener) (code int) 
 				continue
 			}
 		}
-		// Marshalled before anything is written, so a record JSON cannot express
+		// Marshaled before anything is written, so a record JSON cannot express
 		// (a year past 9999 in a payload's created_at) is that record's failure
 		// and not a fatal one: one sealed row used to end the run with nothing
 		// emitted (L-43). Only a failed write to the output is fatal.

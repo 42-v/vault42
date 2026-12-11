@@ -77,6 +77,6 @@ func TestM22PendingCacheCloseStopsDialling(t *testing.T) {
 	n := dials.Load()
 	time.Sleep(10 * time.Millisecond)
 	if dials.Load() != n {
-		t.Fatal("still dialling after Close")
+		t.Fatal("still dialing after Close")
 	}
 }

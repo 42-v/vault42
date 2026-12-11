@@ -126,7 +126,7 @@ func (h *BackupCodeHandler) Generate(w http.ResponseWriter, r *http.Request) {
 // retireAfterFailedGeneration invalidates the caller's existing codes when a
 // new set could not be generated. The caller asked for the old set to stop
 // working, usually because it may have been seen, and that half of the request
-// is still honoured, as it was when invalidation ran first as its own call.
+// is still honored, as it was when invalidation ran first as its own call.
 // Best-effort: the request is already answering 500.
 func (h *BackupCodeHandler) retireAfterFailedGeneration(r *http.Request, userID string) {
 	_ = h.backupRepo.DeleteAllForUser(r.Context(), userID)

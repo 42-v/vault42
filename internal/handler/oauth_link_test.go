@@ -23,7 +23,7 @@ import (
 // the provider named, on the provider's word, before the second factor, with no
 // mail to the owner. These tests pin the replacement: the callback writes
 // nothing for an account that already exists, the owner is asked by mail, and
-// the mailed link is honoured only in the browser that ran the sign-in.
+// the mailed link is honored only in the browser that ran the sign-in.
 
 // linkMailbox is an email.Sender that keeps what it was asked to send. Mail on
 // this path goes through deferwork, so reads wait for it.
@@ -297,7 +297,7 @@ func TestOAuth_ConfirmLink_OnlyInTheBrowserThatSignedIn(t *testing.T) {
 		t.Fatalf("second mail is not the link notice to the owner: to=%q", mails[1].to)
 	}
 	if again := f.confirm(token, &http.Cookie{Name: oauthLinkCookie, Value: browser.Value}); !strings.HasSuffix(again.Header().Get("Location"), "link_confirmation_invalid") {
-		t.Fatalf("a spent link was honoured again: %q", again.Header().Get("Location"))
+		t.Fatalf("a spent link was honored again: %q", again.Header().Get("Location"))
 	}
 	if len(f.linked) != 1 {
 		t.Fatalf("a spent link wrote a second row: %d", len(f.linked))
