@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,5 +66,26 @@ func TestRevokeAllIsOneRowAndReachesEveryAccount(t *testing.T) {
 	}
 	if future.Year() > time.Now().Year()+1 {
 		t.Fatalf("a writer chose the fleet-wide stamp: %v", future)
+	}
+}
+
+// Revoke-all with the epoch row missing has revoked nothing, and says so; a
+// per-account stamp for an account that is not there is no error and no instant.
+func TestSessionStampsWithNothingToStamp(t *testing.T) {
+	adminPool, _, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	users := postgres.NewUserRepo(&postgres.DB{Pool: adminPool})
+
+	at, err := users.InvalidateSessions(ctx, "00000000-0000-0000-0000-00000000dead")
+	if err != nil || !at.IsZero() {
+		t.Fatalf("InvalidateSessions(unknown) = %v, %v; want the zero time and no error", at, err)
+	}
+
+	if _, err := adminPool.Exec(ctx, `DELETE FROM auth.global_session_epoch`); err != nil {
+		t.Fatalf("remove the epoch row: %v", err)
+	}
+	if err := users.InvalidateAllSessions(ctx); err == nil || !strings.Contains(err.Error(), "has no row") {
+		t.Fatalf("InvalidateAllSessions without its row = %v; want the missing row reported", err)
 	}
 }
