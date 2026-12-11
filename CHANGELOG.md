@@ -1,5 +1,211 @@
 # Changelog
 
+## 1.2.0 (unreleased)
+
+A minor release: new routes in the SPA and new API in the Vue SDK, and two migrations: 045
+keeps a federated login's `auth_time` on its refresh family, and 046 makes the erasure
+tombstone write its own escrow and audit row. Beside them, a long security list, fixes to
+password changes and resets, a JWT parser that read an unreadable time claim as absent, one
+new metric and chart alert, and CI that fuzzes every target and notices an untagged release.
+See `docs/UPGRADING.md` for what an operator, a client or an integrator can see.
+
+### Fixed -- security
+
+* **A refresh restated a federated login as fresh.** The OAuth callback dates
+  the login token to the provider's `auth_time`, but a rotation stated the
+  family's birth, which for a federated login is the callback. One refresh
+  after a login answered out of an SSO session, a relying party's `max_age`
+  check passed on a login older than it allows, by as much as the age of the
+  provider's session. Migration 045 adds `auth.refresh_tokens.family_auth_time`,
+  written by a family's first row and inherited by every rotation, never taken
+  from the caller; a rotation states the earlier of it and the family's birth.
+  An integration test as the real `vault_app` role proves the role can write it
+  once and cannot rewrite it.
+* **The erasure tombstone destroyed an account without recording it.**
+  `auth.erase_user_identity()`, on which `vault_app` and `vault_admin` hold
+  `EXECUTE`, only scrubbed the row; the escrow record and the `account_erased`
+  audit row were separate statements in Go. Any statement reaching the database
+  as either role could tombstone an account with no recoverable copy and no
+  audit entry, the destruction 041 revoked as `DELETE`. Migration 046 has the
+  function write the escrow and the audit row in the same transaction as the
+  scrub, refuse an empty initiator or a partial escrow, and drops the
+  two-argument form. An integration test as both real roles proves the record
+  is written and every path around it is refused.
+* **A provider could assert a login in the future.** The ID token reader only
+  discards an `auth_time` past 2^40 s, so an instant hours ahead reached the
+  login token as stated and passed every `max_age` check until it had come and
+  gone. The callback now caps it at the moment the assertion arrived, on the
+  token and on the family.
+* **A JWT time claim that could not be read was treated as absent.** For
+  `MapClaims`, the type the OIDC ID token is parsed into, `{"nbf":"2999-01-01"}`
+  or `{"nbf":1e99}` verified as valid now, and without
+  `WithExpirationRequired` an unreadable `exp` verified as never expiring.
+  A present `exp`, `nbf` or `iat` that is not a number in the NumericDate range
+  is now malformed, as it already was for `RegisteredClaims`.
+* **Claim names were folded with `strings.ToLower`, not as encoding/json
+  folds them.** `ſ` (U+017F) and the Kelvin sign fold to `S` and `K` there, so
+  `{"iss":"a","iſs":"b"}` passed the duplicate-name refusal and set the issuer to
+  `b`. The refusal now uses encoding/json's fold, and checks every object rather
+  than only the top level, because `cnf.jkt`, the DPoP binding, is nested.
+* **A recently used password was accepted under load.** The history check read
+  only the boolean from each Argon2id comparison, so a comparison refused for
+  capacity read as "no match", and the change went through whenever a slot freed
+  up before the hash. It now answers 503 `server_busy`.
+* **A password history that could not be read accepted every password.** The
+  read error was discarded and the history was empty. It now refuses, as 500.
+* **`POST /auth/confirm` skipped its lockout when the counter could not be
+  read.** A cache error other than a missing key read as "no failures"; it now
+  refuses, as the window write beside it already did.
+* **`pnpm audit --audit-level high` failed the required Frontend check** on
+  re2js (GHSA-gg6h-894w-4m9c), pulled in by markdownlint-cli 0.50. Override
+  floors: re2js 2.8.7, and minimatch 11.0.1 (GHSA-g3hv-75wg-m249) and glob
+  14.0.2 (GHSA-3g3m-2fjr-6pw4) for two moderate advisories published since
+  1.1.3. All three are development tooling. `pnpm audit` reports no known
+  vulnerabilities at any severity.
+* **The blob quota held per pod, not per owner.** Two pods could each read the total, decide an upload
+  fit, and both store it: one owner held 4 blobs against a limit of 1 in the test that shows it. It is
+  now a database lock, like the document store's. A named replacement that fails rolls back, where it
+  logged that a blob was destroyed which was in fact still there.
+* **A write could survive the erasure it raced.** A blob, identity or consent write that passed the
+  live-account check before an erasure finished landed on the tombstone, with nothing left to purge it.
+  It now takes itself back, and a sign-in country is only recorded for a live account.
+* **An email template could reach a secret through the whole data.** `{{printf "%v" .}}` and
+  `{{if eq (printf "%v" $) "..."}}` name no secret field, so the guard let them through. A subject
+  could also carry the code or the reset link, into every mail log on the way.
+* **A remote provider's discovery document could aim the vault at this machine.** A loopback
+  endpoint was admitted under any issuer. It now needs a loopback issuer, or the host listed in
+  `VAULT_OUTBOUND_ALLOWED_HOSTS`.
+* **Rate limits and lockouts counted an IPv6 address, not a subscriber.** One `/64` was 2^64
+  buckets, so no per-address limit ever fired for a client that changed its interface identifier.
+  Every limiter and the per-source lockout now count the `/64`. IPv4 keys are unchanged byte for byte.
+* **A password reset could be requested at will.** Anyone who knew an address could flood the
+  mailbox and kill a link its owner was using. One link per account per 5 minutes now.
+* **Headers a proxy vouches for were read from the client's line.** The geo-fence, the TLS
+  fingerprint and `X-Vault-App` read `Header.Get`, the first line, behind a proxy that appends.
+* **The bridge flagged real browsers and real backends.** Any web page could send a visitor to the
+  honeypot for a day with a `fetch()` or an `<iframe>`, and the default User-Agents of Go, Python
+  and Java were scored as automation on the routes a backend calls, so a relying party was served
+  the honeypot's JWKS.
+* **The bridge's flag table had no bound, and one hung Redis froze it.** It held its lock across a
+  network call with no deadline, so every request stalled behind one flag.
+* **An ingress in bridge mode skipped the bridge,** and any pod could reach the vault directly and
+  set its own `X-Forwarded-For`.
+* **An erased account was reachable through the 2FA routes,** which accept an access token as well
+  as a challenge token, and a refused second factor wrote a device row holding an IP and a
+  User-Agent before it read the account state.
+* **An interrupted erasure could not be finished.** The scrub removes the password, so re-issuing
+  `DELETE /user/account`, which is the documented way to finish it, could never pass the check.
+* **The honeypot trap cookie could be told from a real one in one response:** it ignored the
+  inactivity clamp. Alerts also named the bridge pod rather than the client, and a bracketed IPv6
+  peer did not fit the column, so the row was lost.
+* **A CRL signed by one configured CA could name another as its issuer,** and withdraw its
+  revocations. An admin lockout could also be used to throw out a live super_admin session.
+* **`VAULT_SECRET_FILE_CONSUME` destroyed key material on a config it then refused.**
+
+### Fixed
+
+* **A refused password cost the user the reset link.** The confirm spent the
+  token before checking the new password, so a `password_breached`,
+  `password_recently_used` or `server_busy` answer meant requesting another
+  mail. The token is now looked up, the password checked and hashed, and only
+  then consumed by the atomic get-and-delete that keeps it single use.
+* **Link requests spent the confirm's rate limit.** One 3-per-hour bucket
+  fronted both reset routes, so three link requests (one slow mail is enough to
+  send three) left no attempt to finish the reset, and anyone behind the same
+  address could spend it for a stranger. The confirm has its own bucket,
+  `pwresetconfirm`, of 10 per hour.
+* **A refused rotation that failed to revoke its family left no trace.** Replay,
+  fingerprint anomaly, account state, session lifetime and inactivity refusals
+  each discarded the revocation's error, so a family that stayed live, and a
+  sibling token still rotating from it, were invisible. Each failure is now
+  logged with the family and the refusal, counted, and recorded as
+  `family_revoked` on the rotation-race `token_revoke` audit row.
+* **A social sign-in owing a second factor reached an empty form.** The callback now names the
+  factors that can finish it, mails a code to someone with none under `VAULT_MFA_REQUIRED`, and the
+  form says so when nothing can. The form also has a way back now, and shows the backup code form
+  to someone who holds nothing else, who used to get the same empty form.
+* **One mistyped password ended the session in the Vue SDK.** A `401 invalid_password` looked like
+  a dead token, so the client burned a refresh, replayed the attempt against the lockout, and
+  dropped the token while the app still rendered as signed in.
+* **Saving the Identity page erased the username, the state and the app's dynamic data,** because
+  `PUT /user/identity` is a full replace. Choosing "Prefer not to say" failed every save: the server
+  takes male, female or nothing, so the option is gone.
+* **Deleting an identity or a stored file could only fail,** since both routes need a recent password
+  and nothing asked for one, and the identity form then cleared as though it had worked.
+* **Resending an emailed code went out anonymous the first time,** and its failure was swallowed.
+* **The data export left out the countries signed in from and the consent record,** both of which
+  are personal data this service holds.
+* **A browser set to `zh-TW` or `zh-HK` got Simplified Chinese,** and `nb` or `nn` got English.
+* **Blazor `LogoutAsync` did not end the session after a reload or an expiry,** having no token to
+  authenticate the call with. It refreshes first.
+* **Types in the Vue SDK that did not match the wire:** `RegisterResult` declared `user_id` and
+  `email` and the server sends `status` and `message`; `UserProfile.updated_at` is never sent; the
+  canonical `mfa_methods` and `total` were missing. A spec test now holds these to the Go structs.
+* **`vault rotate-jwks` exited 1 after writing the key,** so a Job running it reported failure for a
+  rotation that had worked.
+* **Admin mutations reported success for ids that match nothing,** in the response and the audit log.
+* **Config values with a trailing newline silently became the default.**
+* **`SIGNING_KEY_FILE` set and unreadable booted on an ephemeral key.**
+* **Admin key routes acted on a key nothing signed with** in file mode, and the gateway could create
+  the key the vault was meant to import.
+* **Chart:** the gateway was missing `VAULT_RECOVERY_PUBLIC_KEY_FILE`, so admin erasures wrote no
+  escrow, and `VAULT_MAX_EMAIL_TEMPLATE_SIZE`; the honeypot could not reach its webhook; overlays
+  named Services and labels that only existed under one release name.
+* **A lost race in an admin import** was reported as imported, and wrote a consent row no user owned.
+* **The WebAuthn sign count could move backwards,** blinding the next clone check.
+* **The work a login queues behind its response had no deadline,** so a stuck database or mail
+  server held it, and a shutdown waited on it.
+* **Seeded addresses were not folded,** so a capitalised one could never log in, and the seed logged
+  every address on every boot.
+
+### Added
+
+* **An account page in the SPA,** at `/account`: edit the display name, download your data, manage
+  linked sign-ins and erase the account. Before this the routes existed and nothing reached them.
+  `useAccount` and five client methods carry it in the Vue SDK.
+* **The login page offers the providers the server has configured,** including OIDC ones under
+  their own names, and no divider when there are none. It always drew GitHub, Google and Facebook.
+* **DPoP in the Vue SDK:** `clientOptions: { dpop: true }` signs a proof for every request with a
+  non-extractable key kept in IndexedDB. Off by default, including in the bundled SPA.
+* **`vault_refresh_family_revoke_failures_total`** counts those families, and the
+  chart's PrometheusRule gains `VaultRefreshFamilyRevokeFailed` (critical) on any
+  increase over 15 minutes.
+
+### Changed
+
+* **1.1.3 sat untagged for a week, and nothing noticed.** The nightly now runs
+  `scripts/check-release-drift.sh`, which fails once VERSION has gone 72 hours
+  without its tag.
+* **Every fuzz target is fuzzed.** 24 of the 29, among them OAuth state, PKCE,
+  the JWT header parser and the outbound SSRF guard, only ever ran their seeds.
+  `scripts/fuzz-all.sh` finds the targets from source and the nightly sweeps
+  them; it fails closed on a pattern that fuzzes nothing.
+* **The workflows are linted.** actionlint and zizmor run in the required Lint
+  (non-Go) job. The release job no longer restores a pnpm cache, step outputs
+  reach the shell through `env`, and five pin comments that named the wrong
+  version are corrected.
+* **Scanners:** gosec 2.30, which reads Go 1.27.3 export data, so the
+  `GOTOOLCHAIN=go1.27.1` pin from 1.1.2 is gone; govulncheck 1.9.0;
+  golangci-lint 2.15.0.
+* **`local-ci.sh --at-tag` wrote its scratch tag to the real repository** when
+  run from a linked worktree, because `.git` is a file there. Fixed, with a test.
+* **Dependencies:** the golang builder image digest; cdproto 0.158.4 (browser
+  suite); the npm-dev group.
+* **`docs/admin-gateway.md`** matches the code's RBAC tiers, routes and
+  allowlist, and a spec test holds it there.
+* **Tests that could not fail now can.** A mutation sweep found the TOTP seed could be stored in the
+  clear, a reset link left reusable and erasure run scrub-last with the suite still green. Those
+  compliance tests and the WebAuthn, OAuth and email-verify replays now drive the real handlers,
+  and the CLI's exit codes are pinned command by command.
+* **The register's blob citations name the right code.** ASVS V5.2.3 anchored its
+  evidence on an unrelated comment, and CR-25 and `docs/COMPLIANCE.md` cited the
+  plaintext and label wipes at lines holding other code, both since 1.0.4.
+* **A pull request says who made it.** Every author pushes as one GitHub account,
+  so the Origin workflow checks the branch prefix (`v/`, `local/`, `tend/`,
+  `claude/`, `grok/`) against each commit's Co-Authored-By trailers and labels
+  the PR. `CLAUDE.md` is published, with that table and the rules every Claude
+  session working here keeps.
+
 ## 1.1.3 (2026-10-27)
 
 A patch release: the Dependabot queue, and the Go point release that had

@@ -78,7 +78,9 @@ describe('error surfaces are announced', () => {
     const source = readFileSync(join(sdkDir, 'components/VaultLoginForm.vue'), 'utf8')
     const alerts = openingTags(source).filter(tag => tag.includes('role="alert"'))
 
-    expect(alerts.length).toBe(2)
+    // Credentials and the security key, plus a resend that failed and a challenge
+    // with nothing to complete it, both of which leave someone waiting.
+    expect(alerts.length).toBe(4)
     expect(source).toContain('aria-describedby')
     expect(source).toContain('aria-invalid')
   })

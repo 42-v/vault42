@@ -1,13 +1,24 @@
 package compliance
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base32"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/42-v/vault42/internal/cache"
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
+	"github.com/42-v/vault42/internal/handler"
+	vjwt "github.com/42-v/vault42/internal/jwt"
+	"github.com/42-v/vault42/internal/middleware"
+	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/tests/mocks"
 )
 
 // =============================================================================
@@ -144,36 +155,89 @@ func TestNIST_MFA_TOTPRejectionOfInvalidCodes(t *testing.T) {
 
 func TestNIST_MFA_TOTPSecretEncryption(t *testing.T) {
 	// NIST SP 800-63B-4 §3.1.4.2: "TOTP secrets SHALL be protected at rest."
-	// Vault encrypts TOTP secrets with AES-256-GCM.
-	secret, _ := vaultcrypto.GenerateTOTPSecret()
+	//
+	// Through the real enrollment handler, reading what it hands the repository. A test
+	// of the cipher alone stays green if the handler stores the seed in the clear, and
+	// the Verify at the end is what says the stored form is the one that gets used.
 	masterKey := make([]byte, 32)
 	rand.Read(masterKey)
 
-	encrypted, err := vaultcrypto.Encrypt([]byte(secret), masterKey)
+	var stored *model.TOTPSecret
+	verified := false
+	repo := &mocks.MockTOTPRepo{
+		CreateFn: func(_ context.Context, s *model.TOTPSecret) error {
+			stored = s
+			return nil
+		},
+		GetByUserIDFn: func(context.Context, string) (*model.TOTPSecret, error) { return stored, nil },
+		MarkVerifiedFn: func(context.Context, string) error {
+			verified = true
+			return nil
+		},
+	}
+	mc := cache.NewMemoryCache()
+	defer mc.Close()
+	h := handler.NewTOTPHandler(repo, masterKey, "vault-test", mc, nil, false)
+
+	as := func(r *http.Request) *http.Request {
+		claims := &vaultcrypto.VaultClaims{RegisteredClaims: vjwt.RegisteredClaims{Subject: "user-1"}}
+		return r.WithContext(context.WithValue(r.Context(), middleware.ClaimsKey, claims))
+	}
+
+	setup := httptest.NewRecorder()
+	h.Setup(setup, as(httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/setup", nil)))
+	if setup.Code != http.StatusOK {
+		t.Fatalf("NIST MFA: setup answered %d: %s", setup.Code, setup.Body.String())
+	}
+	var enrolled struct {
+		Secret string `json:"secret"`
+	}
+	if err := json.Unmarshal(setup.Body.Bytes(), &enrolled); err != nil || enrolled.Secret == "" {
+		t.Fatalf("NIST MFA: setup returned no secret: %v", err)
+	}
+	if stored == nil {
+		t.Fatal("NIST MFA: setup stored nothing")
+	}
+
+	if strings.Contains(stored.SecretEnc, enrolled.Secret) ||
+		strings.Contains(stored.SecretEnc, hex.EncodeToString([]byte(enrolled.Secret))) {
+		t.Fatal("NIST MFA: the stored form carries the seed")
+	}
+
+	ciphertext, err := hex.DecodeString(stored.SecretEnc)
 	if err != nil {
-		t.Fatalf("NIST MFA: Encrypt TOTP secret failed: %v", err)
+		t.Fatalf("NIST MFA: the stored form is not hex: %v", err)
 	}
-
-	// Encrypted form must not contain plaintext
-	if strings.Contains(string(encrypted), secret) {
-		t.Fatal("NIST MFA: Encrypted secret contains plaintext")
-	}
-
-	// Correct key recovers the secret
-	decrypted, err := vaultcrypto.Decrypt(encrypted, masterKey)
+	plain, err := vaultcrypto.Decrypt(ciphertext, masterKey, []byte("user-1"))
 	if err != nil {
-		t.Fatalf("NIST MFA: Decrypt TOTP secret failed: %v", err)
+		t.Fatalf("NIST MFA: the stored form does not open under the master key: %v", err)
 	}
-	if string(decrypted) != secret {
-		t.Fatal("NIST MFA: Decrypted secret does not match original")
+	if string(plain) != enrolled.Secret {
+		t.Fatal("NIST MFA: the stored form opens to something other than the seed")
 	}
 
-	// Wrong key cannot recover
+	// Bound to its owner, so one row cannot be swapped into another at the database.
+	if _, err := vaultcrypto.Decrypt(ciphertext, masterKey, []byte("user-2")); err == nil {
+		t.Fatal("NIST MFA: the stored form opens for another subject")
+	}
 	wrongKey := make([]byte, 32)
 	rand.Read(wrongKey)
-	_, err = vaultcrypto.Decrypt(encrypted, wrongKey)
-	if err == nil {
-		t.Fatal("NIST MFA: Decryption with wrong key should fail")
+	if _, err := vaultcrypto.Decrypt(ciphertext, wrongKey, []byte("user-1")); err == nil {
+		t.Fatal("NIST MFA: the stored form opens under another key")
+	}
+
+	code, err := vaultcrypto.GenerateTOTPCode(enrolled.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := strings.NewReader(`{"code":"` + code + `"}`)
+	verify := httptest.NewRecorder()
+	h.Verify(verify, as(httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify", body)))
+	if verify.Code != http.StatusOK {
+		t.Fatalf("NIST MFA: a real code against the stored form answered %d: %s", verify.Code, verify.Body.String())
+	}
+	if !verified {
+		t.Fatal("NIST MFA: verifying did not mark the enrollment verified")
 	}
 }
 

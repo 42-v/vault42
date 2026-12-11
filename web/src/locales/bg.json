@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Неуточнено --",
   "identity.sexMale": "Мъж",
   "identity.sexFemale": "Жена",
-  "identity.sexPreferNotToSay": "Предпочитам да не казвам",
   "identity.billingAddress": "Адрес за фактуриране",
   "identity.hideBilling": "Скриване",
   "identity.addBilling": "Добавяне на данни за фактуриране",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Този код вече е използван. Моля, използвайте нов.",
   "error.password_recently_used": "Наскоро сте използвали тази парола. Моля, изберете друга.",
   "error.no_webauthn_credentials": "На този акаунт няма регистрирани ключове за сигурност.",
-  "error.password_reset_required": "Този акаунт трябва да смени паролата си. Изпратихме ви имейл с връзка за смяна."
+  "error.password_reset_required": "Този акаунт трябва да смени паролата си. Изпратихме ви имейл с връзка за смяна.",
+
+  "login.twoFactorUnavailable": "Този акаунт изисква втори фактор, но тук не може да се използва такъв. Свържете се с администратора си.",
+  "login.resendFailed": "Кодът не можа да бъде изпратен отново. Опитайте пак след малко.",
+
+  "account.title": "Акаунт",
+  "account.profileHeading": "Профил",
+  "account.displayName": "Показвано име",
+  "account.profileSaved": "Профилът ви е актуализиран.",
+  "account.exportHeading": "Вашите данни",
+  "account.exportDesc": "Изтеглете копие на личните данни, съхранявани за вас, като JSON файл.",
+  "account.exportButton": "Изтегляне на данните ми",
+  "account.linkedHeading": "Свързани акаунти за вход",
+  "account.linkedEmpty": "Няма свързани акаунти.",
+  "account.unlink": "Разкачане",
+  "account.unlinkConfirm": "Да се разкачи ли този акаунт? Ако чрез него влизате и нямате парола, повече няма да можете да влезете.",
+  "account.deleteHeading": "Изтриване на акаунта",
+  "account.deleteDesc": "Това изтрива завинаги акаунта ви и съхраняваните с него данни. Действието не може да бъде отменено.",
+  "account.deletePassword": "Въведете паролата си за потвърждение",
+  "account.deleteButton": "Изтриване на акаунта ми",
+  "account.deleted": "Акаунтът ви е изтрит."
 }

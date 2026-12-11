@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- No especificado --",
   "identity.sexMale": "Masculino",
   "identity.sexFemale": "Femenino",
-  "identity.sexPreferNotToSay": "Prefiero no decirlo",
   "identity.billingAddress": "Dirección de facturación",
   "identity.hideBilling": "Ocultar",
   "identity.addBilling": "Añadir información de facturación",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Este código ya se ha utilizado. Utilice uno nuevo.",
   "error.password_recently_used": "Ha utilizado esta contraseña recientemente. Elija una diferente.",
   "error.no_webauthn_credentials": "No hay ninguna llave de seguridad registrada en esta cuenta.",
-  "error.password_reset_required": "Esta cuenta debe restablecer su contraseña. Te hemos enviado un enlace por correo electrónico."
+  "error.password_reset_required": "Esta cuenta debe restablecer su contraseña. Te hemos enviado un enlace por correo electrónico.",
+
+  "login.twoFactorUnavailable": "Esta cuenta necesita un segundo factor, pero aquí no se puede usar ninguno. Póngase en contacto con su administrador.",
+  "login.resendFailed": "No se pudo volver a enviar el código. Inténtelo de nuevo en un momento.",
+
+  "account.title": "Cuenta",
+  "account.profileHeading": "Perfil",
+  "account.displayName": "Nombre para mostrar",
+  "account.profileSaved": "Su perfil se ha actualizado.",
+  "account.exportHeading": "Sus datos",
+  "account.exportDesc": "Descargue una copia de los datos personales que se conservan sobre usted, como archivo JSON.",
+  "account.exportButton": "Descargar mis datos",
+  "account.linkedHeading": "Cuentas de inicio de sesión vinculadas",
+  "account.linkedEmpty": "No hay cuentas vinculadas.",
+  "account.unlink": "Desvincular",
+  "account.unlinkConfirm": "¿Desvincular esta cuenta? Si es la forma en que inicia sesión y no tiene contraseña, no podrá volver a iniciar sesión.",
+  "account.deleteHeading": "Eliminar cuenta",
+  "account.deleteDesc": "Esto elimina de forma permanente su cuenta y los datos almacenados con ella. No se puede deshacer.",
+  "account.deletePassword": "Introduzca su contraseña para confirmar",
+  "account.deleteButton": "Eliminar mi cuenta",
+  "account.deleted": "Su cuenta se ha eliminado."
 }

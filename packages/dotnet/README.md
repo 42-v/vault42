@@ -7,7 +7,7 @@ This repository ships two NuGet packages:
 | Package | Purpose |
 |---|---|
 | **`Vault42.AspNetCore`** | ASP.NET Core authentication middleware. Validates RS256 JWTs against Vault42's JWKS endpoint, with auto-refresh, claim mapping, fingerprint validation, and authorization policies. |
-| **`Vault42.Blazor`** | Blazor WebAssembly authentication library. Implements OAuth2 Authorization Code + PKCE (S256) and integrates with `AuthenticationStateProvider`. |
+| **`Vault42.Blazor`** | Blazor WebAssembly authentication library. Signs in through the Vault server's own OAuth2 flow, where the server runs Authorization Code + PKCE (S256) with the provider, and integrates with `AuthenticationStateProvider`. |
 
 Both target **.NET 10.0**.
 
@@ -62,6 +62,7 @@ using Vault42.Blazor;
 builder.Services.AddVaultAuth(options =>
 {
     options.Authority   = "https://vault42.example.com";
+    options.Provider    = "github"; // as registered on the server; login cannot start without it
     options.ClientId    = "my-blazor-app";
     options.RedirectUri = "https://myapp.com/auth/callback";
     // Defaults — override if needed:

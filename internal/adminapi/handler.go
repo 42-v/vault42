@@ -162,12 +162,22 @@ func (h *Handler) RevokeKey(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "missing_kid")
 		return
 	}
+	admin := GetAdmin(r.Context())
 	if err := h.keyStore.Revoke(r.Context(), kid); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "key_not_found")
+		if errors.Is(err, keystore.ErrKeyNotFound) {
+			httputil.WriteError(w, http.StatusNotFound, "key_not_found")
+			return
+		}
+		// A database failure is not a missing key. Answering 404 told someone trying
+		// to withdraw a compromised signing key that there was nothing to do.
+		_ = h.auditLog.Log(r.Context(), audit.AdminKeyRevoke, admin.ID, "", r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{
+			"kid":     kid,
+			"outcome": "failed",
+		})
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
 
-	admin := GetAdmin(r.Context())
 	_ = h.auditLog.Log(r.Context(), audit.AdminKeyRevoke, admin.ID, "", r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{
 		"kid": kid,
 	})
@@ -266,7 +276,10 @@ func (h *Handler) ListUsers(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	} else if strings.Contains(q, "@") {
-		user, err := h.users.GetByEmail(r.Context(), q)
+		// Folded the way login folds it: the column only ever holds a folded address
+		// and the query is exact, so an address pasted from a support ticket found
+		// nothing and looked like there was no such user.
+		user, err := h.users.GetByEmail(r.Context(), strings.ToLower(strings.TrimSpace(q)))
 		if err != nil {
 			httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
 			return
@@ -362,7 +375,7 @@ func (h *Handler) LockUser(w http.ResponseWriter, r *http.Request) {
 	}
 	until := time.Now().Add(clampLockDuration(req.Duration))
 	if err := h.users.LockUntil(r.Context(), id, until); err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+		writeUserMutationError(w, err)
 		return
 	}
 
@@ -401,6 +414,16 @@ func (h *Handler) LockUser(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "locked", "until": until.Format(time.RFC3339)})
 }
 
+// writeUserMutationError separates a row that is not there from a failure, because
+// UPDATE matching nothing is not an error at all and used to be reported as success.
+func writeUserMutationError(w http.ResponseWriter, err error) {
+	if errors.Is(err, repository.ErrUserNotUpdatable) {
+		httputil.WriteError(w, http.StatusNotFound, "user_not_found")
+		return
+	}
+	httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+}
+
 // UnlockUser handles POST /admin/users/{id}/unlock.
 func (h *Handler) UnlockUser(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
@@ -410,7 +433,7 @@ func (h *Handler) UnlockUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.users.Unlock(r.Context(), id); err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+		writeUserMutationError(w, err)
 		return
 	}
 
@@ -832,6 +855,13 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "missing_name")
 		return
 	}
+	// The role goes straight into the token's roles claim. The seed path has always
+	// refused an empty one. Scopes are not validated against a list on purpose: the
+	// vocabulary is open, because a relying party defines its own.
+	if req.Role == "" {
+		httputil.WriteError(w, http.StatusBadRequest, "missing_role")
+		return
+	}
 
 	id, err := vaultcrypto.RandomUUID()
 	if err != nil {
@@ -872,6 +902,8 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 	admin := GetAdmin(r.Context())
 	_ = h.auditLog.Log(r.Context(), audit.AdminClientCreate, admin.ID, id, r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{
 		"client_name": req.Name,
+		"role":        req.Role,
+		"scopes":      req.Scopes,
 	})
 
 	httputil.WriteJSON(w, http.StatusCreated, map[string]string{
@@ -890,6 +922,10 @@ func (h *Handler) RevokeClient(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.clients.Deactivate(r.Context(), id); err != nil {
+		if errors.Is(err, repository.ErrClientNotFound) {
+			httputil.WriteError(w, http.StatusNotFound, "client_not_found")
+			return
+		}
 		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
@@ -956,6 +992,16 @@ var redactedConfigKeys = map[string]bool{
 	"admin_token_hash": true,
 }
 
+// reservedConfigKeys are the server's own bookkeeping in auth.admin_config, written
+// by the process and never by an operator. Setting admin_token_hash replaces the CLI
+// credential, and deleting first_admin_bootstrapped_at reopens first boot, so these
+// are out of reach of the API even for a super_admin.
+var reservedConfigKeys = map[string]bool{
+	"admin_token_hash":            true,
+	"hmac_secret_fingerprint":     true,
+	"first_admin_bootstrapped_at": true,
+}
+
 // GetConfig handles GET /admin/config. entries is a key/value object, not a
 // list, so it carries no list envelope; an empty store is an empty object
 // rather than null. Credential-bearing keys (see redactedConfigKeys) are
@@ -988,6 +1034,10 @@ func (h *Handler) UpdateConfig(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "invalid_key_format")
 		return
 	}
+	if reservedConfigKeys[key] {
+		httputil.WriteError(w, http.StatusForbidden, "reserved_key")
+		return
+	}
 
 	var req struct {
 		Value string `json:"value"`
@@ -1015,6 +1065,11 @@ func (h *Handler) DeleteConfig(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("key")
 	if key == "" {
 		httputil.WriteError(w, http.StatusBadRequest, "missing_key")
+		return
+	}
+
+	if reservedConfigKeys[key] {
+		httputil.WriteError(w, http.StatusForbidden, "reserved_key")
 		return
 	}
 
@@ -1203,6 +1258,10 @@ func (h *Handler) RevokeAdmin(w http.ResponseWriter, r *http.Request) {
 	// This eliminates the race window where an in-flight request could
 	// pass SessionAuth between session revoke and admin revoke.
 	if err := h.admins.Revoke(r.Context(), id); err != nil {
+		if errors.Is(err, repository.ErrAdminNotFound) {
+			httputil.WriteError(w, http.StatusNotFound, "admin_not_found")
+			return
+		}
 		// Audited on the way out. A failed revoke is the event an operator most
 		// needs to see: this route is the only containment lever there is, so a
 		// 500 here means a compromised account is still live and nothing else

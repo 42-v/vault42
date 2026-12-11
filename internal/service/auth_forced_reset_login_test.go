@@ -229,7 +229,7 @@ func TestLogin_MustResetPasswordMailsAtMostOncePerWindow(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the first reset link was never sent")
 	}
-	time.Sleep(200 * time.Millisecond)
+	drainDeferred(t)
 
 	if extra := len(sends); extra != 0 {
 		t.Errorf("%d extra reset mails sent; the login endpoint is an unauthenticated mail trigger", extra)

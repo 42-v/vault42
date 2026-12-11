@@ -41,7 +41,7 @@ Each processing purpose below is tied to the lawful basis on which it is carried
 | P4 | **Security monitoring and abuse prevention** -- audit logging, rate limiting, account lockout, breach-password screening | Audit entries (user/client id, IP, user-agent, fingerprint hash, event metadata, risk score), rate-limit counters, failed-login counters | Art. 6(1)(f) legitimate interest in securing the service; Art. 6(1)(c) legal obligation to keep security records where applicable |
 | P5 | **Identity profile** -- storing optional personal details an end user chooses to provide (name, country, date of birth, sex, billing address, app-specific data) | Encrypted identity profile | Art. 6(1)(b) where required to deliver a requested feature; otherwise Art. 6(1)(a) consent |
 | P6 | **Encrypted user data blobs** -- opaque user-supplied data stored on the user's behalf | Encrypted blob payload + encrypted label | Art. 6(1)(b) contract (storage feature requested by the user) |
-| P7 | **Social / federated login** -- linking an external OAuth/OIDC identity to an account | Provider name and provider user id. The provider-supplied email is read during the callback and not persisted, and no provider access or refresh token is stored | Art. 6(1)(b) contract; Art. 6(1)(a) consent (the user initiates the link) |
+| P7 | **Social / federated login** -- linking an external OAuth/OIDC identity to an account | Provider name and provider user id, and the instant the provider says it authenticated the user, kept on that login's refresh-token family so a refreshed token states the same `auth_time`. The provider-supplied email is read during the callback and not persisted, and no provider access or refresh token is stored | Art. 6(1)(b) contract; Art. 6(1)(a) consent (the user initiates the link) |
 | P8 | **Account import** -- migrating a pre-existing account from a prior system | Email, source-system tag, source-system id, import-pending flag | Art. 6(1)(b) contract; Art. 6(1)(f) legitimate interest in service continuity |
 | P9 | **Transactional email** -- verification, password reset, MFA codes, security notices | Email address | Art. 6(1)(b) contract (necessary to operate the account) |
 | P10 | **Marketing email** -- optional product/marketing communications | Email address + marketing-email preference flag | Art. 6(1)(a) consent -- sent only when the user has opted in |
@@ -176,6 +176,7 @@ The process log is not one of these stores. What it may carry is described in §
 | **auth.refresh_tokens** | | | |
 | token_hash, family_id, device_id, fingerprint_hash | P3 | Until expiry, rotation, or revocation (§4) | 6(1)(b)/6(1)(f) |
 | expires_at, used, revoked | P3 | As above | 6(1)(b) |
+| family_auth_time (federated login only) | P3, P7 | As above | 6(1)(b) |
 | **auth.devices** | | | |
 | fingerprint_hash | P3, P4 | Until device removed or account erased | 6(1)(f) |
 | friendly_name | P3 | Until device removed or account erased | 6(1)(b) |
@@ -331,7 +332,8 @@ must not retain personal data longer than necessary for the purpose for which it
 ## 5. Data-Subject Rights (Arts. 15–21)
 
 End users (data subjects) may exercise the following rights. Authenticated self-service
-endpoints are listed where they exist; remaining requests are handled by the Operator through
+endpoints are listed where they exist, and the bundled web interface puts the export, the linked
+sign-ins and erasure on its account page (`/account`); remaining requests are handled by the Operator through
 the contact in §8. The Operator responds **without undue delay and within one month** (Art. 12),
 extendable by two months for complex requests with notice.
 
@@ -344,8 +346,9 @@ re-confirmation of credentials (step-up). Rights exercises are recorded in the a
 - The user can read the currently stored identity profile via **`GET /user/identity`**, and
   review active sessions and devices via **`GET /user/sessions`** and **`GET /user/devices`**.
 - A consolidated, machine-readable export of all personal data associated with the account --
-  profile, identity, blob metadata, service-scoped documents, linked social accounts, devices,
-  and the user-scoped audit events -- is provided via the data-export facility (**`GET /user/data-export`**) where the
+  profile, identity including the marketing consent record (source and time), blob metadata,
+  service-scoped documents, linked social accounts, devices, the countries signed in from, and
+  the user-scoped audit events -- is provided via the data-export facility (**`GET /user/data-export`**) where the
   deployment exposes it; otherwise the Operator produces the same export on request. The export
   is delivered in a structured, commonly used, machine-readable format (JSON) so it can be ported
   to another controller.
@@ -365,6 +368,12 @@ re-confirmation of credentials (step-up). Rights exercises are recorded in the a
 
 ### 5.3 Right to erasure (Art. 17)
 
+- A write racing an erasure does not survive it. A blob, identity or consent write looks at the
+  account again once it has landed and takes itself back if the account has been erased, answering
+  as if the token had already been refused. A sign-in country is only recorded while the account is
+  live. If that second look itself fails the write stands and the failure is logged, because taking
+  it back could destroy the only copy of a live user's data; re-running the erasure removes it if
+  the account turns out to be gone.
 - The user can delete the identity profile via **`DELETE /user/identity`**, individual blobs via
   **`DELETE /user/blobs/{id}`** (and named blobs), individual devices/sessions, and MFA
   credentials, each through the corresponding authenticated endpoint.
@@ -383,7 +392,7 @@ re-confirmation of credentials (step-up). Rights exercises are recorded in the a
   used — invalidating a code leaves its hash and the user ID in the table, which is enough to end
   a session but not to erase a person. Account erasure is requested through the Operator (§8)
   where no self-service account-deletion endpoint is exposed in the deployment.
-- **Order of operations.** The cascade spans ten stores with no transaction across them, so the
+- **Order of operations.** The cascade spans eleven stores with no transaction across them, so the
   account is tombstoned **before** any personal data is destroyed, never after. A failure part-way
   therefore leaves an account that has already stopped authenticating and still holds some data
   pending deletion — not a live, loginable account whose second factors have already been
@@ -396,10 +405,11 @@ re-confirmation of credentials (step-up). Rights exercises are recorded in the a
   account state and refuses a tombstoned account with `401`. Reading and deleting are unaffected,
   and re-running the erasure itself stays possible so an interrupted one can be completed.
 - **The recovery escrow is a second exception to immediate erasure.** Where the Operator has
-  configured a recovery key, full account erasure **first writes one encrypted record** to
+  configured a recovery key, full account erasure **writes one encrypted record** to
   `auth.account_recovery` holding the user's email, account creation date, roles and display
-  name, and erasure is refused if that write fails. The account record is then scrubbed as
-  described above, so the plaintext email no longer exists anywhere the service can read: the
+  name, in the same database transaction that scrubs the account record as described above,
+  together with the `account_erased` audit entry: all three are written or none is, and
+  erasure is refused if they cannot be. The plaintext email then no longer exists anywhere the service can read: the
   escrow payload is encrypted to a public key whose private half the Operator holds offline,
   and the running service cannot decrypt it. The retained copy exists so an accidental or
   malicious deletion can be reversed (P11, Art. 6(1)(f)), which the Operator relies on under

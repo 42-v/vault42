@@ -549,6 +549,12 @@ func TestLogin_ForcedReset_TheAccountWorksAgainAfterTheReset(t *testing.T) {
 		},
 	}
 	resetCache := &mocks.MockCache{
+		GetFn: func(_ context.Context, key string) (string, error) {
+			if strings.HasPrefix(key, "reset:") {
+				return account.ID, nil
+			}
+			return "", nil
+		},
 		GetAndDeleteFn: func(_ context.Context, key string) (string, error) {
 			if strings.HasPrefix(key, "reset:") {
 				return account.ID, nil

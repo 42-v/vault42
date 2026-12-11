@@ -43,6 +43,37 @@ const (
 // untested.
 func oidcCallbackClaims(t *testing.T, mutate func(vjwt.MapClaims)) *vaultcrypto.VaultClaims {
 	t.Helper()
+	return oidcCallback(t, mutate).claims
+}
+
+// oidcCallbackResult is what one completed OIDC callback left behind: the
+// claims of the access token it issued, the refresh-token row it stored, and
+// the services a follow-up refresh of that row runs through.
+type oidcCallbackResult struct {
+	claims     *vaultcrypto.VaultClaims
+	stored     *model.RefreshToken
+	tokens     *familyDatingTokenRepo
+	authSvc    *service.AuthService
+	signingKey *rsa.PrivateKey
+}
+
+// familyDatingTokenRepo dates a family the way the Postgres store does, by the
+// created_at of the family's first row, so a refresh after the callback runs
+// the same origin lookup it runs in production.
+type familyDatingTokenRepo struct {
+	*mocks.MockRefreshTokenRepo
+	first *model.RefreshToken
+}
+
+func (r *familyDatingTokenRepo) FamilyOrigin(context.Context, string) (time.Time, error) {
+	if r.first == nil {
+		return time.Time{}, nil
+	}
+	return r.first.CreatedAt, nil
+}
+
+func oidcCallback(t *testing.T, mutate func(vjwt.MapClaims)) *oidcCallbackResult {
+	t.Helper()
 
 	// The JWKS loader enforces a 2048-bit minimum modulus.
 	idpKey, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -98,7 +129,11 @@ func oidcCallbackClaims(t *testing.T, mutate func(vjwt.MapClaims)) *vaultcrypto.
 			return &model.SocialAccount{UserID: "user-authtime-1"}, nil
 		},
 	}
-	tokens := &mocks.MockRefreshTokenRepo{}
+	tokens := &familyDatingTokenRepo{MockRefreshTokenRepo: &mocks.MockRefreshTokenRepo{}}
+	tokens.CreateWithinCapFn = func(_ context.Context, token *model.RefreshToken, _ int) error {
+		tokens.first = token
+		return nil
+	}
 
 	// The issued token is read back through vault42's own verifier, so this test
 	// sees exactly what a relying party sees rather than whatever a hand-rolled
@@ -142,7 +177,10 @@ func oidcCallbackClaims(t *testing.T, mutate func(vjwt.MapClaims)) *vaultcrypto.
 	if err != nil {
 		t.Fatalf("parse issued access token: %v", err)
 	}
-	return claims
+	if tokens.first == nil {
+		t.Fatal("the callback stored no refresh token")
+	}
+	return &oidcCallbackResult{claims: claims, stored: tokens.first, tokens: tokens, authSvc: authSvc, signingKey: signingKey}
 }
 
 // A federated login authenticates nobody: the identity provider did, possibly
@@ -162,6 +200,72 @@ func TestOAuth_Callback_AuthTimeIsTheProviderAssertedInstant(t *testing.T) {
 		t.Fatalf("auth_time = %d, want %d, the instant the id_token asserted; a token that "+
 			"restates the callback instant reports a 90-minute-old authentication as current",
 			claims.AuthTime, asserted.Unix())
+	}
+}
+
+// The login token is only the first token of the session. The family is born at
+// the callback, and a rotation restated the family's birth as auth_time, so one
+// refresh later the 90-minute-old authentication was reported as current again
+// and a relying party's max_age check passed on it. The callback has to store
+// the provider's instant on the family, and the refresh has to state it.
+func TestOAuth_Callback_AuthTimeSurvivesARefresh(t *testing.T) {
+	asserted := time.Now().Add(-90 * time.Minute).Truncate(time.Second)
+
+	res := oidcCallback(t, func(c vjwt.MapClaims) {
+		c["auth_time"] = float64(asserted.Unix())
+	})
+	if !res.stored.FamilyAuthTime.Equal(asserted) {
+		t.Fatalf("the stored family carries FamilyAuthTime %v, want the asserted %v",
+			res.stored.FamilyAuthTime, asserted)
+	}
+
+	res.tokens.GetByTokenHashFn = func(context.Context, string) (*model.RefreshToken, error) { return res.stored, nil }
+	res.tokens.MarkUsedFn = func(context.Context, string) (bool, error) { return true, nil }
+
+	rotated, err := res.authSvc.Refresh(context.Background(), "callback-refresh-token", "10.0.0.1", "",
+		vaultcrypto.FingerprintInput{})
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	claims, err := vaultcrypto.ParseAndValidate(rotated.AccessToken, func(*vjwt.Token) (any, error) {
+		return &res.signingKey.PublicKey, nil
+	}, oidcCallbackIssuer, oidcCallbackAudience)
+	if err != nil {
+		t.Fatalf("parse rotated access token: %v", err)
+	}
+	if claims.AuthTime != asserted.Unix() {
+		t.Fatalf("rotated auth_time = %d, want %d, the instant the provider asserted; the refresh "+
+			"moved it %s forward to the callback", claims.AuthTime, asserted.Unix(),
+			time.Unix(claims.AuthTime, 0).Sub(asserted))
+	}
+}
+
+// A provider can state when it authenticated the user, but not a login fresher
+// than the moment vault42 saw its assertion arrive. The id_token reader only
+// discards instants past 2^40 s, so an auth_time six hours ahead (a skewed
+// issuer clock, or a hostile one) reached the login token as stated, and that
+// token passed every relying party's max_age check until the asserted instant
+// had come and gone. A rotation states the earlier of the family's birth and
+// its stored instant, so it was bounded; the login token was not. The token and
+// the stored family both have to read the callback instant instead.
+func TestOAuth_Callback_FutureAuthTimeIsCappedAtTheCallback(t *testing.T) {
+	asserted := time.Now().Add(6 * time.Hour).Truncate(time.Second)
+
+	before := time.Now().Add(-time.Second)
+	res := oidcCallback(t, func(c vjwt.MapClaims) {
+		c["auth_time"] = float64(asserted.Unix())
+	})
+	after := time.Now().Add(time.Second)
+
+	if res.claims.AuthTime < before.Unix() || res.claims.AuthTime > after.Unix() {
+		t.Fatalf("auth_time = %d, want the callback instant in [%d, %d]; the provider asserted %d, "+
+			"%s after the callback, and the login token restated it",
+			res.claims.AuthTime, before.Unix(), after.Unix(), asserted.Unix(),
+			time.Unix(res.claims.AuthTime, 0).Sub(before).Round(time.Minute))
+	}
+	if res.stored.FamilyAuthTime.Before(before) || res.stored.FamilyAuthTime.After(after) {
+		t.Fatalf("the stored family carries FamilyAuthTime %v, want the callback instant in [%v, %v]",
+			res.stored.FamilyAuthTime, before, after)
 	}
 }
 

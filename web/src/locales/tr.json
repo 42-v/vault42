@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Belirtilmemiş --",
   "identity.sexMale": "Erkek",
   "identity.sexFemale": "Kadın",
-  "identity.sexPreferNotToSay": "Belirtmemeyi tercih ederim",
   "identity.billingAddress": "Fatura Adresi",
   "identity.hideBilling": "Gizle",
   "identity.addBilling": "Fatura bilgisi ekle",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Bu kod zaten kullanıldı. Lütfen yeni bir kod kullanın.",
   "error.password_recently_used": "Bu parolayı yakın zamanda kullandınız. Lütfen farklı bir parola seçin.",
   "error.no_webauthn_credentials": "Bu hesapta kayıtlı güvenlik anahtarı yok.",
-  "error.password_reset_required": "Bu hesabın parolasını sıfırlaması gerekiyor. Size e-postayla bir sıfırlama bağlantısı gönderdik."
+  "error.password_reset_required": "Bu hesabın parolasını sıfırlaması gerekiyor. Size e-postayla bir sıfırlama bağlantısı gönderdik.",
+
+  "login.twoFactorUnavailable": "Bu hesap ikinci bir faktör gerektiriyor, ancak burada hiçbiri kullanılamıyor. Yöneticinizle iletişime geçin.",
+  "login.resendFailed": "Kod yeniden gönderilemedi. Birazdan tekrar deneyin.",
+
+  "account.title": "Hesap",
+  "account.profileHeading": "Profil",
+  "account.displayName": "Görünen ad",
+  "account.profileSaved": "Profiliniz güncellendi.",
+  "account.exportHeading": "Verileriniz",
+  "account.exportDesc": "Hakkınızda tutulan kişisel verilerin bir kopyasını JSON dosyası olarak indirin.",
+  "account.exportButton": "Verilerimi indir",
+  "account.linkedHeading": "Bağlı oturum açma hesapları",
+  "account.linkedEmpty": "Bağlı hesap yok.",
+  "account.unlink": "Bağlantıyı kaldır",
+  "account.unlinkConfirm": "Bu hesabın bağlantısı kaldırılsın mı? Oturumu bu hesapla açıyorsanız ve parolanız yoksa bir daha oturum açamazsınız.",
+  "account.deleteHeading": "Hesabı sil",
+  "account.deleteDesc": "Bu işlem hesabınızı ve onunla saklanan verileri kalıcı olarak siler. Geri alınamaz.",
+  "account.deletePassword": "Onaylamak için parolanızı girin",
+  "account.deleteButton": "Hesabımı sil",
+  "account.deleted": "Hesabınız silindi."
 }

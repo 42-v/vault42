@@ -41,6 +41,12 @@ type Config struct {
 
 	// Session configuration
 	SessionTTL time.Duration // ADMIN_GW_SESSION_TTL — default: 1h
+
+	// KeyRotationDB is VAULT_KEY_ROTATION_DB, the same setting the vault reads. The
+	// key routes act on the database store, so they only exist when the vault signs
+	// from it.
+	KeyRotationDB bool
+
 	MaxFailed  int           // ADMIN_GW_MAX_FAILED_LOGINS — default: 5
 	LockoutDur time.Duration // ADMIN_GW_LOCKOUT_DURATION — default: 30m
 
@@ -116,6 +122,9 @@ func LoadConfig() (*Config, error) {
 		ClientCRLFiles:    splitList(os.Getenv("ADMIN_GW_CLIENT_CRL_FILE")),
 
 		SessionTTL: envDuration("ADMIN_GW_SESSION_TTL", time.Hour),
+
+		KeyRotationDB: envBool("VAULT_KEY_ROTATION_DB"),
+
 		MaxFailed:  envInt("ADMIN_GW_MAX_FAILED_LOGINS", 5),
 		LockoutDur: envDuration("ADMIN_GW_LOCKOUT_DURATION", 30*time.Minute),
 
@@ -292,7 +301,7 @@ func loadSecret(name string) (string, error) {
 		return "", fmt.Errorf("%s_FILE not set", name)
 	}
 	cleaned := filepath.Clean(filePath)
-	data, err := os.ReadFile(cleaned) // #nosec G304 — path from operator-controlled env var
+	data, err := os.ReadFile(cleaned) // #nosec G304,G703 — path from operator-controlled env var
 	if err != nil {
 		return "", fmt.Errorf("read %s_FILE: %w", name, err)
 	}

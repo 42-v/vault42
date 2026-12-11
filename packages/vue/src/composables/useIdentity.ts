@@ -20,8 +20,9 @@ import type { IdentityData, VaultError } from '../types'
  * - `fetchIdentity()`: loads the record. A 404 is treated as "no identity
  *   stored yet", setting `identity` to null and leaving `error` clear, so a
  *   first-time user does not surface as an error.
- * - `saveIdentity(data)`: writes a partial update and returns whether it
- *   succeeded. On success the local `identity` is merged optimistically from
+ * - `saveIdentity(data)`: replaces the stored record and returns whether it
+ *   succeeded, so pass the fields you did not change too: an omitted one is erased.
+ *   On success the local `identity` is merged optimistically from
  *   the submitted fields rather than refetched, so any server-side
  *   normalisation is not reflected until the next `fetchIdentity()`.
  * - `deleteIdentity()`: erases the record and returns whether it succeeded.

@@ -166,6 +166,13 @@ type IdentityService struct {
 	repo       repository.IdentityRepository
 	masterKey  []byte
 	hmacSecret []byte
+	liveCheck  AccountLiveCheck
+}
+
+// SetLiveCheck makes a profile write look again at the account once it has landed, to
+// close the race with an erasure described on undoIfErased.
+func (s *IdentityService) SetLiveCheck(check AccountLiveCheck) {
+	s.liveCheck = check
 }
 
 // NewIdentityService creates a new identity service.
@@ -311,13 +318,22 @@ func (s *IdentityService) upsertCAS(ctx context.Context, userID string, data *Id
 		return false, fmt.Errorf("identity encrypt: %w", err)
 	}
 	now := time.Now()
-	return s.repo.UpsertCAS(ctx, &model.IdentityProfile{
+	ok, err := s.repo.UpsertCAS(ctx, &model.IdentityProfile{
 		PseudonymID: pseudo,
 		DataEnc:     enc,
 		Version:     1,
 		UpdatedAt:   now,
 		CreatedAt:   now,
 	}, expectedUpdatedAt)
+	if err != nil || !ok {
+		return ok, err
+	}
+	if err := undoIfErased(ctx, s.liveCheck, userID, "an identity profile", func(ctx context.Context) error {
+		return s.repo.Delete(ctx, pseudo)
+	}); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // MarketingAllowed reports whether marketing email may be sent to a user, and is

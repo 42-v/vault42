@@ -2,7 +2,7 @@
   "$schema_version": "1",
   "meta": {
     "product": "vault42",
-    "version": "1.1.3",
+    "version": "1.2.0",
     "assessment_date": "2026-08-20",
     "assessment_type": "self-assessment",
     "assessor": "vault42 maintainers",
@@ -154,7 +154,7 @@
       "accepted_by": "Project maintainer (vault42)",
       "accepted_on": "2026-08-10",
       "security_md": "Register-scoped. docs/security.md owns the AR-nn namespace and defines a different risk under this number; the two lists are deliberately disjoint.",
-      "rationale": "A federated session is bound to vault42's own lifetime. The ID token verifier at internal/oauth2/oidc_idtoken.go reads iss, aud, exp, nonce, sub, the profile claims and auth_time; sid appears nowhere in internal/oauth2, so there is no handle on the provider's session. The authentication instant is no longer the callback's own clock: internal/oauth2/oidc_idtoken.go reads the OIDC auth_time claim and internal/handler/oauth.go:653 passes it into the AuthContext, falling back to the callback instant only when the issuer asserted none. What is still missing is the enforcement half -- the IdP instant is not persisted on the refresh family, so no deadline is derived from it -- and the whole of termination, in either direction.\n\nClosing the lifetime half needs the IdP instant persisted on the refresh family, because rotation re-derives every deadline from the family origin -- clamping the first token's expiry would be undone at the first refresh. Closing the termination half needs an OIDC back-channel logout endpoint, which is a feature rather than a fix.",
+      "rationale": "A federated session is bound to vault42's own lifetime. The ID token verifier at internal/oauth2/oidc_idtoken.go reads iss, aud, exp, nonce, sub, the profile claims and auth_time; sid appears nowhere in internal/oauth2, so there is no handle on the provider's session. The authentication instant is no longer the callback's own clock: internal/oauth2/oidc_idtoken.go reads the OIDC auth_time claim and internal/handler/oauth.go:665 passes it into the AuthContext, falling back to the callback instant only when the issuer asserted none. What is still missing is the enforcement half -- the IdP instant is not persisted on the refresh family, so no deadline is derived from it -- and the whole of termination, in either direction.\n\nClosing the lifetime half needs the IdP instant persisted on the refresh family, because rotation re-derives every deadline from the family origin -- clamping the first token's expiry would be undone at the first refresh. Closing the termination half needs an OIDC back-channel logout endpoint, which is a feature rather than a fix.",
       "compensating_control": "The vault42 session is independently bounded by its own refresh TTL, is revocable by the user and by an administrator, and re-checks account state on every rotation.",
       "residual_risk": "Termination is unhandled in both directions, and the earlier wording named only one. A user whose IdP session was terminated upstream keeps their vault42 session until it expires or is revoked, which with the shipped defaults is up to 720 hours for a session that rotates at least hourly. In the other direction, AuthService.Logout revokes only vault42's own tokens, so a vault42 logout leaves the upstream IdP session live and the next federated sign-in completes without a prompt. V7.6.1 covers lifetime and termination between relying parties and identity providers without picking a direction.",
       "revisit_when": "A deployment federates to an IdP whose session policy is the authoritative one, such as a corporate SSO with mandatory reauthentication.",
@@ -178,7 +178,7 @@
       "accepted_by": "Project maintainer (vault42)",
       "accepted_on": "2026-08-18",
       "security_md": "Register-scoped. docs/security.md owns the AR-nn namespace and defines a different risk under this number; the two lists are deliberately disjoint.",
-      "rationale": "internal/server/server.go:604 mounts GET /auth/verify-email, and internal/handler/auth.go:298 mutates state on it by marking the address verified. ASVS V3.5.3 requires either a non-safe method or strict Sec-Fetch-* validation.\n\nThis entry previously said no Sec-Fetch-* header is read anywhere in the tree, and that was false: cmd/bridge/proxy.go:450 reads all three. docs/COMPLIANCE.md recorded the correction and it never propagated back here, which is how a register sentence outlives the fact it rests on. The accurate statement is narrower and still decides the row: no route served by the vault itself validates fetch metadata, and adding it here would not help, because the rule only has teeth if it rejects requests that carry no fetch metadata at all -- which is every non-browser client, including the curl in docs/api.md and both shipped SDKs.\n\nThe method flip is the honest remedy and is a breaking change to a published API: @vault42/vue ships the GET in its built output, and a pinned older SDK would start receiving 405. It is timed with an SDK major rather than dropped into a patch release.",
+      "rationale": "internal/server/server.go:615 mounts GET /auth/verify-email, and internal/handler/auth.go:298 mutates state on it by marking the address verified. ASVS V3.5.3 requires either a non-safe method or strict Sec-Fetch-* validation.\n\nThis entry previously said no Sec-Fetch-* header is read anywhere in the tree, and that was false: cmd/bridge/proxy.go:452 reads all three. docs/COMPLIANCE.md recorded the correction and it never propagated back here, which is how a register sentence outlives the fact it rests on. The accurate statement is narrower and still decides the row: no route served by the vault itself validates fetch metadata, and adding it here would not help, because the rule only has teeth if it rejects requests that carry no fetch metadata at all -- which is every non-browser client, including the curl in docs/api.md and both shipped SDKs.\n\nThe method flip is the honest remedy and is a breaking change to a published API: @vault42/vue ships the GET in its built output, and a pinned older SDK would start receiving 405. It is timed with an SDK major rather than dropped into a patch release.",
       "compensating_control": "The token is single-use and consumed atomically by a get-and-delete -- Redis GETDEL, Postgres DELETE ... RETURNING, or the in-memory equivalent -- so a replayed or prefetched link verifies at most once, proven across replicas by the multi-replica end-to-end suite. The token is 256 bits from crypto/rand, stored hashed, and expires in 24 hours. The effect is bounded to marking an address the operator already sent mail to as verified: it confers no session and issues no token. The route is rate limited to 10 per hour per source address, and Referrer-Policy: no-referrer is set globally.",
       "residual_risk": "A security scanner that executes JavaScript performs the verification without the user acting. The precision matters and the earlier wording did not have it: the link in the email is the SPA route /verify-email, not the API route, so a plain prefetcher or link scanner that follows the URL receives index.html and changes nothing. The mutation happens only when the page's script runs and calls the API itself, which a headless renderer of the SafeLinks class does. Anything fetching /auth/verify-email directly also mutates, and that URL is published as a copyable curl in docs/api.md.\n\nThe consequence is not cosmetic. email_verified gates password login and is one half of the test deciding whether a federated identity may attach to an existing local account, so the realistic harm is an attacker registering with somebody else's address and that person's mail scanner completing the verification. A user whose token a scanner consumed also sees \"link expired\" while being, in fact, verified. Nothing else is reachable through the route.",
       "revisit_when": "Any additional state change is added behind a GET route, or the verification link starts conferring a session rather than only marking an address verified.",
@@ -190,8 +190,8 @@
       "accepted_by": "Project maintainer (vault42)",
       "accepted_on": "2026-08-18",
       "security_md": "Register-scoped. docs/security.md owns the AR-nn namespace and defines a different risk under this number; the two lists are deliberately disjoint.",
-      "rationale": "ASVS V3.5.4 wants separate applications on separate hostnames so the same-origin policy separates them. When VAULT_SERVE_FRONTEND is on, internal/server/server.go:905 mounts the embedded SPA at the catch-all route of the same server that answers /auth, /user and /client, so the two share an origin by construction and the policy separates nothing.",
-      "compensating_control": "VAULT_SERVE_FRONTEND is off by default (internal/config/config.go:518) and the chart ships serveFrontend: false, so the single-origin topology is opt-in; the honeypot profile is the one place that forces it on. The Content-Security-Policy applied when the frontend is served names script-src 'self' with no unsafe-inline, so even in the shared-origin shape a script the SPA did not author does not execute.\n\nThe chart offers the separated topology rather than shipping it, and the earlier wording did not make that distinction: charts/vault/templates/frontend.yaml deploys the SPA as its own nginx workload, but frontend.enabled is false by default and the template carries no hostname of its own. The separate hostname comes from ingress.hosts, which the operator supplies. So the preferred topology is available and configured, not default.",
+      "rationale": "ASVS V3.5.4 wants separate applications on separate hostnames so the same-origin policy separates them. When VAULT_SERVE_FRONTEND is on, internal/server/server.go:922 mounts the embedded SPA at the catch-all route of the same server that answers /auth, /user and /client, so the two share an origin by construction and the policy separates nothing.",
+      "compensating_control": "VAULT_SERVE_FRONTEND is off by default (internal/config/config.go:523) and the chart ships serveFrontend: false, so the single-origin topology is opt-in; the honeypot profile is the one place that forces it on. The Content-Security-Policy applied when the frontend is served names script-src 'self' with no unsafe-inline, so even in the shared-origin shape a script the SPA did not author does not execute.\n\nThe chart offers the separated topology rather than shipping it, and the earlier wording did not make that distinction: charts/vault/templates/frontend.yaml deploys the SPA as its own nginx workload, but frontend.enabled is false by default and the template carries no hostname of its own. The separate hostname comes from ingress.hosts, which the operator supplies. So the preferred topology is available and configured, not default.",
       "residual_risk": "An operator who enables the embedded frontend gives up the origin boundary between the SPA and the API, so an XSS in the SPA runs on the API's origin.",
       "revisit_when": "The embedded frontend becomes the default, or the SPA gains a surface that renders content it did not author.",
       "cost_of_closing": "The earlier estimate said nothing to build, and that was optimistic in a way worth naming: no amount of documentation makes the requirement true, because the topology is the operator's to choose and vault42 can only offer one and say which it supports. docs/deployment-guide.md now carries that section -- the two shapes, the two settings that are both off by default and both needed, and what the single-origin shape is relying on when it is used anyway. The row stays accepted because a deployment can still be single-origin, and a register that marked it Met would be describing a default rather than a guarantee."
@@ -613,7 +613,7 @@
       "tests": [
         "TestASVS_V1_3_6_DiscoverySuppliedDestinationsAreCheckedAgainstAnAllowlist"
       ],
-      "notes": "The untrusted data this requirement names is the issuer's discovery document, and the four endpoints it supplies -- authorization_endpoint, token_endpoint, userinfo_endpoint and jwks_uri -- are the only outbound destinations vault42 takes from data rather than from configuration or a compiled-in literal. Protocol was already allowlisted by fetchableEndpoint (internal/oauth2/oidc.go:111), which now delegates to outbound.FetchableEndpoint so the redirect hop is held to the same rule. The domain, path and port half is now Policy.CheckDerived (internal/outbound/outbound.go:122), applied to all four before any of them is cached or used (internal/oauth2/oidc.go:188): an endpoint must name the issuer's own host, a subdomain of it on a label boundary, a loopback destination, or a host the operator listed in VAULT_OUTBOUND_ALLOWED_HOSTS. underDomain tests the suffix on a label boundary, so notokta.test is not admitted under okta.test. The rule needs no configuration and has no off switch: the nil Policy is the strict case. Policy.DialContext (internal/outbound/outbound.go:175) judges every address the destination resolved to and connects to the address it judged rather than re-resolving the name, which is what covers a name that resolves inward and a redirect that never passed through the endpoint check. cmd/vault/main.go:630 builds the deployment's Policy and installs it on every generic OIDC provider, asserted by TestVaultGuardsEveryOIDCProviderItBuilds. The refusal names the host and VAULT_OUTBOUND_ALLOWED_HOSTS, because the legitimate cross-domain provider is real. Previously accepted risk CR-17, now retired. No allowlist is applied to the six destinations that are compiled-in literals or operator-set URLs, deliberately: neither can be pointed anywhere by a request."
+      "notes": "The untrusted data this requirement names is the issuer's discovery document, and the four endpoints it supplies -- authorization_endpoint, token_endpoint, userinfo_endpoint and jwks_uri -- are the only outbound destinations vault42 takes from data rather than from configuration or a compiled-in literal. Protocol was already allowlisted by fetchableEndpoint (internal/oauth2/oidc.go:111), which now delegates to outbound.FetchableEndpoint so the redirect hop is held to the same rule. The domain, path and port half is now Policy.CheckDerived (internal/outbound/outbound.go:122), applied to all four before any of them is cached or used (internal/oauth2/oidc.go:188): an endpoint must name the issuer's own host, a subdomain of it on a label boundary, a loopback destination, or a host the operator listed in VAULT_OUTBOUND_ALLOWED_HOSTS. underDomain tests the suffix on a label boundary, so notokta.test is not admitted under okta.test. The rule needs no configuration and has no off switch: the nil Policy is the strict case. Policy.DialContext (internal/outbound/outbound.go:176) judges every address the destination resolved to and connects to the address it judged rather than re-resolving the name, which is what covers a name that resolves inward and a redirect that never passed through the endpoint check. cmd/vault/main.go:633 builds the deployment's Policy and installs it on every generic OIDC provider, asserted by TestVaultGuardsEveryOIDCProviderItBuilds. The refusal names the host and VAULT_OUTBOUND_ALLOWED_HOSTS, because the legitimate cross-domain provider is real. Previously accepted risk CR-17, now retired. No allowlist is applied to the six destinations that are compiled-in literals or operator-set URLs, deliberately: neither can be pointed anywhere by a request."
     },
     {
       "standard": "OWASP ASVS",
@@ -747,7 +747,7 @@
       "tests": [
         "TestNIST80053_SI_10_InputIsValidatedBeforeUse"
       ],
-      "notes": "Numeric request values are parsed with strconv and range-clamped before use. Handler.DeleteUser (internal/adminapi/handler.go:429) is the admin-plane entry point, writing the escrow record before the cascade."
+      "notes": "Numeric request values are parsed with strconv and range-clamped before use. Handler.DeleteUser (internal/adminapi/handler.go:452) is the admin-plane entry point, writing the escrow record before the cascade."
     },
     {
       "standard": "OWASP ASVS",
@@ -987,7 +987,7 @@
       "tests": [
         "TestGDPR_Art17_AccountErasure"
       ],
-      "notes": "Multi-row operations that must be atomic (audit batch insert, erasure cascade) run in a transaction."
+      "notes": "Multi-row writes that must be atomic, such as the audit batch insert, run in a transaction. The erasure cascade is the exception: it spans stores with no transaction, and instead escrows, tombstones and then purges, with every step idempotent, so a failure leaves a dead account that can be re-run. TestDeleteAccount_TombstonesBeforeAnyPurge pins that order."
     },
     {
       "standard": "OWASP ASVS",
@@ -1010,7 +1010,7 @@
         "TestASVS_V2_3_4_ConcurrentSessionCapIsLocked",
         "TestASVS_V2_3_4_EveryFamilyCreatingPathIsNamedByTheRegister"
       ],
-      "notes": "The concurrent-session cap is enforced as one unit of work on the paths that go through AuthService.storeRefreshToken: the new-family insert is issued through RefreshTokenRepository.CreateWithinCap, which counts the user's active families and inserts under a single per-user advisory lock, so simultaneous logins cannot each read the same free slot and overshoot the cap. A count-only pre-check still fails fast, and a login that loses the race is refused with the same too-many-sessions outcome. The path this row previously did not name is the social-login callback: internal/handler/oauth.go:689 calls CheckSessionLimit, a soft pre-check, and then inserts at :657 through the plain Create rather than CreateWithinCap, so two OAuth callbacks racing could each pass the pre-check and both insert. Two independent reviewers found the same gap; the evidence now names the path that was short rather than the two that were always fine. TestASVS_V2_3_4_EveryFamilyCreatingPathIsNamedByTheRegister enumerates every family-creating insert and requires this row to name any that does not use the capped insert, so the next one cannot be discovered by a reviewer instead of by CI."
+      "notes": "The concurrent-session cap is enforced as one unit of work on the paths that go through AuthService.storeRefreshToken: the new-family insert is issued through RefreshTokenRepository.CreateWithinCap, which counts the user's active families and inserts under a single per-user advisory lock, so simultaneous logins cannot each read the same free slot and overshoot the cap. A count-only pre-check still fails fast, and a login that loses the race is refused with the same too-many-sessions outcome. The path this row previously did not name is the social-login callback: internal/handler/oauth.go:701 calls CheckSessionLimit, a soft pre-check, and then inserts at :657 through the plain Create rather than CreateWithinCap, so two OAuth callbacks racing could each pass the pre-check and both insert. Two independent reviewers found the same gap; the evidence now names the path that was short rather than the two that were always fine. TestASVS_V2_3_4_EveryFamilyCreatingPathIsNamedByTheRegister enumerates every family-creating insert and requires this row to name any that does not use the capped insert, so the next one cannot be discovered by a reviewer instead of by CI."
     },
     {
       "standard": "OWASP ASVS",
@@ -1032,7 +1032,7 @@
         "TestOWASP_A06_2025_CredentialEndpointsRateLimitFailClosed",
         "TestNIST80053_AC_7_UnsuccessfulLogonAttemptsAreBounded"
       ],
-      "notes": "Per-user and per-IP rate limiting plus account lockout, fail-closed on the credential surface. The login limiter is 5 attempts in 15 minutes keyed by account with FailClosed set (internal/server/server.go:502); RateLimit (internal/middleware/ratelimit.go:266) is the middleware that enforces it, and every limiter is namespaced so two routes cannot share a bucket by accident."
+      "notes": "Per-user and per-IP rate limiting plus account lockout, fail-closed on the credential surface. The login limiter is 5 attempts in 15 minutes keyed by account with FailClosed set (internal/server/server.go:506); RateLimit (internal/middleware/ratelimit.go:282) is the middleware that enforces it, and every limiter is namespaced so two routes cannot share a bucket by accident."
     },
     {
       "standard": "OWASP ASVS",
@@ -1056,7 +1056,7 @@
       "tests": [
         "TestASVS_V3_2_1_ABlobDownloadCarriesTheAttachmentDispositionType"
       ],
-      "notes": "All three of the controls this requirement names by example are now present. X-Content-Type-Options: nosniff is set on every response and default-src 'none' covers API paths; the third, the attachment disposition type, is set by attachmentDisposition (internal/handler/blob.go:434) on both download paths (internal/handler/blob.go:221 and :315), so a browser navigated straight at a blob URL saves the bytes instead of deciding for itself whether to render them. The test asserts the disposition type rather than the header's presence, because inline is also a Content-Disposition and is the rendering context this requirement exists to prevent. Previously accepted risk CR-26, now retired; Not Applicable before that."
+      "notes": "All three of the controls this requirement names by example are now present. X-Content-Type-Options: nosniff is set on every response and default-src 'none' covers API paths; the third, the attachment disposition type, is set by attachmentDisposition (internal/handler/blob.go:436) on both download paths (internal/handler/blob.go:221 and :315), so a browser navigated straight at a blob URL saves the bytes instead of deciding for itself whether to render them. The test asserts the disposition type rather than the header's presence, because inline is also a Content-Disposition and is the rendering context this requirement exists to prevent. Previously accepted risk CR-26, now retired; Not Applicable before that."
     },
     {
       "standard": "OWASP ASVS",
@@ -1361,7 +1361,7 @@
         "charts/vault/templates/frontend.yaml"
       ],
       "tests": [],
-      "notes": "Accepted risk CR-29. When VAULT_SERVE_FRONTEND is on, the SPA and the API answer on one origin by construction (internal/server/server.go:694 mounts the SPA at the catch-all route), so the same-origin policy separates neither from the other. That is a deployment choice with a residual, not an inapplicable requirement: the chart also ships a separate frontend deployment, which is the topology the requirement prefers, and the default is VAULT_SERVE_FRONTEND=false. Previously Not Applicable.",
+      "notes": "Accepted risk CR-29. When VAULT_SERVE_FRONTEND is on, the SPA and the API answer on one origin by construction (internal/server/server.go:922 mounts the SPA at the catch-all route), so the same-origin policy separates neither from the other. That is a deployment choice with a residual, not an inapplicable requirement: the chart also ships a separate frontend deployment, which is the topology the requirement prefers, and the default is VAULT_SERVE_FRONTEND=false. Previously Not Applicable.",
       "accepted_risk": "CR-29"
     },
     {
@@ -1417,7 +1417,7 @@
       "tests": [
         "TestASVS_V3_7_2_EveryRedirectTargetIsServerControlled"
       ],
-      "notes": "Met: every http.Redirect in the shipped tree is in internal/handler/oauth.go, and every target is either the operator-configured origin plus a literal path, or the upstream provider authorize URL built from a static provider map and gated on isSafeAuthorizeRedirect (internal/handler/oauth.go:126, defined at :172), which requires an absolute https URL. No redirect_uri, next or return_to parameter is read anywhere. TestASVS_V3_7_2_EveryRedirectTargetIsServerControlled resolves each target through its assignments and fails on a new redirect whose target is request-derived. Previously Not Applicable."
+      "notes": "Met: every http.Redirect in the shipped tree is in internal/handler/oauth.go, and every target is either the operator-configured origin plus a literal path, or the upstream provider authorize URL built from a static provider map and gated on isSafeAuthorizeRedirect (internal/handler/oauth.go:128, defined at :172), which requires an absolute https URL. No redirect_uri, next or return_to parameter is read anywhere. TestASVS_V3_7_2_EveryRedirectTargetIsServerControlled resolves each target through its assignments and fails on a new redirect whose target is request-derived. Previously Not Applicable."
     },
     {
       "standard": "OWASP ASVS",
@@ -1472,7 +1472,7 @@
       "tests": [
         "TestNIST80053_SI_10_InputIsValidatedBeforeUse"
       ],
-      "notes": "X-Forwarded-For is honoured only when a trusted-proxy list is configured. middleware.ClientIP returns the connection address outright when loadTrustedProxyCIDRs is empty (internal/middleware/ratelimit.go:451) and again when isTrustedProxy rejects the peer, so an end user talking to the listener directly cannot set the header the application reads. Behind a configured proxy the chain is walked from the right to the first untrusted hop, and every candidate is validated with net.ParseIP before it is used."
+      "notes": "X-Forwarded-For is honoured only when a trusted-proxy list is configured. middleware.ClientIP returns the connection address outright when loadTrustedProxyCIDRs is empty (internal/middleware/ratelimit.go:466) and again when isTrustedProxy rejects the peer, so an end user talking to the listener directly cannot set the header the application reads. Behind a configured proxy the chain is walked from the right to the first untrusted hop, and every candidate is validated with net.ParseIP before it is used."
     },
     {
       "standard": "OWASP ASVS",
@@ -1607,7 +1607,7 @@
       "tests": [
         "TestASVS_V5_1_1_TheDocumentationSaysHowStoredObjectsAreMadeSafeToDownload"
       ],
-      "notes": "Both clauses are documented. The size clause was already met: docs/api.md carries the label cap, the minimum and maximum blob size, the per-user byte quota and the rejection behaviour, and now states explicitly that there are no permitted file types or extensions to define, because the stored object is an opaque octet stream the server never parses and the named-blob charset excludes the dot, so the unpacked size equals the stored size. The clause that was open -- how stored objects are made safe for an end user to download -- is the 'How stored objects are made safe to download' section, which records that every read is scoped to the caller's own pseudonym, that attachmentDisposition (internal/handler/blob.go:434) marks both download paths as attachments, that the filename is the server's own reference rather than anything a caller supplied, and that nosniff and a default-src 'none' CSP bound what a browser will do with the response. The test reads the header off the shipped handler as well as the prose, so the document cannot describe a control the code does not set. Previously accepted risk CR-26, now retired; Not Applicable before that on the false premise that vault42 accepts no uploads."
+      "notes": "Both clauses are documented. The size clause was already met: docs/api.md carries the label cap, the minimum and maximum blob size, the per-user byte quota and the rejection behaviour, and now states explicitly that there are no permitted file types or extensions to define, because the stored object is an opaque octet stream the server never parses and the named-blob charset excludes the dot, so the unpacked size equals the stored size. The clause that was open -- how stored objects are made safe for an end user to download -- is the 'How stored objects are made safe to download' section, which records that every read is scoped to the caller's own pseudonym, that attachmentDisposition (internal/handler/blob.go:436) marks both download paths as attachments, that the filename is the server's own reference rather than anything a caller supplied, and that nosniff and a default-src 'none' CSP bound what a browser will do with the response. The test reads the header off the shipped handler as well as the prose, so the document cannot describe a control the code does not set. Previously accepted risk CR-26, now retired; Not Applicable before that on the false premise that vault42 accepts no uploads."
     },
     {
       "standard": "OWASP ASVS",
@@ -1665,14 +1665,14 @@
       ],
       "status": "Met",
       "evidence": [
-        "internal/service/blob.go#// The row a named upload would replace is LOADED, not deleted.",
-        "internal/service/blob.go#// It used to be deleted before the quota was read, so that a replacement",
-        "internal/service/blob.go#// oversized backup came back as \"409 quota_exceeded\" and the previous"
+        "internal/service/blob.go#const maxDecompressedSize = 10 * 1024 * 1024",
+        "internal/service/blob.go#io.LimitReader(r, maxDecompressedSize+1)",
+        "internal/service/blob.go#exceeds maximum decompressed size"
       ],
       "tests": [
         "TestASVS_V5_2_3_DecompressionIsBoundedAndFailsClosed"
       ],
-      "notes": "Met: blobs are deflate-compressed on write and inflated on read, and the read path is bounded by const maxDecompressedSize = 10 MiB (internal/service/blob.go:255) with an io.LimitReader at maxDecompressedSize+1 (:257). The extra byte is what makes over-limit distinguishable from exactly-at-limit, so a bomb is rejected with an explicit error (:260) rather than silently truncated and returned as intact. TestASVS_V5_2_3_DecompressionIsBoundedAndFailsClosed asserts the round trip and all three properties. Previously Not Applicable, which reported a working decompression-bomb defence as a feature that did not exist."
+      "notes": "Met: blobs are deflate-compressed on write and inflated on read, and the read path is bounded by const maxDecompressedSize = 10 MiB (internal/service/blob.go:396) with an io.LimitReader at maxDecompressedSize+1 (:398). The extra byte is what makes over-limit distinguishable from exactly-at-limit, so a bomb is rejected with an explicit error (:401) rather than silently truncated and returned as intact. TestASVS_V5_2_3_DecompressionIsBoundedAndFailsClosed asserts the round trip and all three properties. Previously Not Applicable, which reported a working decompression-bomb defence as a feature that did not exist."
     },
     {
       "standard": "OWASP ASVS",
@@ -1718,7 +1718,7 @@
       "tests": [
         "TestASVS_V5_3_2_CallerSuppliedBlobNamesAreStrictlyValidated"
       ],
-      "notes": "Met: PUT /user/blobs/named/{name} stores under a caller-supplied name, so the requirement's second branch applies and strict validation is what it asks for. validRefName (internal/handler/blob.go:376, called at :138) restricts the name to [a-zA-Z0-9_-], which excludes every path separator, dot, NUL and shell metacharacter; the length is capped at 255 runes (:134). The stored object is a database row keyed by an HMAC of the name, never a filesystem path. TestASVS_V5_3_2_CallerSuppliedBlobNamesAreStrictlyValidated drives eleven traversal and injection shapes plus a positive control. Previously Not Applicable on the claim that no name is ever caller-supplied."
+      "notes": "Met: PUT /user/blobs/named/{name} stores under a caller-supplied name, so the requirement's second branch applies and strict validation is what it asks for. validRefName (internal/handler/blob.go:378, called at :138) restricts the name to [a-zA-Z0-9_-], which excludes every path separator, dot, NUL and shell metacharacter; the length is capped at 255 runes (:134). The stored object is a database row keyed by an HMAC of the name, never a filesystem path. TestASVS_V5_3_2_CallerSuppliedBlobNamesAreStrictlyValidated drives eleven traversal and injection shapes plus a positive control. Previously Not Applicable on the claim that no name is ever caller-supplied."
     },
     {
       "standard": "OWASP ASVS",
@@ -1740,7 +1740,7 @@
       "tests": [
         "TestASVS_V5_4_1_ABlobDownloadSpecifiesAFilenameChosenByTheServer"
       ],
-      "notes": "Both clauses hold. Caller-submitted names are validated by validRefName before use (internal/handler/blob.go:376), and both download paths now specify a filename through attachmentDisposition (internal/handler/blob.go:434). The filename is the blob's own reference reduced by contentDispositionFilename (internal/handler/blob.go:409) to [A-Za-z0-9._-] and capped at maxDispositionFilename, with everything else dropped rather than escaped, falling back to a fixed literal when nothing usable remains. Dropping rather than escaping is deliberate: DownloadNamed reads its name straight out of the route and never runs validRefName, so the response header cannot borrow the upload path's guarantee, and a quote that survived would open a second parameter. Previously accepted risk CR-26, now retired; Not Applicable before that."
+      "notes": "Both clauses hold. Caller-submitted names are validated by validRefName before use (internal/handler/blob.go:378), and both download paths now specify a filename through attachmentDisposition (internal/handler/blob.go:436). The filename is the blob's own reference reduced by contentDispositionFilename (internal/handler/blob.go:411) to [A-Za-z0-9._-] and capped at maxDispositionFilename, with everything else dropped rather than escaped, falling back to a fixed literal when nothing usable remains. Dropping rather than escaping is deliberate: DownloadNamed reads its name straight out of the route and never runs validRefName, so the response header cannot borrow the upload path's guarantee, and a quote that survived would open a second parameter. Previously accepted risk CR-26, now retired; Not Applicable before that."
     },
     {
       "standard": "OWASP ASVS",
@@ -1802,7 +1802,7 @@
       "tests": [
         "TestOWASP_A06_2025_CredentialEndpointsRateLimitFailClosed"
       ],
-      "notes": "Rate limiting, lockout and breach-corpus checking are specified in docs/spec.md and wired at the route table: loginRL, registerRL and passwordResetRL are constructed with FailClosed and a VPN-scrutiny weight (internal/server/server.go:502)."
+      "notes": "Rate limiting, lockout and breach-corpus checking are specified in docs/spec.md and wired at the route table: loginRL, registerRL and passwordResetRL are constructed with FailClosed and a VPN-scrutiny weight (internal/server/server.go:506)."
     },
     {
       "standard": "OWASP ASVS",
@@ -1864,7 +1864,7 @@
         "TestNIST63B4_3_1_1_2_TheEnforcedPasswordFloorIsWhatTheDocsSay",
         "TestASVS_V2_1_1_PasswordMinLengthConfigured"
       ],
-      "notes": "Met. This requirement asks for 8 and strongly recommends 15; vault42 enforces 15. passwordMinLengthFloor (internal/config/config.go:1021) is 15 and a non-dev profile refuses to start below it (:616); the dev profile carries a lower floor of 8, which is still this requirement's own minimum. The evidence previously cited internal/config/config.go:466, a doc comment on the RecoveryRetentionPeriod field, which has nothing to do with password length."
+      "notes": "Met. This requirement asks for 8 and strongly recommends 15; vault42 enforces 15. passwordMinLengthFloor (internal/config/config.go:1026) is 15 and a non-dev profile refuses to start below it (:616); the dev profile carries a lower floor of 8, which is still this requirement's own minimum. The evidence previously cited internal/config/config.go:471, a doc comment on the RecoveryRetentionPeriod field, which has nothing to do with password length."
     },
     {
       "standard": "OWASP ASVS",
@@ -2104,7 +2104,7 @@
         "TestNIST80053_AC_7_UnsuccessfulLogonAttemptsAreBounded",
         "TestNIST63B4_3_2_2_ConsecutiveFailuresAreLimitedBelowTheCeiling"
       ],
-      "notes": "Per-user lockout at 5 in 15 minutes, per-IP at 20, fail-closed limiters on the credential surface (internal/server/server.go:502 constructs loginRL at Limit 5 over a 15-minute window)."
+      "notes": "Per-user lockout at 5 in 15 minutes, per-IP at 20, fail-closed limiters on the credential surface (internal/server/server.go:506 constructs loginRL at Limit 5 over a 15-minute window)."
     },
     {
       "standard": "OWASP ASVS",
@@ -2170,7 +2170,7 @@
       "tests": [
         "TestOWASP_A01_2025_EveryNonPublicRouteIsAuthenticated"
       ],
-      "notes": "Every route is enumerated by the structural route scan against a declared public allowlist, so an undocumented pathway fails the build. The unauthenticated entries are deliberate and few -- GET /auth/verify-email at internal/server/server.go:562 is one, reached from an emailed link and carrying its own rate limiter."
+      "notes": "Every route is enumerated by the structural route scan against a declared public allowlist, so an undocumented pathway fails the build. The unauthenticated entries are deliberate and few -- GET /auth/verify-email at internal/server/server.go:573 is one, reached from an emailed link and carrying its own rate limiter."
     },
     {
       "standard": "OWASP ASVS",
@@ -2309,7 +2309,7 @@
       ],
       "status": "Met",
       "evidence": [
-        "internal/handler/password.go#if match, _ := vaultcrypto.VerifyPassword(newPassword, entry.PasswordHash, h.pepper); match {"
+        "internal/handler/password.go#consumed, err := h.cache.GetAndDelete(r.Context(), tokenKey)"
       ],
       "tests": [
         "TestNIST_PasswordResetSingleUse",
@@ -2600,7 +2600,7 @@
       "tests": [
         "TestASVS_V12_1_3_AdminGatewayRequiresAndVerifiesClientCerts"
       ],
-      "notes": "This requirement is about protecting the trust store used to verify certificate-based authentication assertions. vault42 derives user identity from passwords, TOTP, WebAuthn and federated OIDC, and from none of them a peer certificate. Real client-certificate verification does exist, at cmd/admin-gateway/main.go:263, where the admin gateway sets ClientAuth: RequireAndVerifyClientCert against a ClientCAs pool loaded from cfg.ClientCAFile at :249 -- but that is a transport gate, not a user assertion: nothing extracts an identity from the peer certificate, and admin identity still comes from the session afterwards, which is what docs/security.md AR-9 records. The trust store itself is assessed under V12.1.3. The previous reason implied that certificate verification happens nowhere, which reads as a stronger statement than the code supports.",
+      "notes": "This requirement is about protecting the trust store used to verify certificate-based authentication assertions. vault42 derives user identity from passwords, TOTP, WebAuthn and federated OIDC, and from none of them a peer certificate. Real client-certificate verification does exist, at cmd/admin-gateway/main.go:256, where the admin gateway sets ClientAuth: RequireAndVerifyClientCert against a ClientCAs pool loaded from cfg.ClientCAFile at :249 -- but that is a transport gate, not a user assertion: nothing extracts an identity from the peer certificate, and admin identity still comes from the session afterwards, which is what docs/security.md AR-9 records. The trust store itself is assessed under V12.1.3. The previous reason implied that certificate verification happens nowhere, which reads as a stronger statement than the code supports.",
       "na_basis": "covered-elsewhere"
     },
     {
@@ -2692,7 +2692,7 @@
       "tests": [
         "TestASVS_V6_8_4_FederatedLoginAssumesTheMinimumAuthenticationStrength"
       ],
-      "notes": "Met on the fallback clause, which is the operative one here. vault42 consumes an upstream identity provider and asks it nothing about how the user was authenticated: no acr, amr or auth_time is read from any ID token. The requirement's final sentence prescribes exactly that case, and internal/handler/oauth.go:652 applies it -- the callback issues through NewAuthContext with MethodFederated as the only method and the user-verification flag clear. AALForMethods treats a provider assertion as a first factor and never as the possession factor that completes AAL2 (internal/service/mfa.go:104), so a federated-only session is stamped at the floor, urn:vault42:aal:1, and emits no amr value because RFC 8176 registers none for an assertion from another issuer. Strength above the floor has to be earned by a factor vault42 verified itself: an MFA-enrolled user still goes through IssueChallengeToken (internal/handler/oauth.go:604), which carries the federated first factor across rather than claiming a password. Previously an accepted risk, CR-21, on the sentence \"no acr, amr or aal claim is issued and AALForMethods has no non-test caller\"; both halves stopped being true in af780d7 and the row was not moved. What remains true and bounds the claim: vault42 does not verify an upstream acr even when the provider supplies one, which is safe only because the value it substitutes is always the minimum."
+      "notes": "Met on the fallback clause, which is the operative one here. vault42 consumes an upstream identity provider and asks it nothing about how the user was authenticated: no acr, amr or auth_time is read from any ID token. The requirement's final sentence prescribes exactly that case, and internal/handler/oauth.go:664 applies it -- the callback issues through NewAuthContext with MethodFederated as the only method and the user-verification flag clear. AALForMethods treats a provider assertion as a first factor and never as the possession factor that completes AAL2 (internal/service/mfa.go:104), so a federated-only session is stamped at the floor, urn:vault42:aal:1, and emits no amr value because RFC 8176 registers none for an assertion from another issuer. Strength above the floor has to be earned by a factor vault42 verified itself: an MFA-enrolled user still goes through IssueChallengeToken (internal/handler/oauth.go:606), which carries the federated first factor across rather than claiming a password. Previously an accepted risk, CR-21, on the sentence \"no acr, amr or aal claim is issued and AALForMethods has no non-test caller\"; both halves stopped being true in af780d7 and the row was not moved. What remains true and bounds the claim: vault42 does not verify an upstream acr even when the provider supplies one, which is safe only because the value it substitutes is always the minimum."
     },
     {
       "standard": "OWASP ASVS",
@@ -2711,7 +2711,7 @@
       "tests": [
         "TestASVS_V7_1_1_TheDocumentedTimeoutsAreTheEnforcedOnes"
       ],
-      "notes": "Met, all three clauses. Both timeouts are documented in docs/config.md and both are configurable: VAULT_MAX_SESSION_LIFETIME (default 720h) and VAULT_INACTIVITY_TIMEOUT (default 1h, internal/config/config.go:613). They are appropriate in combination -- the inactivity window is four access-token lifetimes wide, so a session in normal use never approaches it, and the absolute bound is the outer limit that a rotating client cannot slide. The deviation clause is satisfied and is the reason this row is not simply inherited from the two settings: docs/config.md states the NIST SP 800-63B-4 section 2.2.3 figures (24 hours overall, 1 hour of inactivity), says which one this deployment meets and which it deviates from, and says why. The entry previously cited 12 hours as the AAL2 figure, which is the withdrawn Rev 3 number; a merge reintroduced it after it was first corrected, and TestASVS_V7_1_1_TheDocumentedTimeoutsAreTheEnforcedOnes now fails if it comes back. That test also parses both documented defaults out of the published table and compares them with what config.Load produces, so the document cannot drift from the code in either direction."
+      "notes": "Met, all three clauses. Both timeouts are documented in docs/config.md and both are configurable: VAULT_MAX_SESSION_LIFETIME (default 720h) and VAULT_INACTIVITY_TIMEOUT (default 1h, internal/config/config.go:618). They are appropriate in combination -- the inactivity window is four access-token lifetimes wide, so a session in normal use never approaches it, and the absolute bound is the outer limit that a rotating client cannot slide. The deviation clause is satisfied and is the reason this row is not simply inherited from the two settings: docs/config.md states the NIST SP 800-63B-4 section 2.2.3 figures (24 hours overall, 1 hour of inactivity), says which one this deployment meets and which it deviates from, and says why. The entry previously cited 12 hours as the AAL2 figure, which is the withdrawn Rev 3 number; a merge reintroduced it after it was first corrected, and TestASVS_V7_1_1_TheDocumentedTimeoutsAreTheEnforcedOnes now fails if it comes back. That test also parses both documented defaults out of the published table and compares them with what config.Load produces, so the document cannot drift from the code in either direction."
     },
     {
       "standard": "OWASP ASVS",
@@ -2848,7 +2848,7 @@
       "tests": [
         "TestASVS_V7_3_1_AnIdleSessionCannotRotateAndAnActiveOneCan"
       ],
-      "notes": "Met. An inactivity timeout exists, is enforced, and re-authentication is what it requires: a family idle past VAULT_INACTIVITY_TIMEOUT is revoked and refused with ErrSessionIdle, so the way back is a full login rather than another rotation. The mechanism is AuthService.enforceSessionInactivity (internal/service/auth.go:2460), called from the refresh path at internal/service/auth.go:1376 before the presented token is spent. It measures idleness from the presented refresh token's own created_at, which is the instant its family last rotated: a family only advances by rotating, the predecessor row is marked used before the successor is inserted, so the row a client presents is always its family's newest generation. No last_activity_at column was added, because that would be a second copy of a fact the row already carries -- repository.ActiveFamily.LastUsedAt already publishes the same value to the user -- and because stamping activity per request would turn the hottest read path in the service into a write. GetByTokenHash already selects created_at, so the check adds no query and no round trip. The documented security decision the requirement asks for is the default of 1 hour and the reasoning in docs/config.md. The check fails closed on an unreadable issuance instant, the same way the absolute bound fails closed on an unknown family origin."
+      "notes": "Met. An inactivity timeout exists, is enforced, and re-authentication is what it requires: a family idle past VAULT_INACTIVITY_TIMEOUT is revoked and refused with ErrSessionIdle, so the way back is a full login rather than another rotation. The mechanism is AuthService.enforceSessionInactivity (internal/service/auth.go:2517), called from the refresh path at internal/service/auth.go:1386 before the presented token is spent. It measures idleness from the presented refresh token's own created_at, which is the instant its family last rotated: a family only advances by rotating, the predecessor row is marked used before the successor is inserted, so the row a client presents is always its family's newest generation. No last_activity_at column was added, because that would be a second copy of a fact the row already carries -- repository.ActiveFamily.LastUsedAt already publishes the same value to the user -- and because stamping activity per request would turn the hottest read path in the service into a write. GetByTokenHash already selects created_at, so the check adds no query and no round trip. The documented security decision the requirement asks for is the default of 1 hour and the reasoning in docs/config.md. The check fails closed on an unreadable issuance instant, the same way the absolute bound fails closed on an unknown family origin."
     },
     {
       "standard": "OWASP ASVS",
@@ -2925,7 +2925,7 @@
       ],
       "status": "Met",
       "evidence": [
-        "internal/handler/password.go#if match, _ := vaultcrypto.VerifyPassword(newPassword, entry.PasswordHash, h.pepper); match {",
+        "internal/handler/password.go#match, err := vaultcrypto.VerifyPassword(newPassword, entry.PasswordHash, h.pepper)",
         "internal/handler/webauthn.go#WriteJSON(w, http.StatusOK, StatusResponse{Status: \"webauthn_registered\"})"
       ],
       "tests": [
@@ -3146,7 +3146,7 @@
       "tests": [
         "TestASVS_V16_2_5_AuditMetadataScrubsCredentialKeys"
       ],
-      "notes": "Responses are built from explicit view types rather than serialised models. internal/adminapi/handler.go:193 declares userSummary, the type both admin user reads project onto, so a field added to model.User does not reach a response by default."
+      "notes": "Responses are built from explicit view types rather than serialised models. internal/adminapi/handler.go:203 declares userSummary, the type both admin user reads project onto, so a field added to model.User does not reach a response by default."
     },
     {
       "standard": "OWASP ASVS",
@@ -3459,7 +3459,7 @@
       "tests": [
         "TestASVS_V10_3_4_RecentnessIsVerifiedAgainstThePresentedAccessToken"
       ],
-      "notes": "Met. vault42 is the resource server for its own access tokens, and it does require authentication recentness for specific functions: the destructive account operations sit behind middleware.Confirmed, which refuses unless POST /auth/confirm re-verified the password within the last five minutes. The constraint is checked against the presented token rather than against session state -- the confirmation record holds the jti of the access token that performed it, and internal/middleware/auth.go:271 refuses any other one -- so a confirmation cannot be carried across a rotation. That is a tighter binding than the auth_time comparison the requirement offers as its example, which survives rotation and is asserted by the issuer rather than checked. The guarded routes are DELETE /user/identity (internal/server/server.go:744) and both blob deletes. No route requires a specific authentication strength or method, so those two limbs have no antecedent; strength is nevertheless expressible from the token alone, because VaultClaims now carries acr, amr and auth_time (internal/crypto/jwt.go:47) populated from the observed authentication event, which is how a downstream resource server would apply the same constraint. Previously an accepted risk, CR-21, on the claim that no acr, amr or aal claim is issued."
+      "notes": "Met. vault42 is the resource server for its own access tokens, and it does require authentication recentness for specific functions: the destructive account operations sit behind middleware.Confirmed, which refuses unless POST /auth/confirm re-verified the password within the last five minutes. The constraint is checked against the presented token rather than against session state -- the confirmation record holds the jti of the access token that performed it, and internal/middleware/auth.go:271 refuses any other one -- so a confirmation cannot be carried across a rotation. That is a tighter binding than the auth_time comparison the requirement offers as its example, which survives rotation and is asserted by the issuer rather than checked. The guarded routes are DELETE /user/identity (internal/server/server.go:756) and both blob deletes. No route requires a specific authentication strength or method, so those two limbs have no antecedent; strength is nevertheless expressible from the token alone, because VaultClaims now carries acr, amr and auth_time (internal/crypto/jwt.go:47) populated from the observed authentication event, which is how a downstream resource server would apply the same constraint. Previously an accepted risk, CR-21, on the claim that no acr, amr or aal claim is issued."
     },
     {
       "standard": "OWASP ASVS",
@@ -3569,7 +3569,7 @@
         "TestASVS_V10_4_6_EveryProviderSendsAnS256Challenge",
         "TestRFC9700_2_1_1_PKCEOnAllAuthorizeURLs"
       ],
-      "notes": "S256 on every provider: the challenge is SHA256Base64URL over a 32-byte verifier (internal/handler/oauth.go:83), and plain is never offered."
+      "notes": "S256 on every provider: the challenge is SHA256Base64URL over a 32-byte verifier (internal/handler/oauth.go:85), and plain is never offered."
     },
     {
       "standard": "OWASP ASVS",
@@ -3605,7 +3605,7 @@
         "TestASVS_V10_4_8_TheAbsoluteFamilyDeadlineIsSchemaBackedAndClamped",
         "TestNIST63B4_2_2_3_AbsoluteReauthenticationBoundIsImplemented"
       ],
-      "notes": "Met: sliding refresh expiration is bounded by an absolute family deadline, which is exactly the case this requirement calls out. Migration 013 stores the family origin (family_created_at, NOT NULL with a default) so the deadline cannot be reset by rotation or by pruning a spent row; TokenService clamps a rotated pair to origin plus the configured maximum and AuthService.enforceSessionLifetime refuses a family past it; cmd/vault/main.go:444 configures the bound. The test that used to back this row could never fail: it searched migrations/001_initial_schema.sql for a column that landed in 013_session_lifetime.sql. Its replacement reads every migration."
+      "notes": "Met: sliding refresh expiration is bounded by an absolute family deadline, which is exactly the case this requirement calls out. Migration 013 stores the family origin (family_created_at, NOT NULL with a default) so the deadline cannot be reset by rotation or by pruning a spent row; TokenService clamps a rotated pair to origin plus the configured maximum and AuthService.enforceSessionLifetime refuses a family past it; cmd/vault/main.go:447 configures the bound. The test that used to back this row could never fail: it searched migrations/001_initial_schema.sql for a column that landed in 013_session_lifetime.sql. Its replacement reads every migration."
     },
     {
       "standard": "OWASP ASVS",
@@ -4284,7 +4284,7 @@
       "tests": [
         "TestASVS_V12_1_1_EveryTLSConfigDeclaresAMinimumVersion"
       ],
-      "notes": "Redis TLS is available, and the Postgres DSN defaults to DBSSLMode \"require\" (internal/config/config.go:535). A profile configuring an SSL mode outside the encrypted set logs a security warning naming what travels in cleartext. Dev substitutes sslmode=disable deliberately, against a loopback database."
+      "notes": "Redis TLS is available, and the Postgres DSN defaults to DBSSLMode \"require\" (internal/config/config.go:540). A profile configuring an SSL mode outside the encrypted set logs a security warning naming what travels in cleartext. Dev substitutes sslmode=disable deliberately, against a loopback database."
     },
     {
       "standard": "OWASP ASVS",
@@ -4389,7 +4389,7 @@
       "tests": [
         "TestOWASP_A02_2025_ProductionProfileRefusesInsecureDefaults"
       ],
-      "notes": "Every secret is loaded from a file path through config.LoadSecret (internal/config/secrets.go:18), which reads the path named by a _FILE variable and has no default to fall back to: an unset variable is an error at startup, not a built-in credential."
+      "notes": "Every secret is loaded from a file path through config.LoadSecret (internal/config/secrets.go:19), which reads the path named by a _FILE variable and has no default to fall back to: an unset variable is an error at startup, not a built-in credential."
     },
     {
       "standard": "OWASP ASVS",
@@ -4646,7 +4646,7 @@
         "TestNIST_TokenNotInURL",
         "TestASVS_V3_1_1_RefreshTokenNotInURL"
       ],
-      "notes": "No credential appears in any route pattern or query string. The OAuth callback carries a single-use exchange code in the URL fragment (internal/handler/oauth.go:756), which browsers do not send to the server and no proxy or access log records; the access token itself is never in the redirect at all, it is held in the cache under the hash of that code and collected by POST /auth/oauth2/exchange."
+      "notes": "No credential appears in any route pattern or query string. The OAuth callback carries a single-use exchange code in the URL fragment (internal/handler/oauth.go:774), which browsers do not send to the server and no proxy or access log records; the access token itself is never in the redirect at all, it is held in the cache under the hash of that code and collected by POST /auth/oauth2/exchange."
     },
     {
       "standard": "OWASP ASVS",
@@ -4728,7 +4728,7 @@
       "tests": [
         "TestASVS_V3_3_1_LogoutInvalidatesRefreshToken"
       ],
-      "notes": "Clearing authenticated data from client storage is a property of the browser application, which the declared scope assesses separately. The half the server owns is done: the session cookie is expired with MaxAge -1 on logout (clearRefreshCookie, internal/handler/auth.go:434) and the refresh family is revoked server-side, so a client that fails to clear its own storage still holds nothing that authenticates.",
+      "notes": "Clearing authenticated data from client storage is a property of the browser application, which the declared scope assesses separately. The half the server owns is done: the session cookie is expired with MaxAge -1 on logout (clearRefreshCookie, internal/handler/auth.go:443) and the refresh family is revoked server-side, so a client that fails to clear its own storage still holds nothing that authenticates.",
       "na_basis": "scope-exclusion"
     },
     {
@@ -4894,7 +4894,7 @@
       "tests": [
         "TestOWASP_A01_2025_EveryNonPublicRouteIsAuthenticated"
       ],
-      "notes": "Optional surfaces are each mounted only when configured: the embedded frontend behind cfg.ServeFrontend (internal/server/server.go:947), metrics on its own listener, and the OAuth, registration, blob and KMS routes each behind their own switch. A surface that is not mounted is not attack surface."
+      "notes": "Optional surfaces are each mounted only when configured: the embedded frontend behind cfg.ServeFrontend (internal/server/server.go:963), metrics on its own listener, and the OAuth, registration, blob and KMS routes each behind their own switch. A surface that is not mounted is not attack surface."
     },
     {
       "standard": "OWASP ASVS",
@@ -4966,7 +4966,7 @@
       "tests": [
         "TestNIST80053_SI_10_InputIsValidatedBeforeUse"
       ],
-      "notes": "The client address is taken from the connection unless a trusted-proxy list is configured: middleware.ClientIP returns RemoteAddr when loadTrustedProxyCIDRs is empty (internal/middleware/ratelimit.go:451). Where a proxy is configured and trusted, the forwarded chain is walked from the right to the first untrusted hop by lastRealIP, which is what keeps a client-supplied prefix out of the rate-limit bucket key."
+      "notes": "The client address is taken from the connection unless a trusted-proxy list is configured: middleware.ClientIP returns RemoteAddr when loadTrustedProxyCIDRs is empty (internal/middleware/ratelimit.go:466). Where a proxy is configured and trusted, the forwarded chain is walked from the right to the first untrusted hop by lastRealIP, which is what keeps a client-supplied prefix out of the rate-limit bucket key."
     },
     {
       "standard": "OWASP ASVS",
@@ -5329,7 +5329,7 @@
         "TestOWASP_A06_2025_CredentialEndpointsRateLimitFailClosed",
         "TestNIST80053_AC_7_UnsuccessfulLogonAttemptsAreBounded"
       ],
-      "notes": "Cache loss degrades to a database-backed lockout rather than removing the control, and the credential limiters fail closed: RateLimit rejects with 503 when FailClosed is set and the distributed cache is unavailable (internal/middleware/ratelimit.go:285). The lockout itself is a persisted users.locked_until deadline that AuthService.Login re-reads on every attempt (internal/service/auth.go:872), so it is the database and not the cache that holds a locked account locked."
+      "notes": "Cache loss degrades to a database-backed lockout rather than removing the control, and the credential limiters fail closed: RateLimit rejects with 503 when FailClosed is set and the distributed cache is unavailable (internal/middleware/ratelimit.go:301). The lockout itself is a persisted users.locked_until deadline that AuthService.Login re-reads on every attempt (internal/service/auth.go:879), so it is the database and not the cache that holds a locked account locked."
     },
     {
       "standard": "OWASP ASVS",
@@ -5563,7 +5563,7 @@
         "TestNIST_NoCompositionRules",
         "TestNIST_NoForcedPasswordExpiration"
       ],
-      "notes": "Subscriber-chosen passwords, no composition rules, no periodic rotation. Section 3.1.1.1 requires a verifier to accept memorized secrets of at least 8 characters; the lowest floor any profile carries is devPasswordMinLengthFloor = 8 (internal/config/config.go:1029), and every other profile enforces 15. The evidence previously cited internal/config/config.go:466, a doc comment on an unrelated field."
+      "notes": "Subscriber-chosen passwords, no composition rules, no periodic rotation. Section 3.1.1.1 requires a verifier to accept memorized secrets of at least 8 characters; the lowest floor any profile carries is devPasswordMinLengthFloor = 8 (internal/config/config.go:1034), and every other profile enforces 15. The evidence previously cited internal/config/config.go:471, a doc comment on an unrelated field."
     },
     {
       "standard": "NIST SP 800-63B-4",
@@ -5585,7 +5585,7 @@
         "TestNIST_PasswordNoTruncation",
         "TestNIST_SaltLength"
       ],
-      "notes": "Met. Rev 4 raises the single-factor password floor to 15 characters, and 15 is now the enforced floor and not merely the shipped default: passwordMinLengthFloor (internal/config/config.go:1021) equals the default (:453), and a deployment configuring less is refused at startup (:616). The dev profile is no longer exempt from having a floor at all -- it has a lower one, devPasswordMinLengthFloor = 8 (internal/config/config.go:1029), which is itself the figure section 3.1.1.1 requires a verifier to accept, so no profile now accepts a four-character password. Salting, hashing with Argon2id, no truncation, Unicode acceptance and breach-corpus blocking are separately tested. This row was an accepted risk (CR-31) for exactly as long as the floor was 8: TestNIST63B4_3_1_1_2_TheEnforcedPasswordFloorIsWhatTheDocsSay reads both numbers out of config.go and fired on the merge that raised it."
+      "notes": "Met. Rev 4 raises the single-factor password floor to 15 characters, and 15 is now the enforced floor and not merely the shipped default: passwordMinLengthFloor (internal/config/config.go:1026) equals the default (:453), and a deployment configuring less is refused at startup (:616). The dev profile is no longer exempt from having a floor at all -- it has a lower one, devPasswordMinLengthFloor = 8 (internal/config/config.go:1034), which is itself the figure section 3.1.1.1 requires a verifier to accept, so no profile now accepts a four-character password. Salting, hashing with Argon2id, no truncation, Unicode acceptance and breach-corpus blocking are separately tested. This row was an accepted risk (CR-31) for exactly as long as the floor was 8: TestNIST63B4_3_1_1_2_TheEnforcedPasswordFloorIsWhatTheDocsSay reads both numbers out of config.go and fired on the merge that raised it."
     },
     {
       "standard": "NIST SP 800-63B-4",
@@ -5664,7 +5664,8 @@
       "tests": [
         "TestNIST_MFA_TOTPValidPeriod",
         "TestASVS_V2_8_4_TOTPSkewBound",
-        "TestNIST_MFA_TOTPWindowStrictness"
+        "TestNIST_MFA_TOTPWindowStrictness",
+        "TestNIST_MFA_TOTPSecretEncryption"
       ],
       "notes": "30-second period, bounded skew, single use, seed encrypted at rest."
     },
@@ -5830,7 +5831,7 @@
       "requirement": "Account Recovery",
       "status": "Met",
       "evidence": [
-        "internal/handler/password.go#if match, _ := vaultcrypto.VerifyPassword(newPassword, entry.PasswordHash, h.pepper); match {",
+        "internal/handler/password.go#consumed, err := h.cache.GetAndDelete(r.Context(), tokenKey)",
         "internal/service/recovery_retention.go"
       ],
       "tests": [
@@ -5979,7 +5980,7 @@
       "tests": [
         "TestASVS_V4_1_1_MutatingAdminRoutesDenyViewer"
       ],
-      "notes": "Account Management. The admin gateway is the only surface that manages accounts and it is a separate binary behind mutual TLS: Handler.ListUsers (internal/adminapi/handler.go:233), GetUser, LockUser, UnlockUser, BanUser, UnbanUser and DeleteUser cover enumeration, inspection, containment, sanction and removal, each one gated by an RBAC permission and each one writing an audit entry naming the acting admin."
+      "notes": "Account Management. The admin gateway is the only surface that manages accounts and it is a separate binary behind mutual TLS: Handler.ListUsers (internal/adminapi/handler.go:243), GetUser, LockUser, UnlockUser, BanUser, UnbanUser and DeleteUser cover enumeration, inspection, containment, sanction and removal, each one gated by an RBAC permission and each one writing an audit entry naming the acting admin."
     },
     {
       "standard": "NIST SP 800-53",
@@ -6056,7 +6057,7 @@
         "TestNIST80053_AC_12_ExplicitTerminationRevokesEveryFamily",
         "TestNIST80053_AC_12_InactivityTerminatesTheWholeFamily"
       ],
-      "notes": "Met, both halves. Explicit termination is complete: RevokeAllForUser and RevokeFamily reach every generation of every family, and each state change that invalidates the credential a session rests on calls one of them. The trigger conditions the control asks for are now two, and both terminate rather than merely refuse -- the absolute age bound and the inactivity bound, each revoking the whole family and recording an audit event naming the trigger (session_lifetime_exceeded, session_inactivity_exceeded). Termination is also visible in the concurrent-session cap: issuance clamps a refresh token's stored expires_at to the inactivity window, so a timed-out family stops being counted by CountActiveFamilies instead of holding a slot for the rest of VAULT_REFRESH_TOKEN_TTL. The mechanism is AuthService.enforceSessionInactivity (internal/service/auth.go:2551), called from the refresh path at internal/service/auth.go:1376 before the presented token is spent. It measures idleness from the presented refresh token's own created_at, which is the instant its family last rotated: a family only advances by rotating, the predecessor row is marked used before the successor is inserted, so the row a client presents is always its family's newest generation. No last_activity_at column was added, because that would be a second copy of a fact the row already carries -- repository.ActiveFamily.LastUsedAt already publishes the same value to the user -- and because stamping activity per request would turn the hottest read path in the service into a write. GetByTokenHash already selects created_at, so the check adds no query and no round trip."
+      "notes": "Met, both halves. Explicit termination is complete: RevokeAllForUser and RevokeFamily reach every generation of every family, and each state change that invalidates the credential a session rests on calls one of them. The trigger conditions the control asks for are now two, and both terminate rather than merely refuse -- the absolute age bound and the inactivity bound, each revoking the whole family and recording an audit event naming the trigger (session_lifetime_exceeded, session_inactivity_exceeded). Termination is also visible in the concurrent-session cap: issuance clamps a refresh token's stored expires_at to the inactivity window, so a timed-out family stops being counted by CountActiveFamilies instead of holding a slot for the rest of VAULT_REFRESH_TOKEN_TTL. The mechanism is AuthService.enforceSessionInactivity (internal/service/auth.go:2608), called from the refresh path at internal/service/auth.go:1386 before the presented token is spent. It measures idleness from the presented refresh token's own created_at, which is the instant its family last rotated: a family only advances by rotating, the predecessor row is marked used before the successor is inserted, so the row a client presents is always its family's newest generation. No last_activity_at column was added, because that would be a second copy of a fact the row already carries -- repository.ActiveFamily.LastUsedAt already publishes the same value to the user -- and because stamping activity per request would turn the hottest read path in the service into a write. GetByTokenHash already selects created_at, so the check adds no query and no round trip."
     },
     {
       "standard": "NIST SP 800-53",
@@ -6087,7 +6088,7 @@
       "tests": [
         "TestASVS_V16_2_1_EntriesCarryWhenWhereWhoWhat"
       ],
-      "notes": "Every audit record carries the content AU-3 enumerates, and the shape is the struct rather than a convention: model.AuditEntry (internal/model/model.go:446) declares what happened (EventType), when (Timestamp, RFC3339 UTC), the source (IP, UserAgent), the outcome and the subject or actor (UserID, ClientID, DeviceID), plus a metadata map for the event-specific detail. Logger.Log (internal/audit/audit.go:444) takes each of those as a separate parameter, so a caller cannot record an event without supplying them. This row previously carried an empty justification."
+      "notes": "Every audit record carries the content AU-3 enumerates, and the shape is the struct rather than a convention: model.AuditEntry (internal/model/model.go:455) declares what happened (EventType), when (Timestamp, RFC3339 UTC), the source (IP, UserAgent), the outcome and the subject or actor (UserID, ClientID, DeviceID), plus a metadata map for the event-specific detail. Logger.Log (internal/audit/audit.go:444) takes each of those as a separate parameter, so a caller cannot record an event without supplying them. This row previously carried an empty justification."
     },
     {
       "standard": "NIST SP 800-53",
@@ -6932,7 +6933,7 @@
         "TestRFC9700_2_1_1_PKCEOnAllAuthorizeURLs",
         "TestASVS_V10_4_6_EveryProviderSendsAnS256Challenge"
       ],
-      "notes": "PKCE is applied to every authorization-code flow, with S256 as the only challenge method (internal/handler/oauth.go:83). Also ASVS 5.0.0 V10.4.6."
+      "notes": "PKCE is applied to every authorization-code flow, with S256 as the only challenge method (internal/handler/oauth.go:85). Also ASVS 5.0.0 V10.4.6."
     },
     {
       "standard": "IETF RFC / OpenID Connect",
@@ -7074,7 +7075,7 @@
         "TestNIST_OAuth2_PKCE_S256",
         "TestASVS_V10_4_6_EveryProviderSendsAnS256Challenge"
       ],
-      "notes": "PKCE with S256. The authorize handler derives the challenge from a 32-byte random verifier through SHA256Base64URL (internal/handler/oauth.go:83); plain is not implemented, so there is no downgrade to refuse."
+      "notes": "PKCE with S256. The authorize handler derives the challenge from a 32-byte random verifier through SHA256Base64URL (internal/handler/oauth.go:85); plain is not implemented, so there is no downgrade to refuse."
     },
     {
       "standard": "IETF RFC / OpenID Connect",
@@ -7137,7 +7138,7 @@
       "tests": [
         "TestAPITop10_API1_2023_ObjectReadsAreScopedToTheCallerNotJustFiltered"
       ],
-      "notes": "Met: object reads are keyed by (id, owner), not filtered after lookup. The blob service derives a pseudonym from the caller's authenticated subject and every repository read passes it (internal/service/blob.go:142, GetByIDAndPseudonym), so an object id held by a second authenticated user is a miss rather than a read. The service-document store carries a second ownership axis and asserts it directly: internal/handler/servicedoc.go:105 refuses a token with no client id, and the comment above it explains that the scope check alone is sufficient only by accident. TestAPITop10_API1_2023_ObjectReadsAreScopedToTheCallerNotJustFiltered drives a real cross-user read."
+      "notes": "Met: object reads are keyed by (id, owner), not filtered after lookup. The blob service derives a pseudonym from the caller's authenticated subject and every repository read passes it (internal/service/blob.go:149, GetByIDAndPseudonym), so an object id held by a second authenticated user is a miss rather than a read. The service-document store carries a second ownership axis and asserts it directly: internal/handler/servicedoc.go:105 refuses a token with no client id, and the comment above it explains that the scope check alone is sufficient only by accident. TestAPITop10_API1_2023_ObjectReadsAreScopedToTheCallerNotJustFiltered drives a real cross-user read."
     },
     {
       "standard": "OWASP API Top 10",
@@ -7243,7 +7244,7 @@
       "tests": [
         "TestOWASP_API7_2023_AnOutboundCallCannotReachInsideTheDeployment"
       ],
-      "notes": "The inventory divides three ways. Four destinations are compiled-in https literals (SendGrid, the HIBP range API, and the Google, GitHub and Facebook endpoints), two are operator-configured (the SMTP relay and the OIDC issuer), and four are named by the issuer's own discovery document. Only the last four come from data, and they are what this control covers: internal/oauth2/oidc.go:177 holds them to the issuer's domain or the operator's list, and Policy.DialContext (internal/outbound/outbound.go:175) judges the addresses they resolve to. Policy.refuseAddress (internal/outbound/outbound.go:236) refuses link-local unconditionally -- 169.254.0.0/16 and fe80::/10, where cloud instance metadata answers -- and refuses loopback, RFC 1918, IPv6 unique-local and RFC 6598 unless VAULT_OUTBOUND_ALLOW_PRIVATE is set, which defaults on only in the dev profile. Because the check is at dial time, a redirect is judged on the same terms as the endpoint it came from. The chart's NetworkPolicy is the network-layer half and it is no longer the stricter one: charts/vault/templates/networkpolicy.yaml admits egress on 443 to any destination by default (networkPolicy.httpsEgress.enabled: true, cidrs: []), because the shipped policy previously left the HIBP breach check enabled in configuration and unreachable in fact. Narrowing it with httpsEgress.cidrs is available and is a defence in depth, not this row's control. Previously accepted risk CR-17, now retired."
+      "notes": "The inventory divides three ways. Four destinations are compiled-in https literals (SendGrid, the HIBP range API, and the Google, GitHub and Facebook endpoints), two are operator-configured (the SMTP relay and the OIDC issuer), and four are named by the issuer's own discovery document. Only the last four come from data, and they are what this control covers: internal/oauth2/oidc.go:177 holds them to the issuer's domain or the operator's list, and Policy.DialContext (internal/outbound/outbound.go:176) judges the addresses they resolve to. Policy.refuseAddress (internal/outbound/outbound.go:237) refuses link-local unconditionally -- 169.254.0.0/16 and fe80::/10, where cloud instance metadata answers -- and refuses loopback, RFC 1918, IPv6 unique-local and RFC 6598 unless VAULT_OUTBOUND_ALLOW_PRIVATE is set, which defaults on only in the dev profile. Because the check is at dial time, a redirect is judged on the same terms as the endpoint it came from. The chart's NetworkPolicy is the network-layer half and it is no longer the stricter one: charts/vault/templates/networkpolicy.yaml admits egress on 443 to any destination by default (networkPolicy.httpsEgress.enabled: true, cidrs: []), because the shipped policy previously left the HIBP breach check enabled in configuration and unreachable in fact. Narrowing it with httpsEgress.cidrs is available and is a defence in depth, not this row's control. Previously accepted risk CR-17, now retired."
     },
     {
       "standard": "OWASP API Top 10",
@@ -7400,7 +7401,7 @@
         "TestSSDF_800_218_ReleaseIntegrityMechanismsArePresent",
         "TestOWASP_A03_2025_WorkflowActionsArePinnedToCommitSHAs"
       ],
-      "notes": "Met: the Go toolchain is pinned to go.mod by every workflow rather than resolved at run time, and each security scanner is installed at an exact version (govulncheck v1.1.4, gosec v2.28.0), so a scan result is attributable to a known tool. Every third-party GitHub Action is pinned to a full commit SHA."
+      "notes": "Met: the Go toolchain is pinned to go.mod by every workflow rather than resolved at run time, and each security scanner is installed at an exact version (govulncheck v1.9.0, gosec v2.30.0), so a scan result is attributable to a known tool. Every third-party GitHub Action is pinned to a full commit SHA."
     },
     {
       "standard": "NIST SP 800-218",
@@ -8609,14 +8610,14 @@
     "CR-16": "Closed. A failed authorization decision now reaches the audit log: adminapi.RBACCheck writes an admin_authz_denied record on a permission denial. Asserted by TestASVS_V16_3_2_RBACDenialsAreAudited. Not to be confused with docs/security.md AR-16, which is a different and open risk.",
     "CR-19": "Closed. The login-outcome enumeration oracle: account_locked, the import-claim path, banned and disabled now all answer 401 invalid_credentials without a valid password. Asserted by TestASVS_V3_7_1_AccountLockoutPreventsEnumeration.",
     "CR-27": "Closed. Both Content-Security-Policy strings now declare object-src 'none' and base-uri 'none' (internal/middleware/security_headers.go:18 and :19), which is the minimum ASVS V3.4.3 names. Asserted by TestASVS_V3_4_3_TheCSPMatchesWhatTheRegisterClaims, which was written to fail on closure and did.",
-    "CR-31": "Closed. The 15-character password minimum is now the enforced floor and not only the shipped default: passwordMinLengthFloor (internal/config/config.go:1021) is 15 and a non-dev profile refuses to start below it (:622). The dev profile is no longer exempt from having a floor -- it carries a lower one, devPasswordMinLengthFloor = 8 (:812), which is itself the figure SP 800-63B-4 section 3.1.1.1 requires a verifier to accept. While this risk was open the register, docs/COMPLIANCE.md and README.md all said 15 was 'the minimum vault42 has enforced since 0.4'; it was the default and the floor was 8, and the row was downgraded to an accepted risk rather than the claim being softened. Asserted by TestNIST63B4_3_1_1_2_TheEnforcedPasswordFloorIsWhatTheDocsSay, which reads both numbers out of config.go and fired on the merge that raised the floor.",
+    "CR-31": "Closed. The 15-character password minimum is now the enforced floor and not only the shipped default: passwordMinLengthFloor (internal/config/config.go:1026) is 15 and a non-dev profile refuses to start below it (:622). The dev profile is no longer exempt from having a floor -- it carries a lower one, devPasswordMinLengthFloor = 8 (:812), which is itself the figure SP 800-63B-4 section 3.1.1.1 requires a verifier to accept. While this risk was open the register, docs/COMPLIANCE.md and README.md all said 15 was 'the minimum vault42 has enforced since 0.4'; it was the default and the floor was 8, and the row was downgraded to an accepted risk rather than the claim being softened. Asserted by TestNIST63B4_3_1_1_2_TheEnforcedPasswordFloorIsWhatTheDocsSay, which reads both numbers out of config.go and fired on the merge that raised the floor.",
     "CR-32": "Closed. .github/dependabot.yml configures automated dependency updates. While this risk was open the reasoning was that a scheduled scanner reports a vulnerable dependency and does not raise the pull request that fixes it, so nightly govulncheck and Trivy could not stand in for an update tool. Asserted by TestSSDF_800_218_DependencyUpdateAutomationIsAutomated.",
-    "CR-25": "Closed, both halves. DPoP: cnf.jkt is set at issuance on the access, rotated and challenge paths (internal/service/token.go:276, :278) and enforced by a constant-time thumbprint comparison (internal/middleware/dpop.go:110); the attack suite's tripwire was inverted so it now fails if the binding is dropped. Memory zeroing: the decrypted blob plaintext and label are wiped (internal/service/blob.go:372, :399, :441), which was the remaining residual after the keystore PEM was found already wiped. Refresh tokens are still not bound and there is no DPoP-Nonce; both are recorded in the requirement row rather than carried as a risk, because neither is a gap against the claim now made. What keeps it closed: TestRFC9700_4_10_1_SenderConstrainedDPoP holds the binding, and TestBlobServiceZeroesEveryDecryptedBuffer holds the wipe.",
+    "CR-25": "Closed, both halves. DPoP: cnf.jkt is set at issuance on the access, rotated and challenge paths (internal/service/token.go:276, :278) and enforced by a constant-time thumbprint comparison (internal/middleware/dpop.go:110); the attack suite's tripwire was inverted so it now fails if the binding is dropped. Memory zeroing: the decrypted blob plaintext and label are wiped (internal/service/blob.go:392, :419, :461), which was the remaining residual after the keystore PEM was found already wiped. Refresh tokens are still not bound and there is no DPoP-Nonce; both are recorded in the requirement row rather than carried as a risk, because neither is a gap against the claim now made. What keeps it closed: TestRFC9700_4_10_1_SenderConstrainedDPoP holds the binding, and TestBlobServiceZeroesEveryDecryptedBuffer holds the wipe.",
     "CR-33": "Closed. adminGateway.hostNetwork now defaults to false, so a default render takes no host namespace and the chart meets the restricted profile without an exemption. While the risk was open the argument was that hostNetwork was load-bearing for LocalOnly, which requires the node's loopback; an operator who still wants that posture opts in, on a namespace whose policy permits it, and the chart says so at the point of choice. What keeps it closed: TestK8sPSS_Restricted_NoWorkloadTakesAHostNamespaceOrPrivilege fails on a default render that takes a host namespace, and TestK8sPSS_Restricted_ThereAreNoDeviationsLeft fails if an exemption is reintroduced.",
-    "CR-23": "Closed. internal/email/smtp.go:155 replaced net/smtp.SendMail with an explicit conversation: STARTTLS when the server advertises it, ErrSMTPNoSTARTTLS when it does not, and tls.VersionTLS12 rather than the Go default. The opt-out, VAULT_SMTP_ALLOW_PLAINTEXT, is refused outside the dev profile unless the SMTP host is loopback (internal/config/config.go:729). ASVS V12.3.1 did not become Met, because the SMTP relay was never the only unencrypted outbound link: the Redis cache connection has no TLS option at all, which the row had not recorded. That is now CR-34. What keeps it closed: TestSendRefusesAServerThatDoesNotOfferSTARTTLS and TestSendUpgradesWheneverSTARTTLSIsAdvertised drive a fake relay through both branches, and TestASVS_V12_2_1_PlaintextRequiresAnExplicitOverride holds the config-side refusal.",
+    "CR-23": "Closed. internal/email/smtp.go:155 replaced net/smtp.SendMail with an explicit conversation: STARTTLS when the server advertises it, ErrSMTPNoSTARTTLS when it does not, and tls.VersionTLS12 rather than the Go default. The opt-out, VAULT_SMTP_ALLOW_PLAINTEXT, is refused outside the dev profile unless the SMTP host is loopback (internal/config/config.go:734). ASVS V12.3.1 did not become Met, because the SMTP relay was never the only unencrypted outbound link: the Redis cache connection has no TLS option at all, which the row had not recorded. That is now CR-34. What keeps it closed: TestSendRefusesAServerThatDoesNotOfferSTARTTLS and TestSendUpgradesWheneverSTARTTLSIsAdvertised drive a fake relay through both branches, and TestASVS_V12_2_1_PlaintextRequiresAnExplicitOverride holds the config-side refusal.",
     "CR-21": "Closed, both rows. VaultClaims carries acr, amr and auth_time, and AALForMethods has non-test callers on every user-authenticating issuance path: the password login and the MFA completion through internal/service/auth.go, and the OAuth callback through internal/handler/oauth.go. ASVS V6.8.4 is Met on the requirement's fallback clause -- a provider assertion is assumed to be the minimum strength mechanism and never counts as a second factor -- and V10.3.4 is Met on middleware.Confirmed, which checks authentication recentness against the jti of the presented access token. Asserted by TestASVS_V6_8_4_FederatedLoginAssumesTheMinimumAuthenticationStrength and TestASVS_V10_3_4_RecentnessIsVerifiedAgainstThePresentedAccessToken. The trap this risk recorded was avoided rather than hit: MFAStatus.Methods is not what reaches AALForMethods, because MFACompletion carries the first factor across on the challenge token and its methods() concatenates that with the second.",
-    "CR-17": "Closed, both rows. The four endpoints an OIDC discovery document supplies were the whole of vault42's server-side request forgery surface and had only a protocol check. Policy.CheckDerived (internal/outbound/outbound.go:122) now holds them to the issuer's own domain, a loopback destination, or a host the operator named in VAULT_OUTBOUND_ALLOWED_HOSTS, applied at internal/oauth2/oidc.go:174 before the document is cached; Policy.DialContext (internal/outbound/outbound.go:175) judges the addresses those hosts resolve to and connects to the address it judged, which is what covers DNS rebinding and a redirect that never passed through the endpoint check. ASVS V1.3.6 is Met on the destination allowlist and OWASP API7:2023 on what it protects, asserted by TestASVS_V1_3_6_DiscoverySuppliedDestinationsAreCheckedAgainstAnAllowlist and TestOWASP_API7_2023_AnOutboundCallCannotReachInsideTheDeployment. Two things this risk recorded did not survive the closure. Its compensating control claimed the chart admitted no egress to 443 at all; d124a06 opened 443 to any destination by default so the HIBP breach check would stop failing open silently, so the network-layer half is now the weaker one and the application-layer check is what carries these rows. And its cost-of-closing named a registrable-domain constraint; the shipped rule is the stricter same-or-subdomain test, which needs no public suffix list and no new dependency, at the price of an operator list entry for a provider whose endpoints legitimately span domains -- accounts.google.com serving its keys from www.googleapis.com is the case that costs one.",
-    "CR-26": "Closed, all three rows. attachmentDisposition (internal/handler/blob.go:434) sets Content-Disposition: attachment with a server-chosen filename on both download paths (internal/handler/blob.go:221 and :315), and docs/api.md gained the 'How stored objects are made safe to download' section V5.1.1's second clause asks for. ASVS V3.2.1 is Met on the disposition type, V5.4.1 on the filename parameter and V5.1.1 on the documentation, each with its own test rather than one cited three times, because the three requirements turn on three different halves of the same change. The filename is contentDispositionFilename's reduction of the blob's own reference rather than the reference itself: the estimate in this risk's cost-of-closing was 'one header on each of the two download paths', and it was one line short, because DownloadNamed reads its name straight out of the route and never runs validRefName, so the header could not borrow the upload path's charset guarantee. What keeps it closed: TestASVS_V3_2_1_ABlobDownloadCarriesTheAttachmentDispositionType, TestASVS_V5_4_1_ABlobDownloadSpecifiesAFilenameChosenByTheServer and TestASVS_V5_1_1_TheDocumentationSaysHowStoredObjectsAreMadeSafeToDownload, one per row rather than one cited three times, for the reason above.",
+    "CR-17": "Closed, both rows. The four endpoints an OIDC discovery document supplies were the whole of vault42's server-side request forgery surface and had only a protocol check. Policy.CheckDerived (internal/outbound/outbound.go:122) now holds them to the issuer's own domain, a loopback destination, or a host the operator named in VAULT_OUTBOUND_ALLOWED_HOSTS, applied at internal/oauth2/oidc.go:174 before the document is cached; Policy.DialContext (internal/outbound/outbound.go:176) judges the addresses those hosts resolve to and connects to the address it judged, which is what covers DNS rebinding and a redirect that never passed through the endpoint check. ASVS V1.3.6 is Met on the destination allowlist and OWASP API7:2023 on what it protects, asserted by TestASVS_V1_3_6_DiscoverySuppliedDestinationsAreCheckedAgainstAnAllowlist and TestOWASP_API7_2023_AnOutboundCallCannotReachInsideTheDeployment. Two things this risk recorded did not survive the closure. Its compensating control claimed the chart admitted no egress to 443 at all; d124a06 opened 443 to any destination by default so the HIBP breach check would stop failing open silently, so the network-layer half is now the weaker one and the application-layer check is what carries these rows. And its cost-of-closing named a registrable-domain constraint; the shipped rule is the stricter same-or-subdomain test, which needs no public suffix list and no new dependency, at the price of an operator list entry for a provider whose endpoints legitimately span domains -- accounts.google.com serving its keys from www.googleapis.com is the case that costs one.",
+    "CR-26": "Closed, all three rows. attachmentDisposition (internal/handler/blob.go:436) sets Content-Disposition: attachment with a server-chosen filename on both download paths (internal/handler/blob.go:221 and :315), and docs/api.md gained the 'How stored objects are made safe to download' section V5.1.1's second clause asks for. ASVS V3.2.1 is Met on the disposition type, V5.4.1 on the filename parameter and V5.1.1 on the documentation, each with its own test rather than one cited three times, because the three requirements turn on three different halves of the same change. The filename is contentDispositionFilename's reduction of the blob's own reference rather than the reference itself: the estimate in this risk's cost-of-closing was 'one header on each of the two download paths', and it was one line short, because DownloadNamed reads its name straight out of the route and never runs validRefName, so the header could not borrow the upload path's charset guarantee. What keeps it closed: TestASVS_V3_2_1_ABlobDownloadCarriesTheAttachmentDispositionType, TestASVS_V5_4_1_ABlobDownloadSpecifiesAFilenameChosenByTheServer and TestASVS_V5_1_1_TheDocumentationSaysHowStoredObjectsAreMadeSafeToDownload, one per row rather than one cited three times, for the reason above.",
     "CR-15": "Closed by the detection and alerting work. internal/alert keeps windowed counts per subject and per masked source network and raises one alert per rule crossing, with a cooldown, a bounded key space and a saturation report; cmd/vault/main.go installs it on every profile with alert.LogSink, and tests/spec fails the build if that install moves inside a branch. risk_score stopped being a per-call-site literal: audit.Severity keys one scale by event class, Logger.Log no longer takes a score, and repository.AuditFilter.MinRiskScore emits a risk_score >= predicate reachable as min_risk_score on GET /admin/audit. AU-6, A09:2025 and GDPR Arts. 33/34 are Met with tests naming what each requires. CR-24, which shares a prerequisite -- a destination outside the application's own database -- did NOT close: nothing here ships audit records off-box or makes tampering detectable at read time, and V16.4.3, AU-9 and Art. 5(2) stay Accepted Risk. What keeps it closed: TestNIST80053_AU_6_ACorrelatedRunRaisesOneAlertAndAQuietOneRaisesNone for the windowing and the cooldown, TestOWASP_A09_2025_TheAlertSinkIsInstalledOutsideTheHoneypotProfile for the install, and TestOWASP_A09_2025_RiskScoreIsReadAndNotMerelyWritten for the score being a filter rather than a field.",
     "CR-34": "Closed. The cache link can be encrypted: REDIS_TLS, REDIS_TLS_CA_FILE and REDIS_TLS_SERVER_NAME reach internal/cache/redis.go:55 and the dial path at internal/redis/pool.go, and all three are settable from the chart. The risk was accurate about the defect -- a TLS branch nothing could reach -- and wrong in both directions about the cost of closing it. It said internal/redis would not change, and it had to, because the dial passed no RootCAs and the distroless runtime carries public roots only, so no in-cluster issuer would have verified. It said the obstacle was a Redis that could terminate TLS, and redis:7-alpine already can; the obstacle was certificate issuance and the probe arguments, which is why the bundled development Redis is deliberately left plaintext rather than half-converted. Its compensating control also credited a NetworkPolicy protecting a workload the chart does not deploy by default. What keeps it closed: TestASVS_V12_3_1_TheCacheLinkCanBeEncrypted for the wiring, and TestPool_TLSDialCompletesAVerifiedHandshakeAndHidesTheAUTHPassword, TestPool_TLSAgainstAPlaintextServerFailsRatherThanDowngrading, TestPool_TLSWithoutTheIssuingCAIsRefused and TestPool_TLSDialHonorsContextCancellation for the behaviour."
   }

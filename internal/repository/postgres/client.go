@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/internal/repository"
 )
 
 // ClientRepo implements repository.ClientRepository using PostgreSQL.
@@ -112,9 +113,12 @@ func (r *ClientRepo) Update(ctx context.Context, client *model.Client) error {
 
 // Deactivate marks a client as inactive, preventing further authentication.
 func (r *ClientRepo) Deactivate(ctx context.Context, id string) error {
-	_, err := r.db.Pool.Exec(ctx, `UPDATE auth.clients SET active = FALSE, updated_at = NOW() WHERE id = $1`, id)
+	tag, err := r.db.Pool.Exec(ctx, `UPDATE auth.clients SET active = FALSE, updated_at = NOW() WHERE id = $1`, id)
 	if err != nil {
 		return fmt.Errorf("deactivate client: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return repository.ErrClientNotFound
 	}
 	return nil
 }

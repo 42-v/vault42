@@ -315,6 +315,9 @@ func (s *AuthService) SetLoginCountryRepo(r repository.LoginCountryRepository) {
 // account-lock notice.
 const newLocationNotifyWindow = 24 * time.Hour
 
+// deferredAuthJobTimeout bounds the work a login queues behind its response.
+const deferredAuthJobTimeout = 30 * time.Second
+
 // notifyNewCountry records the country a successful login came from and, when it
 // is a NEW country for a user who already had at least one recorded country,
 // sends a throttled out-of-band notice. Country granularity only: the raw IP is
@@ -329,7 +332,10 @@ const newLocationNotifyWindow = 24 * time.Hour
 // A first-ever login (the user had no recorded country) seeds the set silently:
 // the very first place someone logs in from is not a location change, so it must
 // not fire a notice.
-func (s *AuthService) notifyNewCountry(userID, emailAddr, ip, app string) {
+//
+// ctx is the job's, so a shutdown cancels this instead of waiting out a stuck database or
+// mail server. The timeout is for the ordinary case: nothing is waiting on this answer.
+func (s *AuthService) notifyNewCountry(ctx context.Context, userID, emailAddr, ip, app string) {
 	if s.ipIntel == nil || s.loginCountries == nil {
 		return
 	}
@@ -339,7 +345,8 @@ func (s *AuthService) notifyNewCountry(userID, emailAddr, ip, app string) {
 		// there is nothing to compare or notify about.
 		return
 	}
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(ctx, deferredAuthJobTimeout)
+	defer cancel()
 	wasNew, hadAny, err := s.loginCountries.UpsertAndWasNew(ctx, userID, cc)
 	if err != nil {
 		log.Printf("auth: login-country upsert failed for %s: %v", userID, err)
@@ -1063,7 +1070,7 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput, ip, ua string
 			}, nil
 		} else if s.mfaSvc.IsRequired() {
 			// No MFA methods configured but MFA is required — email OTP fallback
-			deferwork.Go(func(context.Context) { s.sendEmailOTP(user.ID, user.Email, app) })
+			deferwork.Go(func(ctx context.Context) { s.sendEmailOTP(ctx, user.ID, user.Email, app) })
 			challengePair, err := s.tokenSvc.IssueChallengeToken(ctx, user.ID, fp, MethodPassword)
 			if err != nil {
 				return nil, fmt.Errorf("issue 2FA challenge: %w", err)
@@ -1124,7 +1131,7 @@ func (s *AuthService) Login(ctx context.Context, input LoginInput, ip, ua string
 
 	// New-location notice (AR-18): out of band, country granularity only, so it
 	// never blocks or fails the login.
-	deferwork.Go(func(context.Context) { s.notifyNewCountry(user.ID, user.Email, ip, app) })
+	deferwork.Go(func(ctx context.Context) { s.notifyNewCountry(ctx, user.ID, user.Email, ip, app) })
 
 	return &LoginResult{
 		AccessToken:  pair.AccessToken,
@@ -1273,16 +1280,19 @@ func (s *AuthService) trapLogin(ctx context.Context, input LoginInput, email, ip
 // asked for. The two lifetimes are days apart and arrive in a Set-Cookie header,
 // so a remember_me login that comes back with the short cookie is read off one
 // response.
+//
+// Built the way a real one is, as an instant and then the time until it, through
+// the same two clamps. Stating the TTL directly left the inactivity clamp out, and
+// even with it in was exact where a real login has lost a truncated second.
 func (s *AuthService) trapCookieMaxAge(rememberMe bool) int {
 	ttl := s.tokenSvc.refreshTokenTTL
 	if rememberMe {
 		ttl = s.tokenSvc.rememberMeTTL
 	}
-	// The same clamp IssueTokenPair applies to a new family.
-	if bound := s.tokenSvc.MaxSessionLifetime(); bound > 0 && bound < ttl {
-		ttl = bound
-	}
-	return int(ttl.Seconds())
+	now := time.Now()
+	exp := clampExpiry(now.Add(ttl), sessionDeadline(now, s.tokenSvc.MaxSessionLifetime()))
+	exp = clampExpiry(exp, sessionDeadline(now, s.tokenSvc.InactivityTimeout()))
+	return int(time.Until(exp).Seconds())
 }
 
 // recordLoginFailure applies the bookkeeping every rejected login shares: the DB
@@ -1412,7 +1422,7 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, ip, ua string, 
 	fpInput.UserAgent = ua
 	fp := vaultcrypto.ComputeFingerprint(fpInput)
 	if stored.FingerprintHash != "" && !vaultcrypto.CompareFingerprints(stored.FingerprintHash, fp) {
-		s.tokens.RevokeFamily(ctx, stored.FamilyID)                                                   // #nosec G104 -- best-effort revocation; returning ErrTokenInvalid regardless
+		s.revokeFamilyOnRefusal(ctx, stored.FamilyID, "fingerprint_anomaly")
 		s.auditLog.Log(ctx, audit.FingerprintAnomaly, stored.UserID, stored.ClientID, ip, ua, fp, "", // #nosec G104 -- audit is best-effort, never blocks auth flow
 			map[string]interface{}{"expected": stored.FingerprintHash})
 		return nil, ErrTokenInvalid
@@ -1507,7 +1517,7 @@ func (s *AuthService) containRefreshReuse(ctx context.Context, stored *model.Ref
 	revokeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), replayRevokeTimeout)
 	defer cancel()
 
-	revoked := s.tokens.RevokeFamily(revokeCtx, stored.FamilyID) == nil
+	revoked := s.revokeFamilyOnRefusal(revokeCtx, stored.FamilyID, reason)
 	if s.metrics != nil {
 		s.metrics.RecordRefreshTokenReplayed()
 	}
@@ -1516,6 +1526,26 @@ func (s *AuthService) containRefreshReuse(ctx context.Context, stored *model.Ref
 			"reason": reason, "family_id": stored.FamilyID,
 			"family_revoked": revoked,
 		})
+}
+
+// revokeFamilyOnRefusal revokes the family behind a refused rotation and reports
+// a revocation the store did not perform.
+//
+// Every caller refuses the request whatever this returns. What a failure changes
+// is that the family stays live, so a sibling token from it keeps rotating, and
+// the error used to be discarded at each call site with nothing written
+// anywhere. The log line names the family and the refusal, never a token; the
+// counter is what a deployment can alert on without reading logs.
+func (s *AuthService) revokeFamilyOnRefusal(ctx context.Context, familyID, refusal string) bool {
+	err := s.tokens.RevokeFamily(ctx, familyID)
+	if err == nil {
+		return true
+	}
+	log.Printf("auth: refresh family %s not revoked after %s: %v", familyID, refusal, err)
+	if s.metrics != nil {
+		s.metrics.RecordRefreshFamilyRevokeFailed()
+	}
+	return false
 }
 
 // accountStillHoldsSessions re-reads the account behind a rotation and returns
@@ -1547,7 +1577,7 @@ func (s *AuthService) accountStillHoldsSessions(ctx context.Context, stored *mod
 		return user, nil
 	}
 
-	s.tokens.RevokeFamily(ctx, stored.FamilyID) // #nosec G104 -- best-effort; reject regardless
+	s.revokeFamilyOnRefusal(ctx, stored.FamilyID, "account_state")
 	switch {
 	case user != nil && user.Banned:
 		return nil, ErrAccountBanned
@@ -1660,7 +1690,7 @@ func (s *AuthService) issueRotatedPair(ctx context.Context, stored *model.Refres
 	ctx = dpop.WithThumbprint(ctx, stored.DPoPJKT)
 	pair, err := s.tokenSvc.IssueRotatedPair(
 		ctx, stored.UserID, roles, []string{"read", "write"},
-		stored.ClientID, fp, stored.FamilyID, familyOrigin,
+		stored.ClientID, fp, stored.FamilyID, familyOrigin, stored.FamilyAuthTime,
 	)
 	if err != nil {
 		return nil, err
@@ -1674,7 +1704,7 @@ func (s *AuthService) issueRotatedPair(ctx context.Context, stored *model.Refres
 		ID: newID, UserID: stored.UserID, ClientID: stored.ClientID,
 		TokenHash: vaultcrypto.SHA256Hex(pair.RefreshToken), FamilyID: stored.FamilyID,
 		DeviceID: stored.DeviceID, FingerprintHash: fp, DPoPJKT: stored.DPoPJKT,
-		ExpiresAt: pair.RefreshExpAt, CreatedAt: time.Now(),
+		FamilyAuthTime: stored.FamilyAuthTime, ExpiresAt: pair.RefreshExpAt, CreatedAt: time.Now(),
 	}); err != nil {
 		// Still a token_revoke, and deliberately not audit.RefreshTokenReplayed.
 		// The two reuse-detection arms in Refresh have a token in front of them
@@ -1691,9 +1721,15 @@ func (s *AuthService) issueRotatedPair(ctx context.Context, stored *model.Refres
 		// claim a replay it cannot demonstrate. Filing a logout race as the
 		// critical class would page an operator for a second browser tab.
 		if errors.Is(err, repository.ErrFamilyRevoked) {
-			s.tokens.RevokeFamily(ctx, stored.FamilyID)                                            // #nosec G104 -- best-effort revocation; returning ErrReplayDetected regardless
+			// family_revoked is the key containRefreshReuse writes on its row, for
+			// the same reason: a family that stayed live is a different incident
+			// from one that was burned, and the row is the only record of which.
+			revoked := s.revokeFamilyOnRefusal(ctx, stored.FamilyID, "family_revoked_during_rotation")
 			s.auditLog.Log(ctx, audit.TokenRevoke, stored.UserID, stored.ClientID, ip, ua, "", "", // #nosec G104 -- audit is best-effort, never blocks auth flow
-				map[string]interface{}{"reason": "family_revoked_during_rotation", "family_id": stored.FamilyID})
+				map[string]interface{}{
+					"reason": "family_revoked_during_rotation", "family_id": stored.FamilyID,
+					"family_revoked": revoked,
+				})
 			return nil, ErrReplayDetected
 		}
 		return nil, err
@@ -1761,13 +1797,6 @@ func (s *AuthService) CompleteMFALogin(ctx context.Context, userID, fingerprint,
 	// The account-wide counter is left to expire: it exists to see the other
 	// sources still guessing, and one success must not erase them.
 	s.clearLockout(ctx, userID, ip)
-	// Enforce session count limit (new family only)
-	if err := s.checkSessionLimit(ctx, userID); err != nil {
-		return nil, err
-	}
-
-	// Find or create device (non-critical — log but don't fail)
-	deviceID := s.findOrCreateDevice(ctx, userID, fingerprint, ip, ua)
 
 	// Issue tokens — same per-user roles flow as the password login
 	// path; 2FA verify shares the post-auth shape.
@@ -1805,6 +1834,18 @@ func (s *AuthService) CompleteMFALogin(ctx context.Context, userID, fingerprint,
 		return nil, ErrAccountLocked
 	}
 
+	// Below the gate, not above it. A device row holds an IP and a User-Agent, so
+	// writing it first put personal data back onto an account erasure had just
+	// scrubbed, for a completion that was then refused.
+	//
+	// Enforce session count limit (new family only)
+	if err := s.checkSessionLimit(ctx, userID); err != nil {
+		return nil, err
+	}
+
+	// Find or create device (non-critical — log but don't fail)
+	deviceID := s.findOrCreateDevice(ctx, userID, fingerprint, ip, ua)
+
 	mfaRoles := s.effectiveRoles(ctx, mfaUser.Roles)
 	pair, err := s.tokenSvc.IssueTokenPairWithAuth(
 		ctx, userID, mfaRoles, []string{"read", "write"},
@@ -1836,7 +1877,7 @@ func (s *AuthService) CompleteMFALogin(ctx context.Context, userID, fingerprint,
 	// single-step one. Out of band, country granularity only. mfaUser is the
 	// re-read account resolved above (non-nil past the account-state gate).
 	app := vaultemail.AppFromContext(ctx)
-	deferwork.Go(func(context.Context) { s.notifyNewCountry(userID, mfaUser.Email, ip, app) })
+	deferwork.Go(func(ctx context.Context) { s.notifyNewCountry(ctx, userID, mfaUser.Email, ip, app) })
 
 	return &LoginResult{
 		AccessToken:  pair.AccessToken,
@@ -1852,9 +1893,17 @@ func (s *AuthService) SendEmailOTP(ctx context.Context, userID, emailAddr string
 	return s.doSendEmailOTP(ctx, userID, emailAddr, vaultemail.AppFromContext(ctx))
 }
 
+// QueueEmailOTP sends the emailed code off the request path, for a login that reaches
+// the fallback outside Login: the OAuth callback answers with a redirect, and SMTP
+// latency there would be timeable the same way it would be here.
+func (s *AuthService) QueueEmailOTP(userID, emailAddr, app string) {
+	deferwork.Go(func(ctx context.Context) { s.sendEmailOTP(ctx, userID, emailAddr, app) })
+}
+
 // sendEmailOTP is the fire-and-forget version called from the login flow goroutine.
-func (s *AuthService) sendEmailOTP(userID, emailAddr, app string) {
-	ctx := context.Background()
+func (s *AuthService) sendEmailOTP(ctx context.Context, userID, emailAddr, app string) {
+	ctx, cancel := context.WithTimeout(ctx, deferredAuthJobTimeout)
+	defer cancel()
 	if err := s.doSendEmailOTP(ctx, userID, emailAddr, app); err != nil {
 		log.Printf("auth: failed to send email OTP to %s: %v", userID, err)
 	}
@@ -2030,7 +2079,12 @@ func accountLockoutKey(userID string) string {
 // fleet, the rollout would have zeroed every live per-source counter at once and
 // handed every in-flight attacker a fresh five guesses — the same objection that
 // rules out renaming accountLockoutKey, and it applies here too.
+//
+// The source is httputil.LimiterIP's bucket rather than the address, because one
+// /64 is one subscriber: on the full address the per-source counter never tripped
+// for a client that changed its interface identifier between guesses.
 func sourceLockoutKey(userID, ip string, generation int) string {
+	ip = httputil.LimiterIP(ip)
 	if generation == 0 {
 		return fmt.Sprintf("lockout:%s|%s", userID, ip)
 	}
@@ -2336,48 +2390,50 @@ func (s *AuthService) isIPLocked(ctx context.Context, ip string) bool {
 	if ip == "" {
 		return false
 	}
-	if s.cache == nil {
-		if s.rateLimits != nil {
-			window := time.Now().Truncate(lockoutDuration)
-			count, err := s.rateLimits.Get(ctx, "lockout_ip:"+ip, window)
-			if err != nil {
-				log.Printf("auth: IP lockout DB fallback failed for %s: %v", httputil.ObfuscatedIP(ip), err)
-				return false
-			}
-			return count >= ipLockoutThreshold
+	key := ipLockoutKey(ip)
+	if s.cache != nil {
+		if n, ok := s.cachedCount(ctx, key); ok {
+			return n >= ipLockoutThreshold
 		}
-		log.Printf("auth: WARNING: IP lockout check unavailable (cache nil)")
+	}
+	if s.rateLimits == nil {
+		log.Printf("auth: WARNING: IP lockout check unavailable (no cache, no rate-limit repository)")
 		return false
 	}
-	key := "lockout_ip:" + ip
-	val, err := s.cache.Get(ctx, key)
-	if err != nil || val == "" {
+	count, err := s.rateLimits.Get(ctx, key, time.Now().Truncate(lockoutDuration))
+	if err != nil {
+		log.Printf("auth: IP lockout DB fallback failed for %s: %v", httputil.ObfuscatedIP(ip), err)
 		return false
 	}
-	var n int
-	fmt.Sscanf(val, "%d", &n) // #nosec G104 -- parse failure returns 0, which means not locked
-	return n >= ipLockoutThreshold
+	return count >= ipLockoutThreshold
 }
 
-// recordFailedIP increments the IP-based lockout counter.
-// Falls back to the rate limit repository when cache is unavailable.
+// ipLockoutKey is the counter behind the per-source lockout, shared by the cache
+// and the database fallback so a failure of one does not start the count over
+// under a different name.
+func ipLockoutKey(ip string) string {
+	return "lockout_ip:" + httputil.LimiterIP(ip)
+}
+
+// recordFailedIP increments the IP-based lockout counter. It falls back to the
+// rate limit repository when the cache is unavailable or the increment fails.
 func (s *AuthService) recordFailedIP(ctx context.Context, ip string) {
 	if ip == "" {
 		return
 	}
-	if s.cache == nil {
-		if s.rateLimits != nil {
-			window := time.Now().Truncate(lockoutDuration)
-			if _, err := s.rateLimits.Increment(ctx, "lockout_ip:"+ip, window); err != nil {
-				log.Printf("auth: IP lockout DB fallback increment failed for %s: %v", httputil.ObfuscatedIP(ip), err)
-			}
+	key := ipLockoutKey(ip)
+	if s.cache != nil {
+		if _, err := s.cache.Increment(ctx, key, lockoutDuration); err == nil {
 			return
 		}
-		log.Printf("auth: WARNING: IP lockout unavailable (cache nil), brute-force protection degraded for IP %s", httputil.ObfuscatedIP(ip))
+	}
+	if s.rateLimits == nil {
+		log.Printf("auth: WARNING: IP lockout unavailable, brute-force protection degraded for IP %s", httputil.ObfuscatedIP(ip))
 		return
 	}
-	key := "lockout_ip:" + ip
-	s.cache.Increment(ctx, key, lockoutDuration) // #nosec G104 -- best-effort IP lockout counter
+	if _, err := s.rateLimits.Increment(ctx, key, time.Now().Truncate(lockoutDuration)); err != nil {
+		log.Printf("auth: IP lockout DB fallback increment failed for %s: %v", httputil.ObfuscatedIP(ip), err)
+	}
 }
 
 // CheckSessionLimit applies the concurrent-session-family cap on behalf of a
@@ -2411,7 +2467,8 @@ func (s *AuthService) CheckSessionLimit(ctx context.Context, userID string) erro
 //
 // The origin is looked up whether or not a bound is configured, because it is
 // two things at once: the instant the bound is measured from, and the
-// authentication instant a rotation puts in auth_time (see IssueRotatedPair).
+// authentication instant a rotation puts in auth_time unless the family stored
+// an earlier one (see IssueRotatedPair).
 // Only the REFUSALS are gated on maxLifetime. Short-circuiting the whole
 // function when the bound was off meant a documented, supported setting
 // (VAULT_MAX_SESSION_LIFETIME=0) silently dropped auth_time from every token
@@ -2452,7 +2509,7 @@ func (s *AuthService) enforceSessionLifetime(ctx context.Context, stored *model.
 	}
 
 	if bounded && !time.Now().Before(origin.Add(maxLifetime)) {
-		s.tokens.RevokeFamily(ctx, stored.FamilyID)                                            // #nosec G104 -- best-effort revocation; rejecting regardless
+		s.revokeFamilyOnRefusal(ctx, stored.FamilyID, "session_lifetime_exceeded")
 		s.auditLog.Log(ctx, audit.TokenRevoke, stored.UserID, stored.ClientID, ip, ua, "", "", // #nosec G104 -- audit is best-effort, never blocks auth flow
 			map[string]interface{}{
 				"reason":    "session_lifetime_exceeded",
@@ -2526,7 +2583,7 @@ func (s *AuthService) enforceSessionInactivity(ctx context.Context, stored *mode
 	}
 
 	if !time.Now().Before(stored.CreatedAt.Add(idleTimeout)) {
-		s.tokens.RevokeFamily(ctx, stored.FamilyID)                                            // #nosec G104 -- best-effort revocation; rejecting regardless
+		s.revokeFamilyOnRefusal(ctx, stored.FamilyID, "session_inactivity_exceeded")
 		s.auditLog.Log(ctx, audit.TokenRevoke, stored.UserID, stored.ClientID, ip, ua, "", "", // #nosec G104 -- audit is best-effort, never blocks auth flow
 			map[string]interface{}{
 				"reason":    "session_inactivity_exceeded",

@@ -124,10 +124,25 @@ type UserRepository interface {
 	// where the caller gets a 400 naming the role rather than a 23514.
 	SetRoles(ctx context.Context, id string, roles []string) error
 	// SoftDeleteScrub erases a user's PII in place: it sets a tombstone email,
-	// clears display_name and avatar_url, and marks the row deleted=true with
+	// clears the personal columns, and marks the row deleted=true with
 	// deleted_at=now. The row is retained (not removed) to preserve referential
 	// integrity; the account-state gate rejects deleted users at login/refresh.
-	SoftDeleteScrub(ctx context.Context, id, tombstoneEmail string) error
+	//
+	// The escrow in rec and the account_erased audit row are written by the same
+	// statement as the scrub (migration 046), so no caller can tombstone an account
+	// without leaving the record of it.
+	SoftDeleteScrub(ctx context.Context, id, tombstoneEmail string, rec ErasureRecord) error
+}
+
+// ErasureRecord is what an erasure leaves behind, written in the same
+// transaction as the tombstone. DeletedBy names the initiator ("self" or
+// "admin:<id>") and must not be empty; Reason is a short machine tag. Escrow is
+// the sealed recovery record, nil when recovery escrow is not configured, in
+// which case the audit row records recovered=false.
+type ErasureRecord struct {
+	DeletedBy string
+	Reason    string
+	Escrow    *model.AccountRecovery
 }
 
 // ErrFamilyRevoked is returned by RefreshTokenRepository.Create when the family
@@ -162,6 +177,21 @@ var ErrSessionLimitReached = errors.New("concurrent session limit reached")
 // it, so this is the last thing standing between a live token and a tombstoned
 // row.
 var ErrUserNotUpdatable = errors.New("user row is absent or erased")
+
+// ErrClientNotFound and ErrAdminNotFound are the same report as ErrUserNotUpdatable
+// for the other two admin-plane mutations: the statement matched no row. Reported as
+// success, a mistyped id answered 200 and wrote a success row to the audit log, so
+// whoever was containing an incident believed a client or an admin was revoked.
+var (
+	ErrClientNotFound = errors.New("client not found")
+	ErrAdminNotFound  = errors.New("admin user not found")
+)
+
+// ErrEmailAlreadyExists is returned by UserRepository.CreateImported when its
+// ON CONFLICT DO NOTHING swallowed the insert. The statement succeeds with no row,
+// so without this a caller reports an import that did not happen and goes on to
+// write under an id no user row owns.
+var ErrEmailAlreadyExists = errors.New("an account with this email already exists")
 
 // ErrTOTPCounterNotAdvanced is returned by UpdateLastTOTPCounter when the stored
 // counter is already at or past the one offered: another request accepted the
@@ -285,6 +315,10 @@ type LoginCountryRepository interface {
 	// set silently. cc must be a two-character country code; the caller passes
 	// the value from ipintel and never an empty string.
 	UpsertAndWasNew(ctx context.Context, userID, cc string) (wasNew bool, hadAny bool, err error)
+
+	// ListByUser returns every country recorded for a user. It is the Art. 15 read of
+	// this table: the export has to show what is held, and nothing else reads it back.
+	ListByUser(ctx context.Context, userID string) ([]*model.LoginCountry, error)
 
 	// DeleteAllForUser removes every recorded country for a user. It is the
 	// Art. 17 step for this table and, like the rest of the erasure cascade, it

@@ -23,6 +23,16 @@ spec:
     - ports:
         - port: 8080
           protocol: TCP
+      {{- if .Values.bridge.enabled }}
+      # Bridge mode trusts all of RFC1918 as proxies, because a pod address cannot be
+      # predicted. So anything else reaching this port directly could set its own
+      # X-Forwarded-For and be believed. The bridge is the only way in.
+      from:
+        - podSelector:
+            matchLabels:
+              {{- include "vault.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: bridge
+      {{- end }}
     {{- if .Values.metrics.enabled }}
     # The metrics port. This rule is the mitigation the old in-code comment
     # asked for and could not have: while /metrics was a path on 8080, a
@@ -346,6 +356,13 @@ spec:
     {{- if .Values.smtp.host }}
     - ports:
         - port: {{ .Values.smtp.port | int }}
+          protocol: TCP
+    {{- end }}
+    # The alert webhook, without which the first attacker to touch a trap raises no
+    # alarm anywhere.
+    {{- if .Values.honeypotInstance.webhookURL }}
+    - ports:
+        - port: 443
           protocol: TCP
     {{- end }}
 ---

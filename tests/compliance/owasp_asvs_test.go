@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/hex"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -151,26 +152,13 @@ func TestASVS_V2_5_5_NoSecretQuestions(t *testing.T) {
 
 func TestASVS_V2_5_6_ResetTokenSingleUse(t *testing.T) {
 	// V2.5.6: Verify that the password reset mechanism is a single-use token.
-	// Vault uses cache GetAndDelete (atomic get-and-remove) for reset tokens.
-	// Verify the SHA256 hashing used for token storage.
-	token := "reset-token-abc123"
-	hash1 := vaultcrypto.SHA256Hex(token)
-	hash2 := vaultcrypto.SHA256Hex(token)
+	first, second, _ := redeemResetLinkTwice(t)
 
-	// Same token always produces the same hash (for lookup)
-	if hash1 != hash2 {
-		t.Fatal("SHA256Hex should be deterministic")
+	if first.Code != http.StatusOK {
+		t.Fatalf("the first use answered %d: %s", first.Code, first.Body.String())
 	}
-
-	// Different tokens produce different hashes
-	other := vaultcrypto.SHA256Hex("different-token-xyz")
-	if hash1 == other {
-		t.Fatal("Different tokens should produce different hashes")
-	}
-
-	// Token hash is 64 hex chars (256 bits)
-	if len(hash1) != 64 {
-		t.Fatalf("Expected 64-char hex hash, got %d", len(hash1))
+	if second.Code == http.StatusOK {
+		t.Error("a spent reset link set a password a second time")
 	}
 }
 

@@ -27,6 +27,8 @@ const mockWebAuthnSupported = ref(true)
 const mockRequires2FA = ref(false)
 const mockChallengeToken = ref<string | null>(null)
 const mockAvailableMethods = ref<string[]>([])
+const mockOAuthProviders = ref<string[]>([])
+const mockCancel2FA = vi.fn()
 
 const mockRoute = reactive<{ query: Record<string, string> }>({ query: {} })
 
@@ -42,6 +44,9 @@ const authState = {
   verify2FABackupCode: mockVerify2FABackupCode,
   verify2FAEmailOTP: mockVerify2FAEmailOTP,
   verify2FAWebAuthn: mockVerify2FAWebAuthn,
+  resend2FAEmailOTP: mockResendEmailOTP,
+  cancel2FA: mockCancel2FA,
+  oauthProviders: mockOAuthProviders,
 }
 
 const tShim = {
@@ -63,10 +68,6 @@ vi.mock('../../../packages/vue/src/composables/useWebAuthn', () => ({
     isLoading: mockWebAuthnLoading,
     verify: mockWebAuthnVerify,
   }),
-}))
-
-vi.mock('../../../packages/vue/src/plugin', () => ({
-  useVaultClient: () => ({ resendEmailOTP: mockResendEmailOTP }),
 }))
 
 vi.mock('@vault42/vue', async () => ({
@@ -113,6 +114,7 @@ describe('LoginView', () => {
     mockRequires2FA.value = false
     mockChallengeToken.value = null
     mockAvailableMethods.value = []
+    mockOAuthProviders.value = []
     mockRoute.query = {}
     mockLogin.mockResolvedValue(undefined)
     mockVerify2FA.mockResolvedValue(undefined)
@@ -462,7 +464,35 @@ describe('LoginView', () => {
     expect(plain.find('.vault42-alert-success').text()).toBe('Password changed. Please log in with your new password.')
   })
 
+  // Three buttons were always drawn, so a deployment with one provider or none
+  // offered sign-ins that could only fail, with a page saying the provider is unknown.
+  it('offers only the providers the server has configured', () => {
+    mockOAuthProviders.value = ['google']
+    const wrapper = mountView()
+    const buttons = wrapper.findAll('.vault42-btn-outline')
+    expect(buttons.map(b => b.text())).toEqual(['Google'])
+  })
+
+  // VAULT_OIDC_PROVIDERS names these, so the operator's own IdP is the only one a
+  // deployment may have. It needs a button as much as the three with logos do.
+  it('offers a provider configured under a name of its own', async () => {
+    mockOAuthProviders.value = ['okta']
+    const wrapper = mountView()
+    const buttons = wrapper.findAll('.vault42-btn-outline')
+
+    expect(buttons.map(b => b.text())).toEqual(['Okta'])
+    await buttons[0].trigger('click')
+    expect(mockAuthorize).toHaveBeenCalledWith('okta')
+  })
+
+  it('hides the divider when no provider is configured', () => {
+    const wrapper = mountView()
+    expect(wrapper.findAll('.vault42-btn-outline')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('or continue with')
+  })
+
   it('starts the OAuth flow for the provider whose button was clicked', async () => {
+    mockOAuthProviders.value = ['github', 'google', 'facebook']
     const wrapper = mountView()
     const buttons = wrapper.findAll('.vault42-btn-outline')
 
@@ -471,6 +501,12 @@ describe('LoginView', () => {
     await buttons[2].trigger('click')
 
     expect(mockAuthorize.mock.calls).toEqual([['github'], ['google'], ['facebook']])
+  })
+
+  it('says the account is gone after an erasure', async () => {
+    mockRoute.query = { reason: 'account_deleted' }
+    const wrapper = mountView()
+    expect(wrapper.find('.vault42-alert-success').text()).toBe('Your account has been deleted.')
   })
 
   it('routes to password reset from the form link', async () => {

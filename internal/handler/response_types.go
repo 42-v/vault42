@@ -441,6 +441,12 @@ type DataExportBlob struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// DataExportLoginCountry is one country an account has signed in from, in a data export.
+type DataExportLoginCountry struct {
+	CountryCode string    `json:"country_code"`
+	FirstSeenAt time.Time `json:"first_seen_at"`
+}
+
 // DataExportSocialAccount holds a linked social account in a data export.
 // Provider tokens are intentionally excluded.
 type DataExportSocialAccount struct {
@@ -494,6 +500,8 @@ type DataExportResponse struct {
 	// SocialAccounts is every linked IdP, without provider tokens. Always
 	// an array.
 	SocialAccounts []DataExportSocialAccount `json:"social_accounts"`
+	// LoginCountries is every country the account has signed in from. Always an array.
+	LoginCountries []DataExportLoginCountry `json:"login_countries"`
 	// AuditEvents is the most recent user-scoped events, capped at
 	// AuditEventsLimit. Always an array. Use AuditEventsTruncated to tell
 	// a partial list from a complete one.

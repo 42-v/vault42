@@ -354,7 +354,7 @@ BASELINE_TOTAL_STATEMENTS = 13132
 # TestJWTEdge_KIDFallbackRunsForAKeyWithNoModulus in internal/crypto now executes
 # the fallback and asserts what it does next -- pub.N.Bytes() panics on that same
 # nil modulus -- which is the behaviour the keystore exclusion for
-# internal/keystore/keystore.go:197 already rested on and nothing executed. The
+# internal/keystore/keystore.go:200 already rested on and nothing executed. The
 # ratchet drops with the entry, in the same review as the test that retired it.
 BASELINE_MAX_ENTRIES = 51
 

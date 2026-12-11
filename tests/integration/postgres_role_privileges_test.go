@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/internal/repository"
 	"github.com/42-v/vault42/internal/repository/postgres"
 )
 
@@ -45,7 +47,22 @@ func applyRealGrants(t *testing.T, adminPool *pgxpool.Pool) {
 	}
 	sort.Strings(files)
 
-	for _, f := range files {
+	// A grant on a function a later migration drops ran before the drop in every
+	// real deployment, and replaying it after the whole schema is built would name
+	// an object that is gone. 046 dropped the two-argument
+	// auth.erase_user_identity that 015 and 031 grant on.
+	droppedIn := map[string]int{}
+	for i, f := range files {
+		raw, err := os.ReadFile("../../migrations/" + f)
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		for _, m := range dropFunctionRe.FindAllStringSubmatch(stripSQLComments(string(raw)), -1) {
+			droppedIn[functionSignatureKey(m[1])] = i
+		}
+	}
+
+	for i, f := range files {
 		raw, err := os.ReadFile("../../migrations/" + f)
 		if err != nil {
 			t.Fatalf("read %s: %v", f, err)
@@ -72,11 +89,27 @@ func applyRealGrants(t *testing.T, adminPool *pgxpool.Pool) {
 			if !strings.HasPrefix(up, "GRANT ") && !strings.HasPrefix(up, "REVOKE ") {
 				continue
 			}
+			if m := grantFunctionRe.FindStringSubmatch(s); m != nil {
+				if at, ok := droppedIn[functionSignatureKey(m[1])]; ok && at > i {
+					continue
+				}
+			}
 			if _, err := adminPool.Exec(ctx, s); err != nil {
 				t.Fatalf("apply grant from %s (%.60s): %v", f, s, err)
 			}
 		}
 	}
+}
+
+var (
+	dropFunctionRe  = regexp.MustCompile(`(?i)DROP\s+FUNCTION\s+(?:IF\s+EXISTS\s+)?([a-z_.]+\s*\([^)]*\))`)
+	grantFunctionRe = regexp.MustCompile(`(?i)\bON\s+FUNCTION\s+([a-z_.]+\s*\([^)]*\))`)
+)
+
+// functionSignatureKey folds case and whitespace out of a function signature,
+// so `auth.f(UUID, TEXT)` in a DROP matches `auth.f(uuid,text)` in a GRANT.
+func functionSignatureKey(sig string) string {
+	return strings.Join(strings.Fields(strings.ToLower(sig)), "")
 }
 
 // stripSQLComments drops whole-line `--` comments. It is deliberately not a SQL
@@ -156,7 +189,7 @@ func TestVaultAppRolePrivileges(t *testing.T) {
 	t.Run("SoftDeleteScrub is permitted", func(t *testing.T) {
 		repo := postgres.NewUserRepo(db)
 		tombstone := "deleted-" + user.ID + "@deleted.invalid"
-		if err := repo.SoftDeleteScrub(ctx, user.ID, tombstone); err != nil {
+		if err := repo.SoftDeleteScrub(ctx, user.ID, tombstone, repository.ErasureRecord{DeletedBy: "self", Reason: "test"}); err != nil {
 			if strings.Contains(err.Error(), "42501") || strings.Contains(err.Error(), "permission denied") {
 				t.Fatalf("vault_app cannot tombstone a user — account erasure is dead in production: %v", err)
 			}
@@ -339,7 +372,7 @@ func writePathsUnderVaultApp(t *testing.T, adminPool *pgxpool.Pool) {
 
 		// The erasure tail, in the order DeleteAccount runs it.
 		{"users.SoftDeleteScrub", func() error {
-			return users.SoftDeleteScrub(ctx, user.ID, "deleted-"+user.ID+"@deleted.invalid")
+			return users.SoftDeleteScrub(ctx, user.ID, "deleted-"+user.ID+"@deleted.invalid", repository.ErasureRecord{DeletedBy: "self", Reason: "test"})
 		}},
 		{"tokens.DeleteAllForUser", func() error { return tokens.DeleteAllForUser(ctx, user.ID) }},
 		{"devices.DeleteAllForUser", func() error { return devices.DeleteAllForUser(ctx, user.ID) }},

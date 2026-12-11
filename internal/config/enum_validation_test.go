@@ -56,6 +56,29 @@ func TestAProfileNameIsRecognizedRegardlessOfCaseAndSurroundingSpace(t *testing.
 	}
 }
 
+// Load hands parseProfile "production" for an unset or blank VAULT_PROFILE, so the
+// parser's own answer for nothing is reached only by a caller that skips envOr. It
+// has to be the same profile, or the default would depend on which path read it.
+func TestParseProfileReadsNothingAsProduction(t *testing.T) {
+	for _, raw := range []string{"", "   ", "\t\n"} {
+		p, err := parseProfile(raw)
+		if err != nil {
+			t.Fatalf("parseProfile(%q) refused: %v", raw, err)
+		}
+		if p != ProfileProduction {
+			t.Errorf("parseProfile(%q) = %q, want %q", raw, p, ProfileProduction)
+		}
+	}
+	t.Setenv("VAULT_PROFILE", "   ")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load with a blank VAULT_PROFILE: %v", err)
+	}
+	if c.Profile != ProfileProduction {
+		t.Errorf("a blank VAULT_PROFILE became %q through Load, want %q", c.Profile, ProfileProduction)
+	}
+}
+
 // DB_SSLMODE is a closed set that pgx parses, and an unrecognized spelling only
 // surfaces as "sslmode is invalid" from inside the first connection attempt,
 // after the startup banner has printed the value back as if it were accepted.

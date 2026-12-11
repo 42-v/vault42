@@ -100,7 +100,7 @@ func TestEnvInt(t *testing.T) {
 		{"empty uses default", "", 99, 99},
 		{"non-numeric uses default", "abc", 10, 10},
 		{"float uses default", "3.14", 10, 10},
-		{"spaces uses default", " 7 ", 10, 10},
+		{"surrounding spaces are trimmed", " 7 ", 10, 7},
 		{"large number", "999999", 0, 999999},
 	}
 
@@ -366,7 +366,8 @@ func TestLoadSecretsFromFiles(t *testing.T) {
 func TestLoadHMACTooShortProduction(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "hmac_short")
-	if err := os.WriteFile(path, []byte("short"), 0o600); err != nil {
+	// One byte under the floor, so the number itself is what this pins.
+	if err := os.WriteFile(path, []byte(strings.Repeat("x", 31)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("VAULT_PROFILE", "production")

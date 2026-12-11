@@ -649,6 +649,23 @@ func TestPostgresWebAuthnRepo(t *testing.T) {
 		if got.SignCount != 42 {
 			t.Errorf("SignCount = %d, want 42", got.SignCount)
 		}
+
+		// Clone detection compares against this value, so two overlapping assertions
+		// finishing out of order must not wind it back and blind the next check.
+		if err := repo.UpdateSignCount(ctx, c.ID, 7); err != nil {
+			t.Fatalf("UpdateSignCount backwards: %v", err)
+		}
+		got, _ = repo.GetByCredentialID(ctx, credID)
+		if got.SignCount != 42 {
+			t.Errorf("SignCount moved backwards to %d, want it to stay at 42", got.SignCount)
+		}
+		if err := repo.UpdateSignCount(ctx, c.ID, 43); err != nil {
+			t.Fatalf("UpdateSignCount forwards: %v", err)
+		}
+		got, _ = repo.GetByCredentialID(ctx, credID)
+		if got.SignCount != 43 {
+			t.Errorf("SignCount = %d, want 43", got.SignCount)
+		}
 	})
 
 	t.Run("Flags round-trip", func(t *testing.T) {

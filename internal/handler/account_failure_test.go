@@ -10,6 +10,7 @@ import (
 
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/internal/repository"
 	"github.com/42-v/vault42/tests/mocks"
 )
 
@@ -23,7 +24,7 @@ func TestAccountDelete_UserLookupFailureDoesNotErase(t *testing.T) {
 		GetByIDFn: func(context.Context, string) (*model.User, error) {
 			return nil, errors.New("db down")
 		},
-		SoftDeleteScrubFn: func(context.Context, string, string) error {
+		SoftDeleteScrubFn: func(context.Context, string, string, repository.ErasureRecord) error {
 			erased = true
 			return nil
 		},
@@ -54,7 +55,7 @@ func TestAccountDelete_ErasureFailureIsNotReportedAsDeleted(t *testing.T) {
 		GetByIDFn: func(_ context.Context, id string) (*model.User, error) {
 			return &model.User{ID: id, Email: "user@example.com", PasswordHash: hash}, nil
 		},
-		SoftDeleteScrubFn: func(context.Context, string, string) error {
+		SoftDeleteScrubFn: func(context.Context, string, string, repository.ErasureRecord) error {
 			return errors.New("db down")
 		},
 	}

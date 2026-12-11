@@ -400,7 +400,8 @@ func (c *CLI) rotateJWKS(args []string) bool {
 	fmt.Printf("kid: %s\nPrivate key written to: %s\n", kid, output)
 
 	fmt.Fprintln(os.Stderr, "NOTE: Vault generates JWKS keys in memory at startup. To use this key,")
-	return c.fail("configure the key file path and restart the service.\n")
+	fmt.Fprintln(os.Stderr, "configure the key file path and restart the service.")
+	return true
 }
 
 // writeKeyFileExclusive writes a private key to a path the process must create

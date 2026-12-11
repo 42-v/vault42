@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Ikke spesifisert --",
   "identity.sexMale": "Mann",
   "identity.sexFemale": "Kvinne",
-  "identity.sexPreferNotToSay": "Vil ikke oppgi",
   "identity.billingAddress": "Faktureringsadresse",
   "identity.hideBilling": "Skjul",
   "identity.addBilling": "Legg til faktureringsinformasjon",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Denne koden er allerede brukt. Bruk en ny.",
   "error.password_recently_used": "Du har brukt dette passordet nylig. Velg et annet.",
   "error.no_webauthn_credentials": "Det er ikke registrert noen sikkerhetsnøkler på denne kontoen.",
-  "error.password_reset_required": "Denne kontoen må tilbakestille passordet. Vi har sendt deg en lenke på e-post."
+  "error.password_reset_required": "Denne kontoen må tilbakestille passordet. Vi har sendt deg en lenke på e-post.",
+
+  "login.twoFactorUnavailable": "Denne kontoen krever en andre faktor, men ingen kan brukes her. Kontakt administratoren din.",
+  "login.resendFailed": "Koden kunne ikke sendes på nytt. Prøv igjen om et øyeblikk.",
+
+  "account.title": "Konto",
+  "account.profileHeading": "Profil",
+  "account.displayName": "Visningsnavn",
+  "account.profileSaved": "Profilen din er oppdatert.",
+  "account.exportHeading": "Dataene dine",
+  "account.exportDesc": "Last ned en kopi av personopplysningene som er lagret om deg, som en JSON-fil.",
+  "account.exportButton": "Last ned dataene mine",
+  "account.linkedHeading": "Koblede påloggingskontoer",
+  "account.linkedEmpty": "Ingen kontoer er koblet til.",
+  "account.unlink": "Fjern kobling",
+  "account.unlinkConfirm": "Fjerne koblingen til denne kontoen? Hvis det er slik du logger inn, og du ikke har et passord, kan du ikke logge inn igjen.",
+  "account.deleteHeading": "Slett konto",
+  "account.deleteDesc": "Dette sletter kontoen din og dataene som er lagret sammen med den permanent. Det kan ikke angres.",
+  "account.deletePassword": "Skriv inn passordet ditt for å bekrefte",
+  "account.deleteButton": "Slett kontoen min",
+  "account.deleted": "Kontoen din er slettet."
 }

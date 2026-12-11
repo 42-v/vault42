@@ -1,8 +1,14 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"math/big"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -227,4 +233,59 @@ func TestTwoRevocationListsFromOneCAAreRefused(t *testing.T) {
 		t.Fatalf("loadCRLs error = %q, want it to name the other path so the operator can tell "+
 			"which two lists collide", err)
 	}
+}
+
+// A list signed by one configured CA that names another as its issuer was accepted,
+// and was then attributed by the name it declared. So one CA's key could withdraw
+// another CA's revocations with an empty list, and a high enough number made the
+// genuine list look like a rollback from then on.
+func TestACRLSignedByADifferentCAThanItNamesIsRefused(t *testing.T) {
+	caA := selfSignedCRLIssuer(t, "CA A")
+	caB := selfSignedCRLIssuer(t, "CA B")
+
+	// CreateRevocationList copies its issuer certificate's subject into the list, so
+	// signing with CA B's key under a certificate naming CA A is the forgery.
+	naming := *caB.cert
+	naming.Subject = caA.cert.Subject
+	naming.RawSubject = caA.cert.RawSubject
+	der, err := x509.CreateRevocationList(rand.Reader, &x509.RevocationList{
+		Number:     big.NewInt(999),
+		ThisUpdate: time.Now().Add(-time.Minute),
+		NextUpdate: time.Now().Add(time.Hour),
+	}, &naming, caB.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "forged.crl")
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := loadCRL(path, []*x509.Certificate{caA.cert, caB.cert}); err == nil {
+		t.Error("a list CA B signed under CA A's name was accepted as CA A's")
+	}
+}
+
+func selfSignedCRLIssuer(t *testing.T, cn string) issued {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: cn},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true,
+		KeyUsage:     x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		SubjectKeyId: []byte(cn),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return issued{cert: cert, key: key}
 }

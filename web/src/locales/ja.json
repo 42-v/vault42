@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- 指定なし --",
   "identity.sexMale": "男性",
   "identity.sexFemale": "女性",
-  "identity.sexPreferNotToSay": "回答しない",
   "identity.billingAddress": "請求先住所",
   "identity.hideBilling": "非表示",
   "identity.addBilling": "請求先情報を追加",
@@ -357,5 +356,25 @@
   "error.code_already_used": "このコードはすでに使用されています。新しいコードをご使用ください。",
   "error.password_recently_used": "このパスワードは最近使用されています。別のパスワードを選んでください。",
   "error.no_webauthn_credentials": "このアカウントにはセキュリティキーが登録されていません。",
-  "error.password_reset_required": "このアカウントはパスワードの再設定が必要です。再設定用のリンクをメールでお送りしました。"
+  "error.password_reset_required": "このアカウントはパスワードの再設定が必要です。再設定用のリンクをメールでお送りしました。",
+
+  "login.twoFactorUnavailable": "このアカウントには第二要素が必要ですが、ここでは使用できるものがありません。管理者に連絡してください。",
+  "login.resendFailed": "コードを再送信できませんでした。しばらくしてからもう一度お試しください。",
+
+  "account.title": "アカウント",
+  "account.profileHeading": "プロフィール",
+  "account.displayName": "表示名",
+  "account.profileSaved": "プロフィールを更新しました。",
+  "account.exportHeading": "あなたのデータ",
+  "account.exportDesc": "あなたに関して保有している個人データのコピーを JSON ファイルでダウンロードします。",
+  "account.exportButton": "データをダウンロード",
+  "account.linkedHeading": "連携済みのサインインアカウント",
+  "account.linkedEmpty": "連携しているアカウントはありません。",
+  "account.unlink": "連携を解除",
+  "account.unlinkConfirm": "このアカウントの連携を解除しますか？ これがサインイン方法で、パスワードを設定していない場合、再びサインインできなくなります。",
+  "account.deleteHeading": "アカウントの削除",
+  "account.deleteDesc": "アカウントと、それに保存されているデータが完全に消去されます。元に戻すことはできません。",
+  "account.deletePassword": "確認のためパスワードを入力してください",
+  "account.deleteButton": "アカウントを削除",
+  "account.deleted": "アカウントを削除しました。"
 }

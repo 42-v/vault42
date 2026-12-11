@@ -62,6 +62,29 @@ func ObfuscatedIP(s string) string {
 // resolved for this request.
 type clientIPCtxKey struct{}
 
+// LimiterIP returns the bucket a client address counts against. IPv4 keeps its
+// exact text, and IPv6 keeps its /64.
+//
+// A /64 is what a single subscriber is handed, so keying a counter on the full
+// IPv6 address gave one client 2^64 of them, and no per-address limit or lockout
+// ever fired for anyone who changed their interface identifier between requests.
+//
+// Only a counter wants this. The fingerprint, the audit log and ipintel need the
+// address the client actually used, so ClientIP itself stays whole. It is not
+// ObfuscatedIP either: that masks IPv4 to a /24 for logging, which here would make
+// neighbors share a bucket. IPv4 text is unchanged byte for byte on purpose, since
+// moving those keys would zero every live counter at the deploy.
+func LimiterIP(ip string) string {
+	addr := net.ParseIP(ip)
+	if addr == nil {
+		return ip
+	}
+	if v4 := addr.To4(); v4 != nil {
+		return v4.String()
+	}
+	return addr.Mask(net.CIDRMask(64, 128)).String()
+}
+
 // WithClientIP returns a context carrying the resolved client address.
 //
 // It lives here rather than in the middleware package so the service layer,

@@ -1,6 +1,9 @@
 package jwt
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // Claims is satisfied by any type that can return the registered JWT claims.
 // Unlike golang-jwt, getters return values directly (no error return) since
@@ -81,9 +84,9 @@ func (c RegisteredClaims) GetAudience() ClaimStrings { return c.Audience }
 type MapClaims map[string]any
 
 // GetExpirationTime returns the exp claim. It returns nil when the claim is
-// absent or is not a number, so a token whose exp arrived as a string is treated
-// as carrying no expiry rather than as expired. A numeric zero is a real
-// timestamp, the epoch, and reads as long expired.
+// absent or is not a number in range; a parsed token cannot reach it in the
+// second state, because parsing refuses it (refuseUnreadableTimestamps). A
+// numeric zero is a real timestamp, the epoch, and reads as long expired.
 func (m MapClaims) GetExpirationTime() *NumericDate { return mapNumericDate(m, "exp") }
 
 // GetIssuedAt returns the iat claim, with the same absent-or-untyped-is-nil
@@ -134,10 +137,11 @@ func (m MapClaims) GetAudience() ClaimStrings {
 // MapClaims disagree with RegisteredClaims, which parses the same payload into a
 // *NumericDate at the epoch and calls it expired.
 //
-// A value of the wrong JSON type still reads as absent. That is the safe
-// reading for a claim vault42 does not mint: exp arriving as a string is not a
-// deadline this package can compare, and callers that cannot tolerate a missing
-// deadline pass WithExpirationRequired, which rejects it.
+// A value of the wrong JSON type, or out of range, also reads as nil here, but a
+// parsed token never gets that far with one: ParseWithClaims and ParseUnverified
+// refuse it first (refuseUnreadableTimestamps). Reading it as absent is only
+// safe for exp under WithExpirationRequired; for nbf and iat absent means "no
+// bound", so an unreadable not-before would have verified a token early.
 func mapNumericDate(m MapClaims, key string) *NumericDate {
 	raw, present := m[key]
 	if !present {
@@ -164,4 +168,26 @@ func mapNumericDate(m MapClaims, key string) *NumericDate {
 	default:
 		return nil
 	}
+}
+
+// refuseUnreadableTimestamps fails a decoded payload whose exp, nbf or iat is
+// present but is not a number in the NumericDate range, so MapClaims refuses
+// what RegisteredClaims refuses (NumericDate.UnmarshalJSON fails the unmarshal).
+//
+// Without it the getters read such a claim as absent, which skips its check:
+// {"nbf":"2999-01-01"} or {"nbf":1e99} verified as a token valid now, and
+// without WithExpirationRequired an unreadable exp verified as never expiring.
+//
+// JSON null stays absent, as it is for RegisteredClaims, whose pointer fields
+// decode null to nil.
+func (m MapClaims) refuseUnreadableTimestamps() error {
+	for _, key := range [...]string{"exp", "nbf", "iat"} {
+		if raw, present := m[key]; !present || raw == nil {
+			continue
+		}
+		if mapNumericDate(m, key) == nil {
+			return fmt.Errorf("%w: claim %q is not a NumericDate in range", ErrTokenMalformed, key)
+		}
+	}
+	return nil
 }

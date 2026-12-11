@@ -41,7 +41,7 @@ func TestUpdatePasswordRefusesAnErasedRow(t *testing.T) {
 		t.Fatalf("a live account could not change its password: %v", err)
 	}
 
-	if err := repo.SoftDeleteScrub(ctx, live.ID, "deleted-"+live.ID+"@deleted.invalid"); err != nil {
+	if err := repo.SoftDeleteScrub(ctx, live.ID, "deleted-"+live.ID+"@deleted.invalid", repository.ErasureRecord{DeletedBy: "self", Reason: "test"}); err != nil {
 		t.Fatalf("scrub: %v", err)
 	}
 

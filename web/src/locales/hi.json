@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- निर्दिष्ट नहीं --",
   "identity.sexMale": "पुरुष",
   "identity.sexFemale": "महिला",
-  "identity.sexPreferNotToSay": "बताना नहीं चाहते",
   "identity.billingAddress": "बिलिंग पता",
   "identity.hideBilling": "छिपाएँ",
   "identity.addBilling": "बिलिंग जानकारी जोड़ें",
@@ -357,5 +356,25 @@
   "error.code_already_used": "यह कोड पहले ही उपयोग किया जा चुका है। कृपया नया कोड उपयोग करें।",
   "error.password_recently_used": "आपने यह पासवर्ड हाल ही में उपयोग किया है। कृपया कोई अलग पासवर्ड चुनें।",
   "error.no_webauthn_credentials": "इस खाते पर कोई सुरक्षा कुंजी पंजीकृत नहीं है।",
-  "error.password_reset_required": "इस खाते को अपना पासवर्ड रीसेट करना होगा। हमने आपको ईमेल पर रीसेट लिंक भेजा है।"
+  "error.password_reset_required": "इस खाते को अपना पासवर्ड रीसेट करना होगा। हमने आपको ईमेल पर रीसेट लिंक भेजा है।",
+
+  "login.twoFactorUnavailable": "इस खाते के लिए दूसरा कारक आवश्यक है, लेकिन यहाँ कोई भी उपयोग नहीं किया जा सकता। अपने व्यवस्थापक से संपर्क करें।",
+  "login.resendFailed": "कोड दोबारा नहीं भेजा जा सका। थोड़ी देर में फिर प्रयास करें।",
+
+  "account.title": "खाता",
+  "account.profileHeading": "प्रोफ़ाइल",
+  "account.displayName": "प्रदर्शित नाम",
+  "account.profileSaved": "आपकी प्रोफ़ाइल अपडेट कर दी गई है।",
+  "account.exportHeading": "आपका डेटा",
+  "account.exportDesc": "आपके बारे में रखे गए व्यक्तिगत डेटा की एक प्रति JSON फ़ाइल के रूप में डाउनलोड करें।",
+  "account.exportButton": "मेरा डेटा डाउनलोड करें",
+  "account.linkedHeading": "लिंक किए गए साइन-इन खाते",
+  "account.linkedEmpty": "कोई खाता लिंक नहीं है।",
+  "account.unlink": "अनलिंक करें",
+  "account.unlinkConfirm": "इस खाते को अनलिंक करें? यदि आप इसी से साइन इन करते हैं और आपके पास पासवर्ड नहीं है, तो आप दोबारा साइन इन नहीं कर पाएँगे।",
+  "account.deleteHeading": "खाता हटाएँ",
+  "account.deleteDesc": "यह आपके खाते और उसके साथ संग्रहीत डेटा को स्थायी रूप से मिटा देता है। इसे पूर्ववत नहीं किया जा सकता।",
+  "account.deletePassword": "पुष्टि के लिए अपना पासवर्ड दर्ज करें",
+  "account.deleteButton": "मेरा खाता हटाएँ",
+  "account.deleted": "आपका खाता हटा दिया गया है।"
 }

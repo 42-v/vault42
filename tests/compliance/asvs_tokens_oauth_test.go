@@ -1,13 +1,24 @@
 package compliance
 
 import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
+	"encoding/json"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
+	vjwt "github.com/42-v/vault42/internal/jwt"
+	"github.com/42-v/vault42/internal/oauth2"
 )
 
 // =============================================================================
@@ -56,12 +67,30 @@ func TestASVS_V9_1_2_TokenAlgorithmAllowlistExcludesNoneAndHMAC(t *testing.T) {
 // outright, because there is no case in which a caller should be choosing the
 // verification key.
 func TestASVS_V9_1_3_KeySourceHeadersAreRejected(t *testing.T) {
-	for _, site := range []string{"internal/crypto/jwt.go", "internal/oauth2/oidc_idtoken.go"} {
-		src := readProductionSource(t, site)
-		for _, header := range []string{"jku", "x5u", "jwk"} {
-			if !strings.Contains(src, `"`+header+`"`) {
-				t.Errorf("V9.1.3: %s no longer names the %q header; a caller-supplied key source would be accepted", site, header)
-			}
+	src := readProductionSource(t, "internal/crypto/jwt.go")
+	for _, header := range []string{"jku", "x5u", "jwk"} {
+		if !strings.Contains(src, `"`+header+`"`) {
+			t.Errorf("V9.1.3: internal/crypto/jwt.go no longer names the %q header; a caller-supplied key source would be honored", header)
+		}
+	}
+
+	// An ID token comes from outside, so this one is driven rather than read. Signed by the
+	// key the issuer really publishes, so the header is the only thing left to refuse it.
+	key, provider, issuer := oidcFixture(t)
+	for name, value := range map[string]any{
+		"jku": "https://attacker.test/jwks.json",
+		"x5u": "https://attacker.test/cert.pem",
+		"x5c": []string{"MIIB"},
+		"jwk": map[string]string{"kty": "RSA"},
+	} {
+		token, err := vjwt.SignRS256WithHeader(
+			map[string]any{"alg": "RS256", "typ": "JWT", "kid": "k1", name: value}, oidcClaims(issuer), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = provider.VerifyIDToken(context.Background(), token, "nonce-xyz")
+		if err == nil || !strings.Contains(err.Error(), "rejected header") {
+			t.Errorf("V9.1.3: an ID token carrying %s was not refused for it: %v", name, err)
 		}
 	}
 
@@ -202,12 +231,56 @@ func TestASVS_V10_2_1_StateIsIntegrityProtectedAndSessionBound(t *testing.T) {
 // that is skipped when the expected nonce is empty, which turns the control off
 // exactly when state has been lost.
 func TestASVS_V10_5_1_EmptyExpectedNonceFailsClosed(t *testing.T) {
-	src := readProductionSource(t, "internal/oauth2/oidc_idtoken.go")
-	if !strings.Contains(src, "expectedNonce") {
-		t.Fatal("V10.5.1: ID token nonce binding is gone")
+	// A verifier that has lost its nonce, and a token that carries none. The two blanks
+	// compare equal, so the guard is the only thing that can refuse this, and a token
+	// carrying a nonce would be refused further down for the mismatch instead.
+	key, provider, issuer := oidcFixture(t)
+	claims := oidcClaims(issuer)
+	delete(claims, "nonce")
+	token, err := vjwt.SignRS256WithHeader(map[string]any{"alg": "RS256", "typ": "JWT", "kid": "k1"}, claims, key)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(src, "no expected nonce") {
-		t.Error("V10.5.1: an empty expected nonce no longer fails closed; the replay defense would silently switch off")
+
+	_, err = provider.VerifyIDToken(context.Background(), token, "")
+	if err == nil || !strings.Contains(err.Error(), "no expected nonce") {
+		t.Errorf("V10.5.1: an empty expected nonce no longer fails closed: %v", err)
+	}
+}
+
+// oidcFixture is a real provider pointed at a real discovery document and key set.
+func oidcFixture(t *testing.T) (*rsa.PrivateKey, *oauth2.OIDCProvider, string) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer":                 srv.URL,
+			"authorization_endpoint": srv.URL + "/authorize",
+			"token_endpoint":         srv.URL + "/token",
+			"jwks_uri":               srv.URL + "/jwks",
+		})
+	})
+	mux.HandleFunc("/jwks", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
+			"kty": "RSA", "kid": "k1", "use": "sig",
+			"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
+			"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes()),
+		}}})
+	})
+	return key, oauth2.NewOIDCProvider("okta", srv.URL, "client-1", "secret", "https://app/cb", ""), srv.URL
+}
+
+func oidcClaims(issuer string) vjwt.MapClaims {
+	return vjwt.MapClaims{
+		"iss": issuer, "aud": "client-1", "sub": "subject-1", "nonce": "nonce-xyz",
+		"email": "user@corp.test", "email_verified": true,
+		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Add(-time.Minute).Unix(),
 	}
 }
 

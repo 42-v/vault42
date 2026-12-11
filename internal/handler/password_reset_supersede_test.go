@@ -56,6 +56,11 @@ func TestResetRequestRetiresTheLinkItSupersedes(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
+		// Stand in for the per-account window passing, which is the only way a
+		// second link can be minted now.
+		if err := store.Delete(context.Background(), resetWindowKey("u-1")); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	if len(store.resetKeys) != 2 {

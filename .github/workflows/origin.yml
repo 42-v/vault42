@@ -1,0 +1,84 @@
+name: Origin
+
+# Every author pushes as 42-v, so GitHub cannot say who made a pull request.
+# The branch prefix declares it and the commits' Co-Authored-By trailers have to
+# agree (scripts/check-origin.sh; CLAUDE.md, "Who works here"). The check is the
+# gate; the label is how a reader sees the answer in the PR list.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: origin-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  origin:
+    name: Branch matches its commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      label: ${{ steps.check.outputs.label }}
+    steps:
+      # Full history: the check reads every commit between base and head, and a
+      # shallow clone has only the merge commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # The branch name is chosen by whoever pushed it, so it reaches the shell
+      # through the environment and never through the run body. The PR's author
+      # is read from the event, not github.actor, which names whoever last pushed.
+      #
+      # The script runs as the base branch has it: the PR's own copy would judge
+      # the PR that edits it. Only the PR that adds the script finds none there.
+      # This file is still the PR's own copy, as a pull_request run always is, so
+      # an edit to it is judged by itself; that edit is in the diff under review.
+      # Changing the script's arguments therefore takes two pull requests, the
+      # script accepting both forms first and this call second.
+      - name: Check the branch prefix against the trailers
+        id: check
+        env:
+          BRANCH: ${{ github.head_ref }}
+          OPENED_BY: ${{ github.event.pull_request.user.login }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          check="$RUNNER_TEMP/check-origin.sh"
+          if git cat-file -e "$BASE_SHA:scripts/check-origin.sh" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/check-origin.sh" > "$check"
+          else
+            cp scripts/check-origin.sh "$check"
+          fi
+          label=$(bash "$check" "$BRANCH" "$OPENED_BY" "$SAME_REPO" "$BASE_SHA" "$HEAD_SHA")
+          echo "label=$label" >> "$GITHUB_OUTPUT"
+
+  label:
+    name: Label the author
+    needs: origin
+    # A fork's token is read-only and so is the one a Dependabot PR runs with, so
+    # neither can label; their by:external and by:dependabot stay in the check's
+    # log. Dependabot labels its own pull requests. The labels this job adds have
+    # to exist on the repository, or gh refuses and the job fails.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write # add the label; this job checks nothing out and runs no repository code
+    steps:
+      - name: Add the label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          LABEL: ${{ needs.origin.outputs.label }}
+        run: gh pr edit "$PR" --add-label "$LABEL"

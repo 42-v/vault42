@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Chưa xác định --",
   "identity.sexMale": "Nam",
   "identity.sexFemale": "Nữ",
-  "identity.sexPreferNotToSay": "Không muốn tiết lộ",
   "identity.billingAddress": "Địa chỉ thanh toán",
   "identity.hideBilling": "Ẩn",
   "identity.addBilling": "Thêm thông tin thanh toán",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Mã này đã được sử dụng. Vui lòng dùng mã mới.",
   "error.password_recently_used": "Quý vị vừa sử dụng mật khẩu này gần đây. Vui lòng chọn mật khẩu khác.",
   "error.no_webauthn_credentials": "Không có khóa bảo mật nào được đăng ký cho tài khoản này.",
-  "error.password_reset_required": "Tài khoản này phải đặt lại mật khẩu. Chúng tôi đã gửi cho bạn liên kết đặt lại qua email."
+  "error.password_reset_required": "Tài khoản này phải đặt lại mật khẩu. Chúng tôi đã gửi cho bạn liên kết đặt lại qua email.",
+
+  "login.twoFactorUnavailable": "Tài khoản này cần yếu tố thứ hai, nhưng không thể dùng yếu tố nào ở đây. Hãy liên hệ quản trị viên của quý vị.",
+  "login.resendFailed": "Không thể gửi lại mã. Hãy thử lại sau giây lát.",
+
+  "account.title": "Tài khoản",
+  "account.profileHeading": "Hồ sơ",
+  "account.displayName": "Tên hiển thị",
+  "account.profileSaved": "Hồ sơ của quý vị đã được cập nhật.",
+  "account.exportHeading": "Dữ liệu của quý vị",
+  "account.exportDesc": "Tải xuống bản sao dữ liệu cá nhân được lưu giữ về quý vị dưới dạng tệp JSON.",
+  "account.exportButton": "Tải xuống dữ liệu của tôi",
+  "account.linkedHeading": "Tài khoản đăng nhập đã liên kết",
+  "account.linkedEmpty": "Chưa có tài khoản nào được liên kết.",
+  "account.unlink": "Hủy liên kết",
+  "account.unlinkConfirm": "Hủy liên kết tài khoản này? Nếu đây là cách quý vị đăng nhập và quý vị không có mật khẩu, quý vị sẽ không thể đăng nhập lại.",
+  "account.deleteHeading": "Xóa tài khoản",
+  "account.deleteDesc": "Thao tác này xóa vĩnh viễn tài khoản của quý vị và dữ liệu lưu cùng với tài khoản. Không thể hoàn tác.",
+  "account.deletePassword": "Nhập mật khẩu của quý vị để xác nhận",
+  "account.deleteButton": "Xóa tài khoản của tôi",
+  "account.deleted": "Tài khoản của quý vị đã bị xóa."
 }

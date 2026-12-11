@@ -1461,3 +1461,44 @@ func TestAnIncompleteDeferredEmailDrainIsReportedAtShutdown(t *testing.T) {
 		}
 	})
 }
+
+// SIGNING_KEY_FILE set and unreadable is a broken mount, not a deployment without a
+// key. It booted anyway, on an ephemeral key, logging "No SIGNING_KEY_FILE" about a
+// file it had just failed to read: every pod then signs with a different key and
+// tokens fail at random, with a log line pointing away from the cause.
+func TestAnUnreadableSigningKeyFileIsFatal(t *testing.T) {
+	for name, path := range map[string]string{
+		"missing file": filepath.Join(t.TempDir(), "nope.pem"),
+		"a directory":  t.TempDir(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			stub := bootedStub(t)
+			env := bootEnv(t, stub, freeAddr(t))
+			env["SIGNING_KEY_FILE"] = path
+			res := runVault(t, vaultRun{env: env})
+			if res.code == 0 {
+				t.Fatalf("booted with an unreadable key file:\n%s", res.stderr)
+			}
+			if !strings.Contains(res.stderr, "SIGNING_KEY_FILE") {
+				t.Errorf("the failure does not name SIGNING_KEY_FILE:\n%s", res.stderr)
+			}
+			if strings.Contains(res.stderr, "ephemeral") {
+				t.Errorf("it generated an ephemeral key instead:\n%s", res.stderr)
+			}
+		})
+	}
+}
+
+// A first boot under VAULT_SECRET_FILE_CONSUME removes the file by design, so on the
+// next start its absence is the expected state rather than a broken mount.
+func TestAConsumedSigningKeyFileIsNotAFailure(t *testing.T) {
+	stub := bootedStub(t)
+	addr := freeAddr(t)
+	env := bootEnv(t, stub, addr)
+	env["VAULT_SECRET_FILE_CONSUME"] = "true"
+	env["SIGNING_KEY_FILE"] = filepath.Join(t.TempDir(), "already-consumed.pem")
+	res := bootAndShutdown(t, vaultRun{env: env}, addr, syscall.SIGTERM, nil)
+	if !strings.Contains(res.stderr, "ephemeral") {
+		t.Errorf("expected the announced ephemeral key:\n%s", res.stderr)
+	}
+}

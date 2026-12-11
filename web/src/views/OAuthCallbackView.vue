@@ -5,7 +5,7 @@ import { useAuth, useOAuth, useProfile, useT } from '@vault42/vue'
 import { friendlyError } from '../errorMessages'
 
 const router = useRouter()
-const { accessToken: authAccessToken, requires2FA, challengeToken } = useAuth()
+const { accessToken: authAccessToken, requires2FA, challengeToken, availableMethods } = useAuth()
 const { parseCallback, exchangeCode } = useOAuth()
 const { fetchProfile } = useProfile()
 const { t } = useT()
@@ -36,6 +36,7 @@ onMounted(async () => {
   if (result.requires_2fa) {
     requires2FA.value = true
     challengeToken.value = (result.challenge_token as string) || null
+    availableMethods.value = result.mfa_methods ?? []
     router.replace('/login')
     return
   }

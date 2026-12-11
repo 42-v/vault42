@@ -146,17 +146,27 @@ they appear in the checks list:
 | Helm chart | `helm lint` plus a render of every values file, and a check that a default install resolves a published image tag |
 | Version consistency | `scripts/version-bump.sh --check`: every manifest must agree, including the two version markers in `site/index.html` |
 | Go module hygiene | `go mod verify` and `go mod tidy -diff`. Conditional |
-| Fuzz Tests | JWT, Argon2, TOTP, email and DPoP for one minute each. Conditional |
+| Fuzz Tests | JWT, Argon2, TOTP, email and DPoP for one minute each. Conditional. Every other target is fuzzed by the nightly sweep, `scripts/fuzz-all.sh`, which finds them from the source rather than from a list |
 | Build All Binaries | `vault`, `bridge`, `admin-gateway`. Conditional |
 | GoReleaser config | validates `.goreleaser.yaml`. Conditional |
 | Suites CI cannot run | compiles `tests/admin`, `tests/honeypot`, `tests/stress` and `tests/browser` under their build tags and collects the Playwright suite, then fails if any of them neither ran nor printed its skip notice |
 | Release artifact round-trip | uploads a stand-in set of release assets and downloads them again with the exact actions `release.yml` uses, then asserts they land flat in `dist/` -- because `release.yml` has no `pull_request` trigger, so a change to it otherwise first executes during a release |
 | Hadolint | the six root Dockerfiles and `web/Dockerfile` |
-| Lint (non-Go) | shellcheck over every tracked `*.sh`, `ruff check`, markdownlint and `yamllint --strict`. The four configurations these read were tuned to zero by hand and ran in no workflow until 1.0.1; two had already drifted back by then |
+| Lint (non-Go) | shellcheck over every tracked `*.sh`, `ruff check`, markdownlint, `yamllint --strict`, and actionlint and zizmor over the workflows (`.github/zizmor.yml` records what zizmor is told to accept, and why). The four configurations these read were tuned to zero by hand and ran in no workflow until 1.0.1; two had already drifted back by then |
 | .NET SDK coverage gate | builds `packages/dotnet` with `-warnaserror` and runs `scripts/dotnet-coverage.sh` at a floor of 100.00 with no exclusions file. Conditional |
 | .NET SDK coverage gate (required) | watches the job above, for the same reason the Go one has a watcher |
 
 `.github/workflows/commitlint.yml` lints the commits and the pull request title.
+
+`.github/workflows/origin.yml` runs `scripts/check-origin.sh`, as the base branch has it: the branch
+prefix says who made the pull request (`v/`, `local/`, `tend/`, `claude/`, `grok/`, `dependabot/`),
+every commit's Co-Authored-By trailers have to agree with it, and the PR is labeled with the answer.
+A pull request from a fork is an outside contribution and passes whatever its branch is named.
+`CLAUDE.md`, "Who works here", has the table.
+
+The nightly scan (`.github/workflows/nightly-security.yml`) runs two things a pull request does
+not: the fuzz sweep, and `scripts/check-release-drift.sh`, which goes red once the version `main`
+names has gone 72 hours without its tag. Nothing else in CI looks at what has actually shipped.
 
 `.markdownlint.jsonc` (with `.markdownlintignore`), `.shellcheckrc`, `.yamllint.yml` and `ruff.toml` are read by the
 Lint (non-Go) job. Until 1.0.1 they were read by nothing: each had been driven to zero by hand,

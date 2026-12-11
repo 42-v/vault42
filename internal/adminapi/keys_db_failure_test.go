@@ -66,13 +66,18 @@ func TestKeyEndpoints_DatabaseFailureIsNotReportedAsSuccess(t *testing.T) {
 
 	t.Run("RevokeKey", func(t *testing.T) {
 		h := handlerWithDeadKeystore(t)
-		req := httptest.NewRequest(http.MethodDelete, "/admin/keys/kid-1", nil)
+		req := withActor(httptest.NewRequest(http.MethodDelete, "/admin/keys/kid-1", nil))
 		req.SetPathValue("kid", "kid-1")
 		rec := httptest.NewRecorder()
 		h.RevokeKey(rec, req)
 
 		if rec.Code == http.StatusOK {
 			t.Fatal("revoke reported success — a stolen key would keep signing valid tokens")
+		}
+		// Not 404 either: that told someone withdrawing a compromised signing key there
+		// was nothing to do, when the database had simply failed to answer.
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("status = %d, want 500", rec.Code)
 		}
 	})
 }

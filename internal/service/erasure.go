@@ -20,8 +20,9 @@ var ErrUserNotFound = errors.New("user not found")
 
 // ErasureService performs GDPR account erasure with key-recoverable escrow.
 //
-// On deletion it (optionally) writes an encrypted recovery record, then scrubs
-// and soft-deletes the user row, then cascade-deletes the user's PII and
+// On deletion it (optionally) seals an encrypted recovery record, then scrubs
+// and soft-deletes the user row in the statement that also writes that record
+// and the account_erased audit row, then cascade-deletes the user's PII and
 // hard-deletes every refresh token. That order is the safety property and not an
 // accident; DeleteAccount explains why, and the doc that used to be here had it
 // backwards. When a recovery public key is configured the escrow write happens
@@ -38,6 +39,9 @@ type ErasureService struct {
 	totp        repository.TOTPRepository
 	webauthn    repository.WebAuthnRepository
 	backupCodes repository.BackupCodeRepository
+	// recovery is no longer written through: the escrow record travels with the
+	// scrub and auth.erase_user_identity() inserts it (migration 046). Kept so the
+	// positional constructor's callers did not change in the same commit.
 	recovery    repository.AccountRecoveryRepository
 	auditLog    *audit.Logger
 	recoveryPub *rsa.PublicKey
@@ -141,7 +145,7 @@ func (s *ErasureService) DeleteAccount(ctx context.Context, userID, deletedBy, r
 		return ErrUserNotFound
 	}
 
-	// The cascade below spans ten stores and the repositories are pool-backed, so
+	// The cascade below spans eleven stores and the repositories are pool-backed, so
 	// there is no transaction to roll back with: any step can fail with the ones
 	// before it already committed. What matters is which side of the failure the
 	// account is left on.
@@ -162,28 +166,27 @@ func (s *ErasureService) DeleteAccount(ctx context.Context, userID, deletedBy, r
 	tombstoned := !user.Deleted
 
 	if tombstoned {
-		// Escrow first, fail closed: when recovery is enabled we must not delete
-		// without a recoverable record. A compromised server cannot read this back —
-		// it is encrypted to the offline recovery public key.
-		//
-		// A failure between here and the scrub below leaves the account un-tombstoned,
-		// so a retry escrows again: auth.account_recovery is append-only and has no
-		// unique key, so the result is a duplicate record rather than an error. Both
-		// copies are written before the scrub, so both hold the real address and
-		// either can be used — recovery tooling must simply tolerate more than one
-		// record per user, which is the safe direction (the alternative is deleting an
-		// account with no recoverable copy at all).
+		// Seal the escrow first, fail closed: when recovery is enabled we must not
+		// delete without a recoverable record. A compromised server cannot read this
+		// back — it is encrypted to the offline recovery public key.
+		var escrow *model.AccountRecovery
 		if s.recoveryPub != nil {
-			if err := s.escrow(ctx, user, deletedBy, reason); err != nil {
+			if escrow, err = s.sealEscrow(user, deletedBy, reason); err != nil {
 				return err
 			}
 		}
 
-		// Scrub + soft-delete the user row. The real email now lives only in the
+		// Escrow, audit row and scrub in one statement. auth.erase_user_identity()
+		// inserts the escrow record and the account_erased audit row in the same
+		// transaction as the tombstone (migration 046), so either all three land or
+		// none does, and a statement that reaches the database as this role cannot
+		// tombstone an account without them. The real email now lives only in the
 		// encrypted recovery log; the row is kept for referential integrity and the
 		// account-state gate rejects deleted=true users at login/refresh.
 		tombstone := "deleted-" + userID + "@deleted.invalid"
-		if err := s.users.SoftDeleteScrub(ctx, userID, tombstone); err != nil {
+		if err := s.users.SoftDeleteScrub(ctx, userID, tombstone, repository.ErasureRecord{
+			DeletedBy: deletedBy, Reason: reason, Escrow: escrow,
+		}); err != nil {
 			return fmt.Errorf("erasure: scrub user: %w", err)
 		}
 	}
@@ -277,42 +280,49 @@ func (s *ErasureService) DeleteAccount(ctx context.Context, userID, deletedBy, r
 	}
 
 	if s.auditLog != nil {
-		meta := map[string]interface{}{
-			"deleted_by": deletedBy,
-			"reason":     reason,
-			"recovered":  s.recoveryPub != nil,
-		}
-		// On a retry of an interrupted erasure the row already holds the tombstone,
-		// so user.Email is "deleted-<id>@deleted.invalid". Masking that and filing it
-		// as the erased address would put a fabricated value in the one record an
-		// investigator would trust. Say what actually happened instead.
+		// The call that tombstoned the account already has its account_erased row:
+		// the database wrote it with the scrub, masked address included. Logging it
+		// here as well would double it, so only the alert detector hears about it.
+		//
+		// A re-run of an interrupted erasure did not call the function, so this is
+		// its only record. The row already holds the tombstone, so user.Email is
+		// "deleted-<id>@deleted.invalid"; masking that and filing it as the erased
+		// address would put a fabricated value in the one record an investigator
+		// would trust. Say what actually happened instead.
 		if tombstoned {
-			meta["email"] = maskEmail(user.Email)
+			s.auditLog.Recorded(ctx, audit.AccountErased, userID)
 		} else {
-			meta["retry"] = true
-			meta["note"] = "cascade completed on re-run; address was recorded by the original attempt"
+			meta := map[string]interface{}{
+				"deleted_by": deletedBy,
+				"reason":     reason,
+				"recovered":  s.recoveryPub != nil,
+				"retry":      true,
+				"note":       "cascade completed on re-run; address was recorded by the original attempt",
+			}
+			_ = s.auditLog.Log(ctx, audit.AccountErased, userID, "", "", "", "", "", meta) // #nosec G104 -- audit is best-effort
 		}
-		_ = s.auditLog.Log(ctx, audit.AccountErased, userID, "", "", "", "", "", meta) // #nosec G104 -- audit is best-effort
 	}
 
 	return nil
 }
 
-// escrow writes one encrypted recovery record. Any failure aborts deletion.
+// sealEscrow builds one encrypted recovery record. Any failure aborts deletion.
+// It does not write the record: auth.erase_user_identity() inserts it in the
+// same transaction as the tombstone (migration 046).
 //
 // The record outlives the erasure on purpose, so it is bounded by time instead:
 // VAULT_RECOVERY_RETENTION_DAYS + RecoveryRetention, the same shape as the audit
 // log (Art. 5(1)(e)). Do not put anything in the payload that the retention
 // horizon would not eventually clear, and keep docs/PRIVACY.md §3.2 in step with
 // what recoveryPayload actually carries.
-func (s *ErasureService) escrow(ctx context.Context, user *model.User, deletedBy, reason string) error {
+func (s *ErasureService) sealEscrow(user *model.User, deletedBy, reason string) (*model.AccountRecovery, error) {
 	// The record id and the pseudonym are drawn BEFORE the payload is sealed,
 	// because they are what it is sealed to. The order used to be the other way
 	// round, which is how the escrow ended up bound to nothing: the ciphertext
 	// existed before anything identifying its row did.
 	id, err := vaultcrypto.RandomUUID()
 	if err != nil {
-		return fmt.Errorf("erasure: recovery record id: %w", err)
+		return nil, fmt.Errorf("erasure: recovery record id: %w", err)
 	}
 	pseudonym := s.recoveryPseudonym(user.ID)
 
@@ -325,7 +335,7 @@ func (s *ErasureService) escrow(ctx context.Context, user *model.User, deletedBy
 		DisplayName: user.DisplayName,
 	})
 	if err != nil {
-		return fmt.Errorf("erasure: marshal recovery payload: %w", err)
+		return nil, fmt.Errorf("erasure: marshal recovery payload: %w", err)
 	}
 
 	// Bound to (id, pseudonym): the primary key of the row this blob is about to
@@ -333,28 +343,25 @@ func (s *ErasureService) escrow(ctx context.Context, user *model.User, deletedBy
 	// back, which is what lets the offline tool rebuild the same binding without
 	// the HMAC secret and without ever learning the user id in advance.
 	//
-	// The retry path above can write a second record for the same user. That is
-	// fine and stays fine: each record gets its own id, so each blob is bound to
-	// its own row, and the two are not interchangeable even though they describe
-	// the same account.
+	// Since migration 046 a second record for the same user is no longer written:
+	// the escrow commits with the tombstone or not at all, and the function writes
+	// nothing for a row that is already a tombstone. Records written before 046 can
+	// still come in pairs. That stays fine: each record has its own id, so each
+	// blob is bound to its own row, and the two are not interchangeable even
+	// though they describe the same account.
 	enc, err := vaultcrypto.EncryptRecovery(s.recoveryPub, payload, vaultcrypto.RecoveryBinding(id, pseudonym))
 	if err != nil {
-		return fmt.Errorf("erasure: encrypt recovery payload: %w", err)
+		return nil, fmt.Errorf("erasure: encrypt recovery payload: %w", err)
 	}
 
-	rec := &model.AccountRecovery{
+	return &model.AccountRecovery{
 		ID:        id,
 		Pseudonym: pseudonym,
 		Payload:   enc,
 		DeletedAt: time.Now(),
 		DeletedBy: deletedBy,
 		Reason:    reason,
-	}
-	if err := s.recovery.Append(ctx, rec); err != nil {
-		// Fail closed: do not proceed to delete without an escrow record.
-		return fmt.Errorf("erasure: append recovery record: %w", err)
-	}
-	return nil
+	}, nil
 }
 
 func (s *ErasureService) identityPseudonym(userID string) string {

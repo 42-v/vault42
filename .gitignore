@@ -71,8 +71,9 @@ vendor/
 tmp/
 .claude/
 
-# Internal-only, kept on disk but not published
-CLAUDE.md
+# Internal-only, kept on disk but not published. CLAUDE.md is published: it is
+# what a Claude session in the cloud reads before it touches anything, and it
+# holds the invariants that session must not break.
 docs/TODO.md
 docs/spec-draft.md
 docs/security-audit-*.md
