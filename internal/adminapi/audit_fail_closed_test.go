@@ -229,6 +229,32 @@ func TestLogin_NoSessionIsHandedOutWhenTheAuditRowDoesNotLand(t *testing.T) {
 	}
 }
 
+// An unaudited login whose session cannot be revoked is still refused, and the
+// session left behind is logged.
+func TestLogin_AnUnauditedSessionThatCannotBeRevokedIsLogged(t *testing.T) {
+	repo := newFakeAdminRepo()
+	seedAdmin(t, repo, "root", "correct-password-123")
+	h := newTestAuth(repo, &fakeSessionRepoWithErr{fakeSessionRepo: newFakeSessionRepo(), errRevoke: errors.New("revoke failed")})
+	h.auditLog = audit.NewLogger(&mocks.MockAuditRepo{InsertFn: func(_ context.Context, e *model.AuditEntry) error {
+		if e.EventType == audit.AdminLogin {
+			return errors.New("audit store refused the row")
+		}
+		return nil
+	}}, 0)
+	logs := captureAdminLog(t)
+
+	rec := httptest.NewRecorder()
+	h.Login(rec, jsonReq(http.MethodPost, "/admin/auth/login", `{"username":"root","password":"correct-password-123"}`))
+
+	if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), `"token"`) {
+		t.Fatalf("status = %d body = %s, want 503 and no token", rec.Code, rec.Body.String())
+	}
+	want := "admin-gateway: could not revoke the session of an unaudited login: revoke failed"
+	if !strings.Contains(logs.String(), want) {
+		t.Fatalf("log does not carry %q: %q", want, logs.String())
+	}
+}
+
 // R5-PLAT-7. Logout was behind the same gate, so an audit outage answered 503
 // and left the session live. Ending one's own session must always work.
 func TestLogoutIsNotRefusedDuringAnAuditOutage(t *testing.T) {

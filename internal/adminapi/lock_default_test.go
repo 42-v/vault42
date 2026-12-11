@@ -167,3 +167,38 @@ func TestLockUser_RevokeFailureIsReportedNotSwallowed(t *testing.T) {
 			"only record an operator has of whether the sessions are still alive", auditedRevoked)
 	}
 }
+
+// The access tokens the revoked families already issued are ended by the
+// session stamp; a stamp that failed is a revocation that failed.
+func TestLockUser_StampFailureIsReportedNotSwallowed(t *testing.T) {
+	var auditedRevoked any
+	h := &Handler{
+		users: &mocks.MockUserRepo{
+			LockUntilFn: func(context.Context, string, time.Time) error { return nil },
+			InvalidateSessionsFn: func(context.Context, string) (time.Time, error) {
+				return time.Time{}, errors.New("stamp not written")
+			},
+		},
+		tokens: &mocks.MockRefreshTokenRepo{},
+		auditLog: audit.NewLogger(&mocks.MockAuditRepo{
+			InsertFn: func(_ context.Context, e *model.AuditEntry) error {
+				auditedRevoked = e.Metadata["sessions_revoked"]
+				return nil
+			},
+		}, 0),
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/admin/users/u-1/lock", strings.NewReader(`{"duration":"24h"}`))
+	req.SetPathValue("id", "u-1")
+	req = req.WithContext(context.WithValue(req.Context(), adminUserKey,
+		&model.AdminUser{ID: "adm-1", Username: "root"}))
+	rec := httptest.NewRecorder()
+	h.LockUser(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: the lock committed", rec.Code)
+	}
+	if auditedRevoked != false {
+		t.Errorf("sessions_revoked = %v, want false: the stamp failed", auditedRevoked)
+	}
+}

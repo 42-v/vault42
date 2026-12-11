@@ -137,6 +137,97 @@ func TestResetUserMFA_Refusals(t *testing.T) {
 	})
 }
 
+func (f *mfaResetFixture) resetMFA() *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	r := withActor(jsonReq(http.MethodPost, "/admin/users/u1/reset-mfa", ``))
+	r.SetPathValue("id", "u1")
+	f.h.ResetUserMFA(rec, r)
+	return rec
+}
+
+func (f *mfaResetFixture) resetAudit() *model.AuditEntry {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, e := range f.events {
+		if e.EventType == audit.AdminUserMFAReset {
+			return e
+		}
+	}
+	return nil
+}
+
+// The stores are reached in order and the first that fails ends the request
+// with a 500: what came after it is not touched and no reset is audited.
+func TestResetUserMFA_AFailingStoreStopsTheReset(t *testing.T) {
+	failing := errors.New("db")
+	for name, tc := range map[string]struct {
+		edit    func(*mfaResetFixture)
+		reached func(*mfaResetFixture) bool
+	}{
+		"webauthn": {
+			edit: func(f *mfaResetFixture) {
+				f.h.webauthn = &mocks.MockWebAuthnRepo{DeleteAllForUserFn: func(context.Context, string) error { return failing }}
+			},
+			reached: func(f *mfaResetFixture) bool { return f.codeGone },
+		},
+		"backup codes": {
+			edit: func(f *mfaResetFixture) {
+				f.h.backupCodes = &mocks.MockBackupCodeRepo{PurgeAllForUserFn: func(context.Context, string) error { return failing }}
+			},
+			reached: func(f *mfaResetFixture) bool { return f.revoked },
+		},
+		"second-factor lock": {
+			edit:    func(f *mfaResetFixture) { f.lockouts.Err = failing },
+			reached: func(f *mfaResetFixture) bool { return f.revoked },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMFAResetFixture(t, &model.User{ID: "u1"})
+			tc.edit(f)
+
+			rec := f.resetMFA()
+
+			if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "mfa_reset") {
+				t.Fatalf("status %d body %s; want 500", rec.Code, rec.Body.String())
+			}
+			if tc.reached(f) {
+				t.Error("the reset went on past the store that failed")
+			}
+			if e := f.resetAudit(); e != nil {
+				t.Errorf("a failed reset was audited: %+v", e.Metadata)
+			}
+		})
+	}
+}
+
+// The factors are gone whether or not the sessions could be ended, so the reset
+// answers 200; the answer and the audit row say the sessions were not revoked.
+func TestResetUserMFA_SessionsNotRevokedAreReportedSo(t *testing.T) {
+	for name, edit := range map[string]func(*mfaResetFixture){
+		"no token store": func(f *mfaResetFixture) { f.h.tokens = nil },
+		"revoke fails": func(f *mfaResetFixture) {
+			f.h.tokens = &mocks.MockRefreshTokenRepo{RevokeAllForUserFn: func(context.Context, string) error {
+				return errors.New("refresh store unavailable")
+			}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMFAResetFixture(t, &model.User{ID: "u1"})
+			edit(f)
+
+			rec := f.resetMFA()
+
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"sessions_revoked":false`) {
+				t.Fatalf("status %d body %s; want 200 with sessions_revoked false", rec.Code, rec.Body.String())
+			}
+			e := f.resetAudit()
+			if e == nil || e.Metadata["sessions_revoked"] != false {
+				t.Fatalf("audit row does not record the unrevoked sessions: %+v", e)
+			}
+		})
+	}
+}
+
 // The route removes the last barrier in front of an account whose password is
 // known, so it sits with the other irreversible user operations: super_admin
 // only.
@@ -170,5 +261,28 @@ func TestUnlockUser_ClearsTheSecondFactorLock(t *testing.T) {
 	}
 	if f.totpGone || f.webauthnGone || f.codeGone {
 		t.Fatal("unlock removed a factor; that is reset-mfa's job")
+	}
+}
+
+// An unlock whose second-factor lock could not be cleared is reported as a
+// failure and not audited: the owner still could not pass a second factor.
+func TestUnlockUser_ALockThatCannotBeClearedIsAFailure(t *testing.T) {
+	f := newMFAResetFixture(t, &model.User{ID: "u1"})
+	f.lockouts.Err = errors.New("db")
+
+	rec := httptest.NewRecorder()
+	r := withActor(httptest.NewRequest(http.MethodPost, "/admin/users/u1/unlock", nil))
+	r.SetPathValue("id", "u1")
+	f.h.UnlockUser(rec, r)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d body %s; want 500", rec.Code, rec.Body.String())
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, e := range f.events {
+		if e.EventType == audit.AdminUserUnlock {
+			t.Fatalf("an unlock that left the lock was audited: %+v", e.Metadata)
+		}
 	}
 }

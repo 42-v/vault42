@@ -13,6 +13,7 @@ import (
 	"github.com/42-v/vault42/internal/config"
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/internal/repository"
 	"github.com/42-v/vault42/tests/mocks"
 )
 
@@ -209,6 +210,57 @@ func TestUnlockAdmin(t *testing.T) {
 	})
 }
 
+// resetRefusingAdminRepo is a fakeAdminRepo whose counter reset fails.
+type resetRefusingAdminRepo struct{ *fakeAdminRepo }
+
+func (resetRefusingAdminRepo) ResetFailedLogin(context.Context, string) error {
+	return errors.New("update failed")
+}
+
+// An unlock that cannot read the admin or write the reset is not reported as
+// done, and neither is one that names no admin.
+func TestUnlockAdmin_RefusesWhatItCannotDo(t *testing.T) {
+	locked := func() *fakeAdminRepo {
+		repo := newFakeAdminRepo()
+		until := time.Now().Add(30 * time.Minute)
+		repo.users["a1"] = &model.AdminUser{ID: "a1", Username: "ops", FailedLoginCount: 6, LockedUntil: &until}
+		return repo
+	}
+	unreadable := locked()
+	unreadable.errGetByID = errors.New("database unavailable")
+
+	for name, tc := range map[string]struct {
+		repo   repository.AdminUserRepository
+		id     string
+		status int
+	}{
+		"no id":           {locked(), "", http.StatusBadRequest},
+		"read fails":      {unreadable, "a1", http.StatusInternalServerError},
+		"reset not saved": {resetRefusingAdminRepo{locked()}, "a1", http.StatusInternalServerError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var audited int
+			h := newTestHandler(tc.repo, nil, nil, nil)
+			h.auditLog = audit.NewLogger(&mocks.MockAuditRepo{InsertFn: func(context.Context, *model.AuditEntry) error {
+				audited++
+				return nil
+			}}, 0)
+			r := withActor(httptest.NewRequest(http.MethodPost, "/admin/admins/"+tc.id+"/unlock", nil))
+			r.SetPathValue("id", tc.id)
+			rec := httptest.NewRecorder()
+
+			h.UnlockAdmin(rec, r)
+
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d; body=%s", rec.Code, tc.status, rec.Body.String())
+			}
+			if audited != 0 {
+				t.Errorf("wrote %d audit row(s) for an unlock that did not happen", audited)
+			}
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // R2-ADM2-4: sessions opened before TOTP enrolment
 // ---------------------------------------------------------------------------
@@ -258,6 +310,63 @@ func TestTOTPVerify_RevokesTheAccountsOtherSessions(t *testing.T) {
 		if rec.Code != want {
 			t.Errorf("%s after enrolment: status = %d, want %d", token, rec.Code, want)
 		}
+	}
+}
+
+// listRefusingSessions is a session store whose listing fails.
+type listRefusingSessions struct{ *fakeSessionRepo }
+
+func (listRefusingSessions) ListByAdmin(context.Context, string) ([]*model.AdminSession, error) {
+	return nil, errors.New("list failed")
+}
+
+// An enrolment whose sweep of the earlier sessions did not complete answers 500
+// and is logged: the sessions it could not end may still be live.
+func TestTOTPVerify_ASweepThatFailsIsReported(t *testing.T) {
+	for name, tc := range map[string]struct {
+		wrap func(*fakeSessionRepo) repository.AdminSessionRepository
+		err  string
+	}{
+		"list": {
+			wrap: func(s *fakeSessionRepo) repository.AdminSessionRepository { return listRefusingSessions{s} },
+			err:  "list failed",
+		},
+		"revoke": {
+			wrap: func(s *fakeSessionRepo) repository.AdminSessionRepository {
+				return &fakeSessionRepoWithErr{fakeSessionRepo: s, errRevoke: errors.New("revoke failed")}
+			},
+			err: "revoke failed",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := newFakeAdminRepo()
+			sessions := newFakeSessionRepo()
+			secret := "JBSWY3DPEHPK3PXP"
+			a := &model.AdminUser{ID: "a1", Username: "ops"}
+			enc, _ := encryptTOTPSecret(secret, make([]byte, 32), a.ID)
+			a.TOTPSecretEnc = enc
+			repo.users[a.ID] = a
+			live := time.Now().Add(time.Hour)
+			own := &model.AdminSession{ID: "s-owner", AdminID: "a1", TokenHash: hashSessionToken("tok-owner"), ExpiresAt: live}
+			sessions.sessions["s-owner"] = own
+			sessions.sessions["s-earlier"] = &model.AdminSession{ID: "s-earlier", AdminID: "a1", TokenHash: hashSessionToken("tok-earlier"), ExpiresAt: live}
+			logs := captureAdminLog(t)
+
+			code, _ := vaultcrypto.GenerateTOTPCode(secret, time.Now())
+			h := newTestAuth(repo, tc.wrap(sessions))
+			r := jsonReq(http.MethodPost, "/admin/admins/me/totp/verify", `{"code":"`+code+`"}`)
+			r = r.WithContext(WithAdmin(WithSession(r.Context(), own), a))
+			rec := httptest.NewRecorder()
+			h.TOTPVerify(rec, r)
+
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d, want 500, body=%s", rec.Code, rec.Body.String())
+			}
+			want := "admin-gateway: TOTP enrolled for ops but its earlier sessions could not be revoked: " + tc.err
+			if !strings.Contains(logs.String(), want) {
+				t.Fatalf("log does not carry %q: %q", want, logs.String())
+			}
+		})
 	}
 }
 
