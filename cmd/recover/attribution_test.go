@@ -36,6 +36,12 @@ func TestM15ForgedEscrowIsReportedUnverified(t *testing.T) {
 	victimID, notDeleted := userIDFor(victim), false
 	live.claimedFor, live.subjectDeleted = &victimID, &notDeleted
 
+	// Claimed for the victim and tombstoned, but not with the victim's erasure
+	// address.
+	untombed := forged
+	deleted, someAddress := true, "someone@example.invalid"
+	untombed.claimedFor, untombed.subjectDeleted, untombed.subjectEmail = &victimID, &deleted, &someAddress
+
 	cases := []struct {
 		name string
 		row  escrowRow
@@ -44,6 +50,7 @@ func TestM15ForgedEscrowIsReportedUnverified(t *testing.T) {
 		{"no erasure wrote it", unclaimed, "no erasure wrote this escrow row"},
 		{"written for another account", other, "different account"},
 		{"subject not tombstoned", live, "not tombstoned"},
+		{"subject without its tombstone address", untombed, "does not hold its erasure tombstone address"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

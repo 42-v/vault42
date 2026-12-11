@@ -79,3 +79,37 @@ func TestL43FatalRunKeepsWrittenRecordsAsPartial(t *testing.T) {
 		t.Errorf("stderr does not say the kept file is incomplete:\n%s", got.stderr)
 	}
 }
+
+// When <out>.partial is already taken, nothing there is overwritten and the
+// written records stay at --out, which stderr names.
+func TestL43FatalRunWithThePartialNameTakenKeepsTheOutput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "recovered.jsonl")
+	if err := os.WriteFile(path+".partial", []byte("an earlier run's records\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o := &opened{rows: &fakeRows{
+		rows:    []escrowRow{goodRow(t, sampleEmail)},
+		iterErr: os.ErrDeadlineExceeded,
+	}}
+	got := exercise(t, []string{"--key", writeKey(t, escrowKey), "--dsn", "postgres://offline/vault", "--out", path}, o)
+	if got.code != 1 {
+		t.Fatalf("exit %d, want 1", got.code)
+	}
+	if data, err := os.ReadFile(path); err != nil || !strings.Contains(string(data), sampleEmail) {
+		t.Fatalf("the written records were not left at --out: %v %q", err, data)
+	}
+	if data, _ := os.ReadFile(path + ".partial"); string(data) != "an earlier run's records\n" {
+		t.Fatalf("the existing .partial was overwritten: %q", data)
+	}
+	if !strings.Contains(got.stderr, "it stays at "+path) {
+		t.Errorf("stderr does not say where the records stayed:\n%s", got.stderr)
+	}
+}
+
+// A NULL deleted_at is named as such; the column forbids it, the check does not
+// rely on that.
+func TestDeletedAtProblemNamesANull(t *testing.T) {
+	if got := deletedAtProblem(pgtype.Timestamptz{}); got != "is NULL" {
+		t.Fatalf("deletedAtProblem(NULL) = %q, want %q", got, "is NULL")
+	}
+}
