@@ -257,6 +257,51 @@ func TestSecondFactorVerify_RefusedWhileLocked(t *testing.T) {
 	})
 }
 
+// The backup-code verify, the mailed-code verify and the mailed-code resend
+// take the same lock, and answer with it alone: nothing is looked up, checked
+// or mailed behind the refusal.
+func TestSecondFactorLock_HoldsAtTheBackupAndMailedCodeEndpoints(t *testing.T) {
+	for name, serve := range map[string]func(*service.AuthService, *mocks.MockUserRepo, *httptest.ResponseRecorder, *http.Request){
+		"backup code verify": func(svc *service.AuthService, _ *mocks.MockUserRepo, w *httptest.ResponseRecorder, r *http.Request) {
+			NewBackupCodeHandler(&mocks.MockBackupCodeRepo{}, []byte("backup-hmac-key"), svc, false).Verify(w, r)
+		},
+		"mailed code verify": func(svc *service.AuthService, users *mocks.MockUserRepo, w *httptest.ResponseRecorder, r *http.Request) {
+			NewEmailOTPHandler(svc, users, false).Verify(w, r)
+		},
+		"mailed code resend": func(svc *service.AuthService, users *mocks.MockUserRepo, w *httptest.ResponseRecorder, r *http.Request) {
+			NewEmailOTPHandler(svc, users, false).Resend(w, r)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := acctMFAAuthService(t, fixUsers(), &mocks.MockCache{}, nil, nil)
+			svc.SetMFALockouts(&mocks.MockMFALockoutRepo{})
+			for i := 0; i < 50; i++ {
+				svc.RecordMFAFailure(context.Background(), "user-1", "203.0.113.7", "UA")
+			}
+			looked := false
+			users := &mocks.MockUserRepo{GetByIDFn: func(context.Context, string) (*model.User, error) {
+				looked = true
+				return &model.User{ID: "user-1", Email: "owner@example.com"}, nil
+			}}
+			req := httptest.NewRequest(http.MethodPost, "/auth/2fa/x",
+				jsonBody(t, map[string]string{"code": "123456"}))
+			req.RemoteAddr = "203.0.113.7:5000"
+			req = acctChallengeRequest(req, "user-1", "chal-locked")
+			rec := httptest.NewRecorder()
+
+			serve(svc, users, rec, req)
+
+			if rec.Code != http.StatusForbidden || strings.Count(rec.Body.String(), `"error"`) != 1 ||
+				!strings.Contains(rec.Body.String(), "second_factor_locked") {
+				t.Fatalf("want one 403 second_factor_locked, got %d %s", rec.Code, rec.Body.String())
+			}
+			if looked {
+				t.Fatal("the account was looked up behind the refusal")
+			}
+		})
+	}
+}
+
 func fixPasswordHandler(c *mocks.MockCache, users *mocks.MockUserRepo) *PasswordHandler {
 	return NewPasswordHandler(users, &mocks.MockPasswordHistoryRepo{}, &mocks.MockRefreshTokenRepo{},
 		&mocks.MockEmailSender{}, newTestAuditLogger(), c, "https://vault.test", "TestVault", "", 15, nil, false)

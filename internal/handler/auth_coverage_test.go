@@ -702,3 +702,66 @@ func TestVerifyEmail_TokenIsSingleUse(t *testing.T) {
 		t.Errorf("the address was verified %d times, want once", verified)
 	}
 }
+
+// A link bound to a password digest verifies through the digest check only,
+// and only while it is the account's current link and the password it was
+// minted for is still the account's.
+func TestVerifyEmail_BoundLinkVerifiesOnlyItsOwnCurrentPassword(t *testing.T) {
+	const token = "verify-bound-token"
+	tokenHash := vaultcrypto.SHA256Hex(token)
+	for name, tc := range map[string]struct {
+		current  string // the account's current link hash; "" for none recorded
+		matches  bool   // what the digest check answers
+		status   int
+		checking bool // whether the digest check is reached
+	}{
+		"current and unchanged":  {current: tokenHash, matches: true, status: http.StatusOK, checking: true},
+		"password replaced":      {current: tokenHash, matches: false, status: http.StatusBadRequest, checking: true},
+		"superseded by new link": {current: "another-link-hash", matches: true, status: http.StatusBadRequest},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			mc := cache.NewMemoryCache()
+			defer mc.Close()
+			if err := mc.Set(ctx, "verify:"+tokenHash, "user-123|digest-1", time.Hour); err != nil {
+				t.Fatal(err)
+			}
+			if err := mc.Set(ctx, "verify_user:user-123", tc.current, time.Hour); err != nil {
+				t.Fatal(err)
+			}
+			var checked []string
+			unbound := 0
+			users := &mocks.MockUserRepo{
+				VerifyEmailForPasswordFn: func(_ context.Context, id, digest string) (bool, error) {
+					checked = append(checked, id+"|"+digest)
+					return tc.matches, nil
+				},
+				VerifyEmailFn: func(context.Context, string) error { unbound++; return nil },
+			}
+			tokenSvc, _ := newTestTokenService(t)
+			auditLog := newTestAuditLogger()
+			authSvc := service.NewAuthService(
+				users, &mocks.MockRefreshTokenRepo{}, &mocks.MockDeviceRepo{},
+				&mocks.MockPasswordHistoryRepo{}, tokenSvc, nil, auditLog,
+				nil, mc, nil, "https://vault.test", "TestVault", "", 15, false, nil,
+			)
+			h := NewAuthHandler(authSvc, users, mc, auditLog, "", false, nil)
+
+			rec := httptest.NewRecorder()
+			h.VerifyEmail(rec, httptest.NewRequest(http.MethodGet, "/auth/verify-email?token="+token, nil))
+
+			if rec.Code != tc.status {
+				t.Fatalf("status %d, want %d: %s", rec.Code, tc.status, rec.Body.String())
+			}
+			if tc.status != http.StatusOK && !strings.Contains(rec.Body.String(), "invalid_or_expired_token") {
+				t.Errorf("body %s, want invalid_or_expired_token", rec.Body.String())
+			}
+			if unbound != 0 {
+				t.Error("a bound link was verified without its digest")
+			}
+			if reached := len(checked) == 1 && checked[0] == "user-123|digest-1"; reached != tc.checking {
+				t.Errorf("digest checks %v; want reached=%v", checked, tc.checking)
+			}
+		})
+	}
+}
