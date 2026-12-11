@@ -144,6 +144,9 @@ func TestCompiledOverride_LegitimateOverrideStillRendersForLiveData(t *testing.T
 		if !strings.Contains(html, `href="`+liveResetURL+`"`) || !strings.Contains(html, liveCode) {
 			t.Errorf("the live link or code is missing from the message:\n%s", html)
 		}
+		if !strings.Contains(html, "<h1>Your Acme Portal code</h1>") {
+			t.Errorf("the body was not handed the subject this message was sent with:\n%s", html)
+		}
 	}
 }
 
