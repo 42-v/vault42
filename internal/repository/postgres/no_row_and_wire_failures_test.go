@@ -116,19 +116,20 @@ func TestBackupCodeReplaceFailsLoudlyAtEveryStep(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			inserted := false
-			rules := []apPGRule{{match: tc.failing, reply: refuse(tc.ready)}}
+			failing := apPGRule{match: tc.failing, reply: refuse(tc.ready)}
 			if tc.failing == "INSERT INTO auth.backup_codes" {
-				rules[0].reply = func(q string) []byte { inserted = true; return refuse(tc.ready)(q) }
+				failing.reply = func(q string) []byte { inserted = true; return refuse(tc.ready)(q) }
 			}
-			rules = append(rules,
-				apPGRule{match: "begin", reply: ok("BEGIN")},
-				apPGRule{match: "pg_advisory_xact_lock", reply: ok("SELECT 1")},
-				apPGRule{match: "UPDATE auth.backup_codes", reply: ok("UPDATE 10")},
-				apPGRule{match: "INSERT INTO auth.backup_codes", reply: func(string) []byte {
+			rules := []apPGRule{
+				failing,
+				{match: "begin", reply: ok("BEGIN")},
+				{match: "pg_advisory_xact_lock", reply: ok("SELECT 1")},
+				{match: "UPDATE auth.backup_codes", reply: ok("UPDATE 10")},
+				{match: "INSERT INTO auth.backup_codes", reply: func(string) []byte {
 					inserted = true
 					return apTag("INSERT 0 1", apReadyInTx())("")
 				}},
-			)
+			}
 			codes := []*model.BackupCode{{ID: "c-1", CodeHash: "h-1", CreatedAt: time.Now()}}
 
 			err := NewBackupCodeRepo(apStartPG(t, rules...)).ReplaceAllForUser(context.Background(), "u-1", codes)
