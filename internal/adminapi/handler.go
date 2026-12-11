@@ -1079,16 +1079,6 @@ var redactedConfigKeys = map[string]bool{
 	"admin_token_hash": true,
 }
 
-// reservedConfigKeys are the server's own bookkeeping in auth.admin_config, written
-// by the process and never by an operator. Setting admin_token_hash replaces the CLI
-// credential, and deleting first_admin_bootstrapped_at reopens first boot, so these
-// are out of reach of the API even for a super_admin.
-var reservedConfigKeys = map[string]bool{
-	"admin_token_hash":            true,
-	"hmac_secret_fingerprint":     true,
-	"first_admin_bootstrapped_at": true,
-}
-
 // GetConfig handles GET /admin/config. entries is a key/value object, not a
 // list, so it carries no list envelope; an empty store is an empty object
 // rather than null. Credential-bearing keys (see redactedConfigKeys) are
@@ -1197,10 +1187,6 @@ func (h *Handler) UpdateConfig(w http.ResponseWriter, r *http.Request) {
 		h.refuseConfigKey(w, r, key, reason, "set")
 		return
 	}
-	if reservedConfigKeys[key] {
-		httputil.WriteError(w, http.StatusForbidden, "reserved_key")
-		return
-	}
 
 	var req struct {
 		Value string `json:"value"`
@@ -1236,10 +1222,6 @@ func (h *Handler) DeleteConfig(w http.ResponseWriter, r *http.Request) {
 	// answered 200 "deleted" for strings that could never have been keys.
 	if reason, ok := h.configKeyWritable(key); !ok {
 		h.refuseConfigKey(w, r, key, reason, "delete")
-		return
-	}
-	if reservedConfigKeys[key] {
-		httputil.WriteError(w, http.StatusForbidden, "reserved_key")
 		return
 	}
 
