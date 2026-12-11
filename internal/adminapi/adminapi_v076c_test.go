@@ -163,8 +163,9 @@ func TestCreateClient_RoleMustBeAClientRole(t *testing.T) {
 			rec := httptest.NewRecorder()
 			body := `{"name":"svc-role","role":"` + role + `","scopes":["read"]}`
 			h.CreateClient(rec, withActor(jsonReq(http.MethodPost, "/admin/clients", body)))
-			// An empty role is refused first, as missing_role (TestCreateClient's
-			// mutation-truth case pins that code); every other one as invalid_role.
+			// An empty role is refused first, as missing_role
+			// (TestCreateClientRequiresARoleAndAuditsWhatItGranted pins that
+			// code); every other one as invalid_role.
 			want := "invalid_role"
 			if role == "" {
 				want = "missing_role"

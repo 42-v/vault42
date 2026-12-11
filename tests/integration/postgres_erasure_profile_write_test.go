@@ -59,10 +59,13 @@ func TestErasedUserProfileWriteIsRefused(t *testing.T) {
 	}
 
 	// Erase one of them the way the product does, through the function that is
-	// the tombstone's only legitimate writer.
+	// the tombstone's only legitimate writer, with the escrow it requires since
+	// migration 052.
+	escrow := testEscrow()
 	if _, err := adminPool.Exec(ctx,
-		`SELECT auth.erase_user_identity($1, $2, 'self', 'test', NULL, NULL, NULL)`,
-		erasedID, "deleted-"+erasedID+"@deleted.invalid"); err != nil {
+		`SELECT auth.erase_user_identity($1, $2, 'self', 'test', $3, $4, $5)`,
+		erasedID, "deleted-"+erasedID+"@deleted.invalid",
+		escrow.ID, escrow.Pseudonym, escrow.Payload); err != nil {
 		t.Fatalf("erase: %v", err)
 	}
 

@@ -126,7 +126,7 @@ func atkDBSetupPG(t *testing.T) (*pgxpool.Pool, func()) {
 	}
 
 	// The erasure probes in this suite build ErasureService with no recovery
-	// key, which writes no escrow. Since migration 050 the database refuses that
+	// key, which writes no escrow. Since migration 052 the database refuses that
 	// unless the operator has said so (M-14); this is that operator statement,
 	// exactly as docs/UPGRADING.md gives it for a deployment with no key.
 	if _, err := migConn.Exec(ctx, `UPDATE auth.erasure_policy SET escrow_required = FALSE`); err != nil {

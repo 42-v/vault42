@@ -672,6 +672,10 @@ func TestOWASP_A02_2025_ProductionProfileRefusesInsecureDefaults(t *testing.T) {
 			TLSCertFile:      "/tls/cert.pem",
 			TLSKeyFile:       "/tls/key.pem",
 			RateLimitEnabled: true,
+			// Production refuses to start without being told what is in front
+			// of it; that refusal is TestProductionRefusesAnUnsetTrustedProxies
+			// in internal/config.
+			TrustedProxies: []string{"10.0.0.0/8"},
 		}
 	}
 	if err := secure(config.ProfileProduction).Validate(); err != nil {
