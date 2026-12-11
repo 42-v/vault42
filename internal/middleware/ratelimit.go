@@ -502,10 +502,12 @@ func noteUnreadForwardingHeader(r *http.Request) {
 	metrics.RecordUnreadForwardingHeader()
 	now := time.Now().Unix()
 	last := unreadForwarding.lastLog.Load()
-	if last != 0 && now-last < int64(unreadForwardingLogEvery/time.Second) {
-		return
-	}
-	if !unreadForwarding.lastLog.CompareAndSwap(last, now) {
+	due := last == 0 || now-last >= int64(unreadForwardingLogEvery/time.Second)
+	// One request reports for the interval: the one that moves the mark. A
+	// request that finds it already moved lost to a concurrent one, and that one
+	// reports for both. Without the claim two of them write a line each, and the
+	// second line's count of requests since the last report can be negative.
+	if !due || !unreadForwarding.lastLog.CompareAndSwap(last, now) {
 		return
 	}
 	since := total - unreadForwarding.reported.Swap(total)

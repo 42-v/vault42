@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -50,6 +51,54 @@ func TestAForwardingHeaderWithNoTrustedProxyIsReportedAndStillIgnored(t *testing
 	}
 	if strings.Contains(out, "198.51.100.66") || strings.Contains(out, "10.99.0.5") {
 		t.Errorf("warning carries a whole address:\n%s", out)
+	}
+}
+
+// One interval, one report, however many requests land in it at once. The caller
+// chooses how many requests there are, so a burst that each found the interval
+// run out and each wrote a line would be a log the caller can fill; and the
+// count the line carries is taken once, by the one request that claimed it.
+//
+// Two requests have to read the time of the last report within nanoseconds of
+// each other to both claim an interval, so one burst rarely shows a throttle
+// that lets them. The burst is repeated, each on an interval that has run out,
+// until a throttle without that property fails here far more often than not.
+func TestConcurrentRequestsInOneIntervalAreReportedOnce(t *testing.T) {
+	SetTrustedProxies(nil)
+	before := UnreadForwardingHeaders()
+
+	const bursts, requests = 400, 32
+	h := ClientIPContext(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	out := captureLog(t, func() {
+		for range bursts {
+			unreadForwarding.lastLog.Store(0)
+			var wg sync.WaitGroup
+			start := make(chan struct{})
+			for range requests {
+				req := httptest.NewRequest(http.MethodPost, "/auth/login", nil)
+				req.RemoteAddr = "10.99.0.5:41000"
+				req.Header.Set("X-Forwarded-For", "198.51.100.66")
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					h.ServeHTTP(httptest.NewRecorder(), req)
+				}()
+			}
+			close(start)
+			wg.Wait()
+		}
+	})
+
+	if got := UnreadForwardingHeaders() - before; got != bursts*requests {
+		t.Errorf("counted %d requests with an unread forwarding header, want %d", got, bursts*requests)
+	}
+	if n := strings.Count(out, "SECURITY WARNING"); n != bursts {
+		t.Errorf("logged %d warnings for %d bursts of %d concurrent requests, want exactly one per burst",
+			n, bursts, requests)
+	}
+	if strings.Contains(out, "WARNING: -") || strings.Contains(out, "WARNING: 0 ") {
+		t.Errorf("a warning reports a count of requests that is not positive")
 	}
 }
 
