@@ -4,11 +4,13 @@
 
 Fixes from the security review of 1.1.3, carried onto 1.2.0. Six migrations (047 to 052), new
 error codes and admin routes, and several changes a client, relying party or
-operator can see; three of them are breaking (client-credentials tokens have
-their own `token_type`, `DELETE /user/account` requires step-up, and the
-production profile requires `TRUSTED_PROXIES`). See `docs/UPGRADING.md`.
+operator can see; four of them are breaking (client-credentials tokens have
+their own `token_type`, `DELETE /user/account` requires step-up, the
+production profile requires `TRUSTED_PROXIES`, and a deployment without a
+recovery key erases no account until its operator sets the erasure policy).
+See `docs/UPGRADING.md`.
 
-A minor release although those three break: each is the fix for a finding, and
+A minor release although those four break: each is the fix for a finding, and
 `SECURITY.md` ("Versioning and compatibility") now says when a security fix may
 change the public surface without a major bump.
 
