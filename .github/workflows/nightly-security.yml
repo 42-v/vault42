@@ -280,18 +280,22 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: 1
 
-  # The frontend image is deployed by the chart and built by nothing: no
-  # workflow builds web/Dockerfile, and charts/vault/values.yaml names a
-  # bare `vault-frontend` with no registry. So it cannot join the matrix above,
-  # which scans images this repository builds.
+  # The frontend image is deployed by the chart and published by nothing:
+  # release.yml does not build web/Dockerfile, and charts/vault/values.yaml
+  # names a bare `vault-frontend` with no registry. This job builds it from
+  # web/Dockerfile and scans what comes out.
   #
-  # Its OS package surface is entirely its base image: web/Dockerfile only
-  # COPYs static files on top. Scanning the base by the digest the Dockerfile
-  # pins therefore gives the same package findings with no SPA build and no
-  # container build at all, and reading the digest out of the file rather than
-  # repeating it here means the two cannot drift apart.
-  trivy-frontend-base:
-    name: Trivy Frontend Base Image
+  # What comes out, not the base. web/Dockerfile upgrades the base's Alpine
+  # packages as it builds, so the image an operator runs carries fixes the
+  # pinned digest does not, and a scan of the digest reports findings that
+  # image no longer has while saying nothing about the upgrade layer itself.
+  #
+  # It is a job of its own rather than a row in the matrix above because its
+  # build context is web/, not the repository root, it needs a stand-in for the
+  # SPA build, and it first requires the FROM line to carry a digest: the
+  # digest is still what decides which nginx build the image is.
+  trivy-frontend-image:
+    name: Trivy Frontend Image
     if: >-
       github.event_name == 'schedule' || inputs.full_scan || inputs.image_scan
     runs-on: ubuntu-24.04
@@ -301,27 +305,37 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Resolve the pinned base image
-        id: base
+      - name: Require a digest-pinned base image
         shell: bash
         run: |
           set -euo pipefail
           ref=$(sed -n 's/^FROM  *\([^ ]*\).*/\1/p' web/Dockerfile | head -1)
           if [ -z "$ref" ]; then
-            echo "::error::no FROM line in web/Dockerfile; nothing to scan" >&2
+            echo "::error::no FROM line in web/Dockerfile; nothing to build" >&2
             exit 1
           fi
           case "$ref" in
             *@sha256:*) ;;
             *) echo "::error::web/Dockerfile base $ref is not digest-pinned" >&2; exit 1 ;;
           esac
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
-          echo "scanning $ref"
+          echo "base image $ref"
 
-      - name: Run Trivy (frontend base)
+      # web/dist is the SPA build output, which is not in the repository, and
+      # COPY fails on a missing source. The scan reads OS packages, which the
+      # static files cannot change, so an empty directory gives the same
+      # findings without a pnpm install and a Vite build. The context is web/,
+      # which has no .dockerignore; the root one, which excludes web/dist/,
+      # applies only to a build whose context is the repository root.
+      - name: Stand in for the SPA build
+        run: mkdir -p web/dist
+
+      - name: Build frontend image for scanning
+        run: scripts/ci-build-image.sh vault-frontend:scan web/Dockerfile web
+
+      - name: Run Trivy (frontend)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: ${{ steps.base.outputs.ref }}
+          image-ref: vault-frontend:scan
           severity: HIGH,CRITICAL
           exit-code: 1
 

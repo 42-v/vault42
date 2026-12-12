@@ -62,6 +62,15 @@ See `docs/UPGRADING.md` for what an operator, a client or an integrator can see.
   14.0.2 (GHSA-3g3m-2fjr-6pw4) for two moderate advisories published since
   1.1.3. All three are development tooling. `pnpm audit` reports no known
   vulnerabilities at any severity.
+* **The frontend image's base had ten HIGH CVEs, and no newer build to move
+  to.** The pinned nginx-unprivileged digest (Alpine 3.24.2), still what
+  `alpine-slim` resolves to, carried CVE-2026-140044 in busybox, busybox-binsh
+  and ssl_client; CVE-2026-107494 and CVE-2026-124709 in libcrypto3 and
+  libssl3; CVE-2026-107891 in musl and musl-utils; and CVE-2026-85091 in zlib,
+  all fixed by Alpine, and the nightly scan had been red on it since at least
+  2026-11-29. `web/Dockerfile` keeps the digest and runs `apk upgrade` as root
+  before returning to uid 101, and the nightly Trivy Frontend Image job now
+  builds the image and scans that rather than the base.
 * **The blob quota held per pod, not per owner.** Two pods could each read the total, decide an upload
   fit, and both store it: one owner held 4 blobs against a limit of 1 in the test that shows it. It is
   now a database lock, like the document store's. A named replacement that fails rolls back, where it

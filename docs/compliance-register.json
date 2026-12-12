@@ -7688,7 +7688,7 @@
         "TestSSDF_800_218_EveryCitedPracticeIsAutomated",
         "TestOWASP_A08_2025_DependencyResolutionIsIntegrityPinned"
       ],
-      "notes": "Met: go mod verify checks every module against its recorded hash and go mod tidy -diff fails when the manifest and the imports disagree, both on every pull request touching Go; the frontend resolves through a frozen lockfile that pins by integrity. Nightly govulncheck reports at symbol level rather than module level, so a vulnerable package that is present but never called is reported as such instead of as a finding to argue about, and Trivy scans the source, the images and the frontend base separately."
+      "notes": "Met: go mod verify checks every module against its recorded hash and go mod tidy -diff fails when the manifest and the imports disagree, both on every pull request touching Go; the frontend resolves through a frozen lockfile that pins by integrity. Nightly govulncheck reports at symbol level rather than module level, so a vulnerable package that is present but never called is reported as such instead of as a finding to argue about, and Trivy scans the source, the product images and the built frontend image separately."
     },
     {
       "standard": "NIST SP 800-218",

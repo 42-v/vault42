@@ -136,7 +136,12 @@ repository that calls the function directly has to move to the new signature.
 * **The login page hides providers the server does not offer.** A deployment that relied on the
   buttons being there has none to lose: they led to `400 unknown_provider`.
 
-**Frontend image.** No change.
+**Frontend image.** The base digest is unchanged, but the image now upgrades the base's Alpine
+packages when it is built, which takes in the fixes for ten HIGH findings the pinned base still
+carries (busybox, OpenSSL, musl and zlib; see `CHANGELOG.md`). Rebuild the image to pick them up;
+re-pulling one you built from an earlier tree does not. The nginx build, the configuration and the
+chart values do not change. Two builds on different days can differ in Alpine package revisions,
+because each takes whatever Alpine has fixed by then.
 
 ---
 
