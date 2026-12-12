@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 (unreleased)
+## 1.2.0 (2026-12-12)
 
 A minor release: new routes in the SPA and new API in the Vue SDK, and two migrations: 045
 keeps a federated login's `auth_time` on its refresh family, and 046 makes the erasure
