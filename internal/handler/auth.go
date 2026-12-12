@@ -337,14 +337,15 @@ func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The password is checked in the statement that verifies: a registration
-	// that replaced it after this link was mailed (and before its own link
-	// retired this one) leaves nothing for this link to verify (R5-AUTH-4).
+	// The password is checked against the link's keyed digest, and the update
+	// is conditional on the hash that was checked: a registration that replaced
+	// it after this link was mailed (and before its own link retired this one)
+	// leaves nothing for this link to verify (R5-AUTH-4).
 	if digest == "" {
 		err = h.users.VerifyEmail(r.Context(), userID)
 	} else {
 		var ok bool
-		if ok, err = h.users.VerifyEmailForPassword(r.Context(), userID, digest); err == nil && !ok {
+		if ok, err = h.auth.VerifyEmailForLink(r.Context(), userID, digest); err == nil && !ok {
 			WriteError(w, http.StatusBadRequest, "invalid_or_expired_token")
 			return
 		}

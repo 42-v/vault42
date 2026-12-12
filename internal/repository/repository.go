@@ -73,10 +73,11 @@ type UserRepository interface {
 	// claimed in the meantime.
 	ReplacePendingPassword(ctx context.Context, id, passwordHash string) (bool, error)
 	// VerifyEmailForPassword marks the address verified only while the
-	// password is still the one the verification link was minted for
-	// (passwordDigest is PasswordDigest of that hash). It reports false when
-	// the password has been replaced since.
-	VerifyEmailForPassword(ctx context.Context, id, passwordDigest string) (bool, error)
+	// account's password hash is still passwordHash, the hash the caller has
+	// just checked the verification link's keyed digest against
+	// (service.AuthService.VerifyEmailForLink). It reports false when the
+	// password has been replaced since.
+	VerifyEmailForPassword(ctx context.Context, id, passwordHash string) (bool, error)
 	// InvalidateSessions stamps the instant before which no access or
 	// 2fa_challenge token issued to the user is honored, and returns it.
 	InvalidateSessions(ctx context.Context, id string) (time.Time, error)

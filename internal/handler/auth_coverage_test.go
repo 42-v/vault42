@@ -706,24 +706,50 @@ func TestVerifyEmail_TokenIsSingleUse(t *testing.T) {
 // A link bound to a password digest verifies through the digest check only,
 // and only while it is the account's current link and the password it was
 // minted for is still the account's.
+//
+// The digest is keyed with the server's HMAC secret, so the handler's service
+// reads the row and checks it, and the repository's update is then
+// conditional on the hash that was checked. A link carrying a digest in the
+// unkeyed form issued before that change fails closed.
 func TestVerifyEmail_BoundLinkVerifiesOnlyItsOwnCurrentPassword(t *testing.T) {
 	const token = "verify-bound-token"
+	const onFile = "$argon2id$v=19$m=47104,t=1,p=1$b25maWxl$storedvalue"
+	const earlier = "$argon2id$v=19$m=47104,t=1,p=1$ZWFybGllcg$earliervalue"
+	hmacKey := []byte("0123456789abcdef0123456789abcdef")
 	tokenHash := vaultcrypto.SHA256Hex(token)
 	for name, tc := range map[string]struct {
 		current  string // the account's current link hash; "" for none recorded
-		matches  bool   // what the digest check answers
+		digest   string // what the link carries
+		repoSays bool   // what the conditional update answers
 		status   int
-		checking bool // whether the digest check is reached
+		checking bool // whether the conditional update is reached
 	}{
-		"current and unchanged":  {current: tokenHash, matches: true, status: http.StatusOK, checking: true},
-		"password replaced":      {current: tokenHash, matches: false, status: http.StatusBadRequest, checking: true},
-		"superseded by new link": {current: "another-link-hash", matches: true, status: http.StatusBadRequest},
+		"current and unchanged": {
+			current: tokenHash, digest: service.PasswordDigest(hmacKey, onFile),
+			repoSays: true, status: http.StatusOK, checking: true,
+		},
+		"password replaced before the click": {
+			current: tokenHash, digest: service.PasswordDigest(hmacKey, earlier),
+			repoSays: true, status: http.StatusBadRequest,
+		},
+		"password replaced between check and update": {
+			current: tokenHash, digest: service.PasswordDigest(hmacKey, onFile),
+			repoSays: false, status: http.StatusBadRequest, checking: true,
+		},
+		"superseded by new link": {
+			current: "another-link-hash", digest: service.PasswordDigest(hmacKey, onFile),
+			repoSays: true, status: http.StatusBadRequest,
+		},
+		"minted before the digest was keyed": {
+			current: tokenHash, digest: vaultcrypto.SHA256Hex(onFile),
+			repoSays: true, status: http.StatusBadRequest,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			mc := cache.NewMemoryCache()
 			defer mc.Close()
-			if err := mc.Set(ctx, "verify:"+tokenHash, "user-123|digest-1", time.Hour); err != nil {
+			if err := mc.Set(ctx, "verify:"+tokenHash, "user-123|"+tc.digest, time.Hour); err != nil {
 				t.Fatal(err)
 			}
 			if err := mc.Set(ctx, "verify_user:user-123", tc.current, time.Hour); err != nil {
@@ -732,9 +758,12 @@ func TestVerifyEmail_BoundLinkVerifiesOnlyItsOwnCurrentPassword(t *testing.T) {
 			var checked []string
 			unbound := 0
 			users := &mocks.MockUserRepo{
-				VerifyEmailForPasswordFn: func(_ context.Context, id, digest string) (bool, error) {
-					checked = append(checked, id+"|"+digest)
-					return tc.matches, nil
+				GetByIDFn: func(_ context.Context, id string) (*model.User, error) {
+					return &model.User{ID: id, PasswordHash: onFile}, nil
+				},
+				VerifyEmailForPasswordFn: func(_ context.Context, id, stored string) (bool, error) {
+					checked = append(checked, id+"|"+stored)
+					return tc.repoSays, nil
 				},
 				VerifyEmailFn: func(context.Context, string) error { unbound++; return nil },
 			}
@@ -743,7 +772,7 @@ func TestVerifyEmail_BoundLinkVerifiesOnlyItsOwnCurrentPassword(t *testing.T) {
 			authSvc := service.NewAuthService(
 				users, &mocks.MockRefreshTokenRepo{}, &mocks.MockDeviceRepo{},
 				&mocks.MockPasswordHistoryRepo{}, tokenSvc, nil, auditLog,
-				nil, mc, nil, "https://vault.test", "TestVault", "", 15, false, nil,
+				nil, mc, nil, "https://vault.test", "TestVault", "", 15, false, hmacKey,
 			)
 			h := NewAuthHandler(authSvc, users, mc, auditLog, "", false, nil)
 
@@ -759,8 +788,11 @@ func TestVerifyEmail_BoundLinkVerifiesOnlyItsOwnCurrentPassword(t *testing.T) {
 			if unbound != 0 {
 				t.Error("a bound link was verified without its digest")
 			}
-			if reached := len(checked) == 1 && checked[0] == "user-123|digest-1"; reached != tc.checking {
-				t.Errorf("digest checks %v; want reached=%v", checked, tc.checking)
+			if reached := len(checked) == 1 && checked[0] == "user-123|"+onFile; reached != tc.checking {
+				t.Errorf("conditional updates %v; want reached=%v", checked, tc.checking)
+			}
+			if !tc.checking && len(checked) != 0 {
+				t.Errorf("a link that failed the digest check reached the update: %v", checked)
 			}
 		})
 	}

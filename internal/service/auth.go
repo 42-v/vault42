@@ -646,14 +646,59 @@ const verifyTokenTTL = 24 * time.Hour
 func verifyTokenKey(tokenHash string) string { return "verify:" + tokenHash }
 func verifyUserKey(userID string) string     { return "verify_user:" + userID }
 
+// verificationBindingLabel separates the verification-link password binding
+// from every other MAC taken under the server's HMAC secret (the cache seal in
+// internal/cache/bound.go, the signed codes). Versioned, so a change of
+// construction is a new label rather than a silent reinterpretation.
+const verificationBindingLabel = "vault42 verification-link password binding v1\x00"
+
 // PasswordDigest is what a verification link records about the password it
-// was minted for: a digest, so the cache never holds the hash itself.
-func PasswordDigest(passwordHash string) string { return vaultcrypto.SHA256Hex(passwordHash) }
+// was minted for: HMAC-SHA-256 of the stored password hash under the server's
+// HMAC secret, so the cache never holds the hash itself and what it does hold
+// is of no use without the server's key.
+//
+// It used to be a bare SHA-256 of the hash: a fast, unkeyed function of
+// password-derived material. Anyone holding the cache value could test a
+// candidate hash against it, and anyone holding a hash (a database dump, a
+// backup) could compute the value a link carries. Keyed, neither works without
+// the secret. The comparison it feeds is VerificationDigestMatches, which is
+// constant-time.
+func PasswordDigest(key []byte, passwordHash string) string {
+	return vaultcrypto.HMACSign([]byte(verificationBindingLabel+passwordHash), key)
+}
+
+// VerificationDigestMatches reports, in constant time, whether digest is what
+// PasswordDigest gives for passwordHash under key.
+func VerificationDigestMatches(key []byte, passwordHash, digest string) bool {
+	return vaultcrypto.HMACVerify([]byte(verificationBindingLabel+passwordHash), key, digest)
+}
 
 // VerificationLinkValue is the value stored under a link's token hash: the
-// account, and the digest of the password in force when the link was minted.
-func VerificationLinkValue(userID, passwordHash string) string {
-	return userID + "|" + PasswordDigest(passwordHash)
+// account, and the keyed digest of the password in force when the link was
+// minted.
+func VerificationLinkValue(key []byte, userID, passwordHash string) string {
+	return userID + "|" + PasswordDigest(key, passwordHash)
+}
+
+// VerifyEmailForLink verifies userID's address for a link bound to digest. It
+// reports false, with no error, when the account is gone or its password is no
+// longer the one the link was minted for.
+//
+// The digest is keyed, so the database cannot recompute it; the row is read
+// and checked here, and the update is then conditional on the password hash
+// being exactly the one checked. A registration that replaces the password
+// between the read and the update leaves the update nothing to match, so the
+// R5-AUTH-4 guarantee (a link never verifies a password its recipient has not
+// seen) holds as it did when the comparison was in the statement.
+func (s *AuthService) VerifyEmailForLink(ctx context.Context, userID, digest string) (bool, error) {
+	user, err := s.users.GetByID(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	if user == nil || !VerificationDigestMatches(s.hmacSecret, user.PasswordHash, digest) {
+		return false, nil
+	}
+	return s.users.VerifyEmailForPassword(ctx, userID, user.PasswordHash)
 }
 
 // ParseVerificationLinkValue reads VerificationLinkValue back. A link stored
@@ -733,7 +778,7 @@ func (s *AuthService) sendPasswordSignupVerification(ctx context.Context, to, us
 		return
 	}
 	app := vaultemail.AppFromContext(ctx)
-	linkValue := VerificationLinkValue(userID, passwordHash)
+	linkValue := VerificationLinkValue(s.hmacSecret, userID, passwordHash)
 	deferwork.Go(func(ctx context.Context) {
 		s.sendVerificationEmailWithValue(ctx, to, userID, app, redirectTo, linkValue)
 	})
@@ -774,7 +819,7 @@ func (s *AuthService) sendVerificationEmailWithValue(ctx context.Context, to, us
 		linkValue = userID
 		if s.users != nil {
 			if user, err := s.users.GetByID(ctx, userID); err == nil && user != nil {
-				linkValue = VerificationLinkValue(userID, user.PasswordHash)
+				linkValue = VerificationLinkValue(s.hmacSecret, userID, user.PasswordHash)
 			} else {
 				log.Printf("auth: verification link for %s minted unbound: account not readable: %v", userID, err)
 			}

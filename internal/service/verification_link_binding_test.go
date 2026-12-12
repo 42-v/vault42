@@ -56,8 +56,16 @@ func TestRegister_VerificationLinkIsBoundToTheRegistrationsOwnPassword(t *testin
 	if userID != res.UserID || written == "" {
 		t.Fatalf("link value %q, user %q, written hash %q", link, res.UserID, written)
 	}
-	if digest != PasswordDigest(written) {
+	if digest != PasswordDigest(svc.hmacSecret, written) {
 		t.Fatalf("the link is bound to digest %s, want the registration's own password (%s); the replacement's is %s",
-			digest, PasswordDigest(written), PasswordDigest(replacementHash))
+			digest, PasswordDigest(svc.hmacSecret, written), PasswordDigest(svc.hmacSecret, replacementHash))
+	}
+	// The check the verification path runs agrees: the link matches the hash
+	// the registration wrote and not the one that replaced it.
+	if !VerificationDigestMatches(svc.hmacSecret, written, digest) {
+		t.Error("the link's digest does not match the registration's own password hash")
+	}
+	if VerificationDigestMatches(svc.hmacSecret, replacementHash, digest) {
+		t.Error("the link's digest matches the replacement's password hash")
 	}
 }
