@@ -111,7 +111,10 @@ func main() {
 	}
 	// The process is committed to running now, so what Load read can be wiped.
 	config.ConsumeLoadedSecrets()
-	log.Printf("Configuration loaded:\n%s", cfg)
+	// Summary, not the Config itself: handing the struct to the formatter makes
+	// the line only as safe as String's redaction of every field ever added,
+	// whereas Summary prints an allow-list and nothing else.
+	log.Printf("Configuration loaded:\n%s", cfg.Summary())
 
 	// Run migrations (using vault_mig role).
 	if cfg.AutoMigrate || migrateOnly {

@@ -26,6 +26,25 @@ executed, it says so.
 
 ---
 
+## 1.3.0 to the next release
+
+No migration and no configuration change. Two things an operator can see:
+
+1. **Signup verification links minted by 1.3.0 stop verifying.** A link now
+   carries an HMAC-SHA-256 of the account's stored password hash, keyed with
+   `HMAC_SECRET_FILE`, instead of an unkeyed SHA-256 of it. A 1.3.0 link answers
+   `400 invalid_or_expired_token` and changes nothing (it fails closed). Links
+   live at most 24 hours; a user holding one registers the address again, which
+   mails a new link. Rotating `HMAC_SECRET_FILE` has the same effect on
+   outstanding links, as it already had through the cache seal.
+2. **The startup line `Configuration loaded:` changed shape.** Secrets read
+   `set` or `<not set>` instead of `<redacted>`, and a new `password_min_length=`
+   field reports the minimum against its profile floor (`15 (the floor)`,
+   `above 15`), not as the number configured. A log alert matching the old text
+   needs updating.
+
+---
+
 ## 1.2.0 to 1.3.0
 
 This release carries the 1.1.3 security review's fixes onto 1.2.0. An upgrade from 1.1.3 reads

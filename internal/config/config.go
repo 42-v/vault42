@@ -671,14 +671,25 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	// The refusal states the setting and the rule in fixed text and never the
+	// value that was configured. This error ends in log.Fatalf, and a message
+	// built from the policy field put a value read from a password-named setting
+	// into the log; the operator already knows what they set, what they need is
+	// the bound. The figures are passwordMinLengthFloor and
+	// devPasswordMinLengthFloor, held equal to this text by
+	// TestPasswordFloorRefusalStatesTheRuleNotTheValue.
 	if floor := passwordFloorFor(c.Profile); c.PasswordMinLength < floor {
-		return nil, fmt.Errorf("VAULT_PASSWORD_MIN_LENGTH must be at least %d in %s profile (got %d)", floor, c.Profile, c.PasswordMinLength)
+		if c.Profile == ProfileDev {
+			return nil, fmt.Errorf("VAULT_PASSWORD_MIN_LENGTH must be at least 8 in %s profile", c.Profile)
+		}
+		return nil, fmt.Errorf("VAULT_PASSWORD_MIN_LENGTH must be at least 15 in %s profile", c.Profile)
 	}
 
-	// Enforce HMAC secret minimum length in non-dev profiles
+	// Enforce HMAC secret minimum length in non-dev profiles. The length of a
+	// secret is a fact about the secret, so the refusal does not print it.
 	if len(c.HMACSecret) > 0 && len(c.HMACSecret) < 32 {
 		if c.Profile != ProfileDev {
-			return nil, fmt.Errorf("HMAC secret must be at least 32 bytes (got %d)", len(c.HMACSecret))
+			return nil, fmt.Errorf("HMAC secret must be at least 32 bytes (HMAC_SECRET_FILE holds fewer)")
 		}
 		log.Println("SECURITY WARNING: HMAC secret is shorter than 32 bytes")
 	}
@@ -725,11 +736,14 @@ func (c *Config) Validate() error {
 	if c.Profile == ProfileDev {
 		return nil
 	}
+	// These refusals say whether the secret is missing or merely short, and not
+	// how long it is: the length of a secret is a fact about the secret, and the
+	// error is printed by log.Fatalf.
 	if len(c.HMACSecret) < 32 {
-		return fmt.Errorf("HMAC_SECRET_FILE required (>=32 bytes) in %s profile (got %d)", c.Profile, len(c.HMACSecret))
+		return fmt.Errorf("HMAC_SECRET_FILE required (>=32 bytes) in %s profile (%s)", c.Profile, lengthShortfall(len(c.HMACSecret), "too short"))
 	}
 	if len(c.Pepper) < 32 {
-		return fmt.Errorf("VAULT_PEPPER_FILE required (>=32 bytes) in %s profile (got %d)", c.Profile, len(c.Pepper))
+		return fmt.Errorf("VAULT_PEPPER_FILE required (>=32 bytes) in %s profile (%s)", c.Profile, lengthShortfall(len(c.Pepper), "too short"))
 	}
 	// Production is the only profile that must have a master key at boot.
 	// HMAC and pepper already refuse to start without theirs; the master key
@@ -738,7 +752,7 @@ func (c *Config) Validate() error {
 	// and TOTP, identity, blobs and service documents would fail at request
 	// time. Embedded, honeypot and dev keep that trade-off.
 	if c.Profile == ProfileProduction && len(c.MasterKey) != 32 {
-		return fmt.Errorf("MASTER_KEY_FILE required (32 bytes) in %s profile (got %d)", c.Profile, len(c.MasterKey))
+		return fmt.Errorf("MASTER_KEY_FILE required (32 bytes) in %s profile (%s)", c.Profile, lengthShortfall(len(c.MasterKey), "not 32 bytes"))
 	}
 	if c.Origin == "" {
 		return fmt.Errorf("VAULT_ORIGIN required in %s profile", c.Profile)
@@ -1196,7 +1210,9 @@ func (c *Config) checkAdminTokenFile() error {
 		}
 	case len(secret) < adminTokenMinLength:
 		if c.Profile != ProfileDev {
-			return fmt.Errorf("admin token in ADMIN_TOKEN_FILE %q is %d characters; %s profile requires at least %d", path, len(secret), c.Profile, adminTokenMinLength)
+			// The length of the token is not printed: it is a fact about the
+			// credential, and this error reaches log.Fatalf.
+			return fmt.Errorf("admin token in ADMIN_TOKEN_FILE %q is shorter than the %d characters %s profile requires", path, adminTokenMinLength, c.Profile)
 		}
 		log.Printf("SECURITY WARNING: admin token in ADMIN_TOKEN_FILE is shorter than %d characters", adminTokenMinLength)
 	}
@@ -1435,11 +1451,92 @@ func (c *Config) RPHost() string {
 	return "localhost"
 }
 
+// lengthShortfall says why a secret of n bytes failed a length rule without
+// saying n: "not set" when there is nothing, otherwise the fixed word the
+// caller gives for its rule. The answer comes from a comparison, so no value
+// derived from the secret reaches the refusal it is printed in.
+func lengthShortfall(n int, otherwise string) string {
+	if n == 0 {
+		return "not set"
+	}
+	return otherwise
+}
+
+// Summary is what cmd/vault logs once the configuration is accepted.
+//
+// It is built from an allow-list: every field it prints is named below, none
+// of them holds a secret, and none of them is read from a field whose name
+// says it does. Secret-bearing settings appear only as "set" or "not set",
+// decided by a comparison, so not even a redacted rendering of them is formed.
+// The startup log used to hand the whole Config to the formatter and rely on
+// String to redact. That made the log line depend on String keeping up with
+// every field ever added to Config, and one verb away from dumping all of them
+// (%#v ignores String).
+//
+// The password policy is reported the same way. Load refuses a minimum below
+// the profile's floor, so by the time this runs the minimum is at least that
+// floor; what is printed is the floor and whether the configured minimum sits
+// on it or above it. The configured figure itself is in the manifest and in
+// docs/config.md, not in the log.
+//
+// A new field is absent from the log until it is added here, which is the
+// safe direction to fail.
+func (c *Config) Summary() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "profile=%s listen=%s origin=%s\n", c.Profile, c.ListenAddr, c.Origin)
+	fmt.Fprintf(&b, "tls=%v db=%s:%s/%s cache=%s\n", c.TLSEnabled, c.DBHost, c.DBPort, c.DBName, c.CacheBackend)
+	fmt.Fprintf(&b, "master_key=%s kms_root_key=%s pepper=%s hmac=%s recovery_pubkey=%s\n",
+		setOrNot(len(c.MasterKey) > 0), setOrNot(len(c.KMSRootKey) > 0), setOrNot(c.Pepper != ""),
+		setOrNot(len(c.HMACSecret) > 0), setOrNot(len(c.RecoveryPublicKeyPEM) > 0))
+	fmt.Fprintf(&b, "db_mig_pass=%s db_app_pass=%s redis_pass=%s\n",
+		setOrNot(c.DBMigPassword != ""), setOrNot(c.DBAppPassword != ""), setOrNot(c.RedisPass != ""))
+	fmt.Fprintf(&b, "sendgrid_key=%s smtp_user=%s smtp_pass=%s\n",
+		setOrNot(c.SendGridAPIKey != ""), setOrNot(c.SMTPUser != ""), setOrNot(c.SMTPPass != ""))
+	fmt.Fprintf(&b, "oauth_secrets=google:%s github:%s facebook:%s\n",
+		setOrNot(c.OAuthGoogleClientSecret != ""), setOrNot(c.OAuthGitHubClientSecret != ""),
+		setOrNot(c.OAuthFacebookClientSecret != ""))
+	fmt.Fprintf(&b, "access_ttl=%s refresh_ttl=%s remember_ttl=%s\n",
+		c.AccessTokenTTL, c.RefreshTokenTTL, c.RememberMeTTL)
+	fmt.Fprintf(&b, "password_min_length=%s hibp=%v\n", c.minLengthAgainstFloor(), c.HIBPCheck)
+	return b.String()
+}
+
+// minLengthAgainstFloor reports the password minimum for Summary against the
+// profile's floor: on it, above it or (for a Config that did not come through
+// Load) below it. The floor is fixed text per profile and the configured value
+// is only compared, never formatted. TestSummaryReportsThePasswordFloorNotTheValue
+// holds the text to passwordMinLengthFloor and devPasswordMinLengthFloor.
+func (c *Config) minLengthAgainstFloor() string {
+	floor := "15"
+	if c.Profile == ProfileDev {
+		floor = "8"
+	}
+	switch limit := passwordFloorFor(c.Profile); {
+	case c.PasswordMinLength > limit:
+		return "above " + floor
+	case c.PasswordMinLength < limit:
+		return "below " + floor
+	default:
+		return floor + " (the floor)"
+	}
+}
+
+// setOrNot renders a presence test for Summary.
+func setOrNot(present bool) string {
+	if present {
+		return "set"
+	}
+	return "<not set>"
+}
+
 // String returns a redacted config summary (safe for logging).
-// String renders a configuration summary suitable for boot-time logging.
 // Every secret-bearing field is explicitly routed through redact()/redactStr()
 // so static analyzers can see the sanitizer; new secret fields added to Config
 // MUST also be added here with an explicit redactor, never printed raw.
+//
+// The startup log does not use it: cmd/vault logs Summary, which is built from
+// an allow-list. String stays for every other caller that formats a Config
+// with %s or %v, so those keep getting the redacted form.
 func (c *Config) String() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "profile=%s listen=%s origin=%s\n", c.Profile, c.ListenAddr, c.Origin)

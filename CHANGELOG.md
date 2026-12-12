@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+### Fixed -- security
+
+* **A verification link stored an unkeyed hash of the password hash.** 1.3.0
+  bound each signup verification link to the password it was minted for by
+  storing the SHA-256 of the stored Argon2id string in the cache: a fast,
+  unkeyed function of password-derived material. The link now stores an
+  HMAC-SHA-256 of that string under the server's HMAC secret, checked in
+  constant time; the database update stays conditional on the exact hash that
+  was checked, so a replaced password still verifies nothing. **Links minted by
+  1.3.0 stop verifying on upgrade** and answer `invalid_or_expired_token` (they
+  fail closed); they live at most 24 hours, and registering the address again
+  mails a new link. See `docs/UPGRADING.md`.
+
+* **Configuration refusals printed the values they refused.** The
+  `VAULT_PASSWORD_MIN_LENGTH` floor refusal printed the configured minimum, and
+  the `HMAC_SECRET_FILE`, `VAULT_PEPPER_FILE`, `MASTER_KEY_FILE` and
+  `ADMIN_TOKEN_FILE` refusals printed the length of the secret. Each now states
+  the setting and the rule in fixed text ("not set", "too short",
+  "not 32 bytes"), and these errors end in the startup `log.Fatalf`.
+
+### Changed
+
+* **The startup configuration line is an allow-list.** `cmd/vault` logs
+  `Config.Summary()` instead of formatting the whole `Config`. Secrets appear as
+  `set` or `<not set>` (previously `<redacted>` or `<not set>`), and a new
+  `password_min_length=` field reports the minimum against its profile floor
+  (`15 (the floor)`, `above 15`), not as the configured number.
+  `Config.String()` still redacts for its other callers.
+
 ## 1.3.0 (2026-12-12)
 
 Fixes from the security review of 1.1.3, carried onto 1.2.0. Six migrations (047 to 052), new
