@@ -39,6 +39,21 @@ type Config struct {
 	// date-check one refuses the handshake. Empty checks nothing.
 	ClientCRLFiles []string
 
+	// AllowClientCertWithoutEKU (ADMIN_GW_ALLOW_CLIENT_CERT_WITHOUT_EKU) admits a
+	// client certificate that carries no extended key usage extension. Default
+	// false: the leaf must name clientAuth. It exists so operator certificates
+	// issued before scripts/generate-admin-certs.sh set the extension keep
+	// working until they are reissued; the gateway logs a SECURITY WARNING at
+	// startup while it is set.
+	AllowClientCertWithoutEKU bool
+
+	// ConfigKeyAllowlist (ADMIN_GW_CONFIG_KEY_ALLOWLIST, comma-separated) names
+	// the auth.admin_config keys PUT/DELETE /admin/config/{key} may touch. An
+	// entry is an exact key, or a prefix ending in "*". Empty keeps the
+	// built-in default, "ops.*". The keys vault42 itself keeps in that table
+	// are never writable through the API whatever this says.
+	ConfigKeyAllowlist []string
+
 	// Session configuration
 	SessionTTL time.Duration // ADMIN_GW_SESSION_TTL — default: 1h
 
@@ -120,6 +135,9 @@ func LoadConfig() (*Config, error) {
 
 		ClientCNAllowlist: splitList(os.Getenv("ADMIN_GW_CLIENT_CN_ALLOWLIST")),
 		ClientCRLFiles:    splitList(os.Getenv("ADMIN_GW_CLIENT_CRL_FILE")),
+
+		AllowClientCertWithoutEKU: envBool("ADMIN_GW_ALLOW_CLIENT_CERT_WITHOUT_EKU"),
+		ConfigKeyAllowlist:        splitList(os.Getenv("ADMIN_GW_CONFIG_KEY_ALLOWLIST")),
 
 		SessionTTL: envDuration("ADMIN_GW_SESSION_TTL", time.Hour),
 

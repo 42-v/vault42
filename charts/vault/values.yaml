@@ -68,7 +68,10 @@ origin: "https://auth.example.com"
 # -- Application display name
 appName: "The Vault"
 
-# -- Enable auto-migration at startup
+# -- Run schema migrations before the server starts. They run in a `migrate`
+# init container that alone mounts the migration role's password (secrets.keys.
+# dbMigPassword); the serving container never gets it (L-44). With false, run
+# migrations yourself (e.g. a Job with VAULT_MIGRATE_ONLY=true).
 autoMigrate: true
 
 # -- Enable rate limiting
@@ -143,7 +146,10 @@ keyRotation:
 # the reason one line deep in the logs.
 forceSecureCookies: true
 
-# -- Trusted proxy CIDR ranges for X-Forwarded-For (TRUSTED_PROXIES)
+# -- Trusted proxy CIDR ranges for X-Forwarded-For (TRUSTED_PROXIES). List the
+# proxy's own address or the narrowest CIDR that holds it. A whole pod network
+# (10.0.0.0/8, or even the cluster's pod CIDR) trusts every pod on it, and any of
+# them can then forge X-Forwarded-For to get fresh rate-limit buckets (M-23).
 trustedProxies: ""
 
 # -- Header a trusted proxy puts the real client address in (REAL_IP_HEADER),
@@ -696,12 +702,12 @@ readinessProbe:
   initialDelaySeconds: 5
   periodSeconds: 5
 
-# -- Startup probe configuration. autoMigrate is on by default, so the first
-# boot against a new or upgraded database runs the schema migration before the
-# server answers anything. Without a startup probe the liveness probe's
-# initialDelaySeconds is what has to cover that migration, and a slow one on a
-# large database gets the pod killed part-way through it. failureThreshold x
-# periodSeconds is the budget: five minutes here.
+# -- Startup probe configuration. The schema migration runs in the migrate init
+# container (L-44), before this probe starts counting; the probe covers the
+# server's own start. Without a startup probe the liveness probe's
+# initialDelaySeconds is what has to cover a slow start, and the pod is killed
+# part-way through it. failureThreshold x periodSeconds is the budget: five
+# minutes here.
 startupProbe:
   httpGet:
     path: /healthz
@@ -868,7 +874,8 @@ bridge:
   webhookURL: ""
   # -- Key in secrets for bridge admin token
   adminTokenKey: "bridge-admin-token"
-  # -- CIDR list for proxy IP detection
+  # -- Addresses/CIDRs of the proxy in front of the bridge. Empty when clients
+  # connect to the bridge directly. Wider than an IPv4 /8 or IPv6 /32 fails to render.
   trustedProxies: ""
   # -- Header from proxy (e.g. CF-Connecting-IP)
   realIPHeader: ""

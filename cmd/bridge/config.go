@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/42-v/vault42/internal/forwarded"
 )
 
 // Config holds all bridge configuration. Every field is sourced from a BRIDGE_*
@@ -86,6 +88,16 @@ type Config struct {
 	// with nothing counting them is how a slow upstream turns a request flood
 	// into an unbounded connection table. Zero disables the cap.
 	MaxInflight int
+	// HoneypotMaxInflight caps requests in flight to the honeypot
+	// (BRIDGE_HONEYPOT_MAX_INFLIGHT). Default: 16. It is a pool of its own, so
+	// flagged callers cannot use up MaxInflight and real users cannot be shed
+	// by them, and one address may hold at most a quarter of it. The honeypot
+	// runs an Argon2 hash per login; size this for what it can take, not for
+	// what a scanner would like. Zero disables the cap.
+	HoneypotMaxInflight int
+	// RedisPassword authenticates to RedisAddr, read from the file named by
+	// BRIDGE_REDIS_PASSWORD_FILE. Empty sends no AUTH.
+	RedisPassword string
 	// StripHeaders are additional request headers deleted before the request
 	// reaches an upstream (BRIDGE_STRIP_HEADERS, comma separated).
 	//
@@ -118,6 +130,8 @@ func LoadConfig() (*Config, error) {
 		LogLevel:           envOr("BRIDGE_LOG_LEVEL", "info"),
 		MaxBodyBytes:       int64(envInt("BRIDGE_MAX_BODY_BYTES", 16<<20)),
 		MaxInflight:        envInt("BRIDGE_MAX_INFLIGHT", 512),
+
+		HoneypotMaxInflight: envInt("BRIDGE_HONEYPOT_MAX_INFLIGHT", 16),
 	}
 
 	for _, h := range strings.Split(os.Getenv("BRIDGE_STRIP_HEADERS"), ",") {
@@ -158,23 +172,55 @@ func LoadConfig() (*Config, error) {
 		_ = os.WriteFile(tokenFile, make([]byte, len(data)), 0o600) // #nosec G703 -- best-effort zeroing
 	}
 
-	// Parse trusted proxies
+	// The Redis password is kept for the life of the process, unlike the admin
+	// token above: the connection is re-established after an error and has to
+	// authenticate again.
+	if passFile := os.Getenv("BRIDGE_REDIS_PASSWORD_FILE"); passFile != "" {
+		data, err := os.ReadFile(passFile) // #nosec G304,G703 -- operator-configured path via env var, not user input
+		if err != nil {
+			return nil, fmt.Errorf("reading redis password file: %w", err)
+		}
+		cfg.RedisPassword = strings.TrimSpace(string(data))
+	}
+
+	// Parse trusted proxies with the vault's parser and width rule. This was
+	// net.ParseCIDR with no width check, so 0.0.0.0/0, ::/0 and a leading-zero
+	// 0.0.0.0/00 (which the vault refuses) loaded and let any client name the
+	// address the bridge flags (R7 V3-2). Empty stays legitimate: the bridge
+	// then reads no forwarding header and keys every client on its peer
+	// address, which is right when the bridge is exposed directly.
 	proxies := os.Getenv("BRIDGE_TRUSTED_PROXIES")
 	if proxies != "" {
-		for _, cidr := range strings.Split(proxies, ",") {
-			cidr = strings.TrimSpace(cidr)
-			if cidr == "" {
+		for _, entry := range strings.Split(proxies, ",") {
+			entry = strings.TrimSpace(entry)
+			if entry == "" {
 				continue
 			}
-			_, network, err := net.ParseCIDR(cidr)
+			network, err := trustedProxyEntry(entry)
 			if err != nil {
-				return nil, fmt.Errorf("invalid trusted proxy CIDR %q: %w", cidr, err)
+				return nil, err
 			}
 			cfg.TrustedProxies = append(cfg.TrustedProxies, network)
 		}
 	}
 
 	return cfg, nil
+}
+
+// trustedProxyEntry parses one BRIDGE_TRUSTED_PROXIES entry, refusing what
+// the vault's production profile refuses in TRUSTED_PROXIES: an entry
+// forwarded.ParseTrustedPrefix cannot read, and one wider than an IPv4 /8 or
+// an IPv6 /32. The chart applies vault.trustedProxyProblem to
+// bridge.trustedProxies, and tests/spec holds the chart and this together.
+func trustedProxyEntry(entry string) (*net.IPNet, error) {
+	p, err := forwarded.ParseTrustedPrefix(entry)
+	if err != nil {
+		return nil, fmt.Errorf("BRIDGE_TRUSTED_PROXIES entry %q is not an IP address or CIDR range: %w", entry, err)
+	}
+	if forwarded.WideTrustedPrefix(p) {
+		return nil, fmt.Errorf("BRIDGE_TRUSTED_PROXIES entry %q trusts a range wider than an IPv4 /8 or an IPv6 /32: every client inside it could name any address in the forwarding header and have the bridge flag it; list the ingress, tunnel or load balancer itself, or leave BRIDGE_TRUSTED_PROXIES empty when clients connect directly", entry)
+	}
+	return forwarded.ParseTrusted(entry)
 }
 
 // validateBounds refuses a configuration whose numbers are outside the range the
@@ -204,6 +250,7 @@ func (c *Config) validateBounds() error {
 		{"BRIDGE_FLAG_THRESHOLD", int64(c.FlagThreshold), 1, ""},
 		{"BRIDGE_MAX_BODY_BYTES", c.MaxBodyBytes, 1, ""},
 		{"BRIDGE_MAX_INFLIGHT", int64(c.MaxInflight), 0, "0 disables the cap"},
+		{"BRIDGE_HONEYPOT_MAX_INFLIGHT", int64(c.HoneypotMaxInflight), 0, "0 disables the cap"},
 	} {
 		if f.value >= f.minimum {
 			continue

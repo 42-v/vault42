@@ -24,6 +24,28 @@ const (
 // AllowedAlgorithm is the only signing algorithm name we accept.
 const AllowedAlgorithm = "RS256"
 
+// The values vault42 itself signs into the token_type claim. A fourth, "mint",
+// belongs to the mint service (service.MintedTokenType), which is the only
+// issuer of it.
+//
+// The claim is what separates credentials that share one issuer, one audience
+// and one signing key, so every verifier names the kinds it accepts and a token
+// of any other kind, or of none, is refused.
+const (
+	// TokenTypeBearer marks an end-user access token: sub is a user id.
+	TokenTypeBearer = "Bearer"
+	// TokenTypeChallenge marks the token issued between the first and the
+	// second factor. It authenticates the 2FA verify routes and nothing else.
+	TokenTypeChallenge = "2fa_challenge"
+	// TokenTypeClient marks a client-credentials token from POST /client/token:
+	// sub is a client id, not a user id. It used to be "Bearer" as well, which
+	// left the user routes unable to tell a service credential from a session,
+	// and turned a client row whose id equalled a user's id into a token for
+	// that user. The user-route middleware refuses this type; the service
+	// routes (/kms/unwrap, /mint, /service/documents) require it.
+	TokenTypeClient = "client"
+)
+
 // VaultClaims extends RegisteredClaims with Vault-specific fields.
 type VaultClaims struct {
 	vjwt.RegisteredClaims

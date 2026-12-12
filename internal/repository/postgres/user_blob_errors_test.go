@@ -84,6 +84,21 @@ func TestUserRepo_SurfacesDatabaseFailures(t *testing.T) {
 	if err := repo.VerifyEmail(ctx, "u-1"); err == nil {
 		t.Error("VerifyEmail reported success — an unverified address would be treated as verified")
 	}
+	if err := repo.UpdatePasswordRemovingSocialLinks(ctx, "u-1", "$argon2id$new"); err == nil {
+		t.Error("UpdatePasswordRemovingSocialLinks reported success — a reset would be confirmed that wrote nothing")
+	}
+	if ok, err := repo.ReplacePendingPassword(ctx, "u-1", "$argon2id$new"); err == nil || ok {
+		t.Errorf("ReplacePendingPassword = %v, %v against an unreachable database", ok, err)
+	}
+	if ok, err := repo.VerifyEmailForPassword(ctx, "u-1", "digest"); err == nil || ok {
+		t.Errorf("VerifyEmailForPassword = %v, %v against an unreachable database", ok, err)
+	}
+	if _, err := repo.InvalidateSessions(ctx, "u-1"); err == nil {
+		t.Error("InvalidateSessions reported success — tokens believed revoked would still be accepted")
+	}
+	if err := repo.InvalidateAllSessions(ctx); err == nil {
+		t.Error("InvalidateAllSessions reported success — the fleet-wide revocation would not have happened")
+	}
 }
 
 // Blobs are the user's encrypted documents. A List that returned an empty slice on a

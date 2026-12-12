@@ -49,9 +49,9 @@ Three roles with strict hierarchy (hardcoded in `internal/rbac/`):
 |------|----------|----------------------|
 | `viewer` | -- | `keys:list`, `audit:read`, `users:list`, `users:read`, `sessions:list`, `config:read`, `metrics:read`, `roles:list`, `email:read` |
 | `operator` | `viewer` | `keys:rotate`, `users:lock`, `users:unlock`, `users:reset`, `users:ban`, `sessions:revoke`, `clients:list`, `clients:read` |
-| `super_admin` | `operator` | `keys:revoke`, `users:delete`, `users:import`, `users:roles`, `clients:create`, `clients:revoke`, `clients:rotate`, `config:write`, `admins:manage`, `admins:create`, `admins:revoke`, `roles:create`, `roles:delete`, `email:write`, `email:delete` |
+| `super_admin` | `operator` | `keys:revoke`, `users:delete`, `users:import`, `users:roles`, `users:unenroll`, `clients:create`, `clients:revoke`, `clients:rotate`, `config:write`, `admins:manage`, `admins:create`, `admins:revoke`, `roles:create`, `roles:delete`, `email:write`, `email:delete` |
 
-32 permissions total. Each tier holds everything the tier below holds: viewer is list and read verbs only, operator adds the reversible containment levers, and super_admin adds everything irreversible or privilege-granting (it can create another super_admin). `sessions:list` is held by viewer but gates no route: `GET /admin/sessions` lists admin sessions and takes `admins:manage`. Permission checks are Go code -- not database queries -- so SQL injection cannot escalate privileges. `tests/spec/admin_gateway_docs_test.go` holds this table and the endpoint tables below to `internal/rbac/rbac.go` and `internal/adminapi/router.go`.
+33 permissions total. Each tier holds everything the tier below holds: viewer is list and read verbs only, operator adds the reversible containment levers, and super_admin adds everything irreversible or privilege-granting (it can create another super_admin). `sessions:list` is held by viewer but gates no route: `GET /admin/sessions` lists admin sessions and takes `admins:manage`. Permission checks are Go code -- not database queries -- so SQL injection cannot escalate privileges. `tests/spec/admin_gateway_docs_test.go` holds this table and the endpoint tables below to `internal/rbac/rbac.go` and `internal/adminapi/router.go`.
 
 ---
 
@@ -125,7 +125,8 @@ A mutation names a row that has to exist. Locking, unlocking or revoking an id t
 | `POST` | `/admin/users/import` | Session + RBAC | `users:import` | Import users from another system (accounts are claimed through a magic link) |
 | `DELETE` | `/admin/users/{id}` | Session + RBAC | `users:delete` | Erase an account (GDPR Art. 17 cascade) |
 | `POST` | `/admin/users/{id}/lock` | Session + RBAC | `users:lock` | Lock user account |
-| `POST` | `/admin/users/{id}/unlock` | Session + RBAC | `users:unlock` | Unlock user account |
+| `POST` | `/admin/users/{id}/unlock` | Session + RBAC | `users:unlock` | Unlock user account; also clears the durable second-factor lock |
+| `POST` | `/admin/users/{id}/reset-mfa` | Session + RBAC | `users:unenroll` | Remove every second factor (TOTP, passkeys, backup codes) and the second-factor lock; revokes live sessions. `super_admin` only |
 | `PUT` | `/admin/users/{id}/roles` | Session + RBAC | `users:roles` | Replace a user's role set; refuses admin-tier and off-catalog names |
 | `POST` | `/admin/users/{id}/require-password-reset` | Session + RBAC | `users:reset` | Force a password reset and revoke the account's live sessions |
 | `POST` | `/admin/users/{id}/clear-password-reset` | Session + RBAC | `users:reset` | Withdraw a forced password reset |
@@ -198,6 +199,7 @@ A mutation names a row that has to exist. Locking, unlocking or revoking an id t
 | `GET` | `/admin/admins` | Session + RBAC | `admins:manage` | List admin accounts |
 | `POST` | `/admin/admins` | Session + RBAC | `admins:create` | Create admin account (20-char min password) |
 | `POST` | `/admin/admins/{id}/revoke` | Session + RBAC | `admins:revoke` | Revoke admin (prevents self-revocation) |
+| `POST` | `/admin/admins/{id}/unlock` | Session + RBAC | `admins:create` | Clear an admin account's login lockout. Takes `admins:create` because lifting a lock returns the account's ability to log in, the authority that created it |
 
 ### HTML Dashboard
 
@@ -244,6 +246,28 @@ FIRST BOOT: super_admin "admin" created; its password was written to /run/first-
 Without a credential file and without a terminal, first boot refuses rather than storing the hash of a password nobody holds. Change this password immediately after first login. TOTP enrolment is required after that login.
 
 ---
+
+## Audit Trail on State-Changing Routes
+
+Every state-changing route (any method other than `GET`, `HEAD` or `OPTIONS`
+behind session authentication) writes an `admin_request` audit row **before**
+the handler runs: the acting admin, their role, the method and the path, never
+the body. If that row cannot be written the request is refused with
+`503 audit_unavailable` and nothing is changed. `POST /admin/auth/login` is the
+same one step earlier: a login whose `admin_login` row cannot be written
+answers `503 audit_unavailable`, and the session it created is revoked.
+`POST /admin/auth/logout` is the one exception: ending your own session
+releases nothing, so it is never refused for an audit outage; its
+`admin_logout` row is best-effort.
+
+The handler's own event (`admin_user_lock`, `admin_config_change`, ...) still
+follows and still carries the detail. It is written after the change and is
+best-effort; if it is lost the gateway logs
+`ERROR: audit: entry not written` and the `admin_request` row remains. Reads are
+not gated, so an operator can still inspect a deployment whose audit store is
+refusing writes. `admin_request` is an admin-plane event: `GET /admin/audit`
+withholds it from callers without `admins:manage`, like the rest of that
+namespace.
 
 ## Killswitch
 
@@ -387,7 +411,8 @@ The admin gateway is deployed via Vault42 Helm chart (`charts/vault/templates/ad
 
 ```bash
 helm upgrade --install vault42 charts/vault/ \
-  -f charts/vault/values.yaml
+  -f charts/vault/values.yaml \
+  --set trustedProxies=<ingress CIDR, or none>
 ```
 
 Access via SSH tunnel to the node:

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1@sha256:87999aa3d42bdc6bea60565083ee17e86d1f3339802f543c0d03998580f9cb89
 
-# Bridge build stage: stdlib only, no frontend needed.
+# Bridge build stage: stdlib and one in-repo package, no frontend needed.
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS builder
 
 ARG TARGETOS=linux
@@ -14,6 +14,10 @@ COPY go.mod go.sum ./
 RUN --mount=type=cache,id=gomod,target=/go/pkg/mod \
     go mod download
 COPY cmd/bridge/ cmd/bridge/
+# The bridge reads X-Forwarded-For with the vault's own walker, so the two
+# cannot disagree about which hop is the client. It is the only package the
+# bridge imports from this module; tests/spec holds this list to the imports.
+COPY internal/forwarded/ internal/forwarded/
 # -trimpath and -buildvcs=false, to match .goreleaser.yaml. The published image
 # and the published archive hold the same program, and until now they did not
 # hold the same binary: without -trimpath Go records every package's absolute

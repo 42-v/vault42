@@ -224,7 +224,7 @@ func asClient(req *http.Request, clientID string, scopes []string) *http.Request
 		RegisteredClaims: vjwt.RegisteredClaims{Subject: clientID},
 		ClientID:         clientID,
 		Scopes:           scopes,
-		TokenType:        "Bearer",
+		TokenType:        vaultcrypto.TokenTypeClient,
 	}
 	return req.WithContext(context.WithValue(req.Context(), middleware.ClaimsKey, claims))
 }

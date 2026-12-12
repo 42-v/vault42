@@ -106,26 +106,26 @@ public class VaultClaimsPrincipalExtensionsTests
     }
 
     /// <summary>
-    /// GetClientId returns a value the caller chose for itself, and the only thing between that
-    /// and an application writing an authorization rule against it is the documentation.
+    /// On a user token GetClientId names the application the user signed in through, not the
+    /// caller, and the only thing between that and an application writing "a service is calling"
+    /// against it is the documentation.
     /// </summary>
     /// <remarks>
-    /// It used to read "the OAuth2 client the token was issued to", which describes the
-    /// client-credentials case and is wrong for the password one: POST /auth/login copies the
-    /// request body's client_id straight into the claim, and internal/service/auth.go:695 says as
-    /// much -- "ClientID above is self-asserted body text and proves nothing". No behaviour
-    /// changed, so no behaviour can be asserted; what shipped is the warning, and the XML file is
-    /// how it reaches an IntelliSense tooltip, so that is what is checked.
+    /// Servers up to 1.1.3 copied the POST /auth/login body's client_id into the claim unverified.
+    /// Later servers sign it only for a login that authenticated as that client, and give
+    /// client-credentials tokens their own token_type, so the remarks now send the reader to
+    /// IsClientCredentials. The XML file is how that reaches an IntelliSense tooltip, so that is
+    /// what is checked.
     /// </remarks>
     [Fact]
-    public void GetClientId_IsDocumentedAsSelfAssertedRatherThanAsAnIdentity()
+    public void GetClientId_IsDocumentedAsNotProvingAServiceIsCalling()
     {
         var remarks = MemberDocs(
             "M:Vault42.AspNetCore.VaultClaimsPrincipalExtensions.GetClientId(System.Security.Claims.ClaimsPrincipal)");
 
-        Assert.Contains("Not an authenticated identity", remarks, StringComparison.Ordinal);
-        Assert.Contains("self-asserted body text", remarks, StringComparison.Ordinal);
-        Assert.Contains("authenticated with HTTP Basic", remarks, StringComparison.Ordinal);
+        Assert.Contains("depends on the kind of token", remarks, StringComparison.Ordinal);
+        Assert.Contains("unverified", remarks, StringComparison.Ordinal);
+        Assert.Contains("authenticated as that client", remarks, StringComparison.Ordinal);
     }
 
     /// <summary>Reads one member's documentation out of the XML file the package ships.</summary>

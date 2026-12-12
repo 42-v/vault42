@@ -1,13 +1,16 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/42-v/vault42/internal/audit"
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/tests/mocks"
 )
@@ -103,6 +106,48 @@ func TestAnErasedSubjectIsRefusedAtEveryGuardedWrite(t *testing.T) {
 					rt.method, rt.path, strings.TrimSpace(body))
 			}
 		})
+	}
+}
+
+// An account erased while its identity write was in flight passes every guard in
+// front of the handler. The identity service looks at the account again once the
+// row has landed, through the check the server wires into it, and removes the row.
+func TestAnIdentityWriteThatLandsAfterTheErasureIsRemoved(t *testing.T) {
+	deps, key, _ := chainProbeDeps(t)
+	var erased, written, removed atomic.Bool
+	deps.Users = &mocks.MockUserRepo{
+		GetByIDFn: func(_ context.Context, id string) (*model.User, error) {
+			return &model.User{ID: id, Email: "probe@example.com", Deleted: erased.Load()}, nil
+		},
+	}
+	deps.Identity = &mocks.MockIdentityRepo{
+		UpsertFn: func(context.Context, *model.IdentityProfile) error {
+			written.Store(true)
+			erased.Store(true)
+			return nil
+		},
+		DeleteFn: func(context.Context, string) error { removed.Store(true); return nil },
+	}
+	deps.MasterKey = bytes.Repeat([]byte{0x24}, 32)
+	deps.HMACSecret = bytes.Repeat([]byte{0x25}, 32)
+	deps.AuditLog = audit.NewLogger(&mocks.MockAuditRepo{}, 0)
+	s := New(deps)
+	h := s.Chain(s.setupRoutes())
+
+	req := httptest.NewRequest(http.MethodPut, "/user/identity", strings.NewReader(`{"given_name":"Ada"}`))
+	req.Header.Set("Authorization", "Bearer "+chainProbeSign(t, key, chainProbeClaims()))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if !written.Load() {
+		t.Fatalf("the write never reached the store (%d %s)", rec.Code, strings.TrimSpace(rec.Body.String()))
+	}
+	if !removed.Load() {
+		t.Error("the profile written for an erased account was kept")
+	}
+	if rec.Code < 400 {
+		t.Errorf("status = %d, want the write refused", rec.Code)
 	}
 }
 

@@ -179,10 +179,11 @@ func TestOAuth_CallbackDoesNotSignInWhenSocialLinkIDFails(t *testing.T) {
 	mockCache := &mocks.MockCache{
 		GetAndDeleteFn: func(context.Context, string) (string, error) { return "test-verifier", nil },
 	}
+	// A new account: the callback only writes a link for an account it has
+	// just created (an existing one is asked to confirm by mail instead), so
+	// the first draw is the user ID and the second is the link ID.
 	users := &mocks.MockUserRepo{
-		GetByEmailFn: func(_ context.Context, email string) (*model.User, error) {
-			return &model.User{ID: "existing-user-1", Email: email, EmailVerified: true}, nil
-		},
+		GetByEmailFn: func(context.Context, string) (*model.User, error) { return nil, nil },
 	}
 	var socialCreated bool
 	social := &mocks.MockSocialAccountRepo{
@@ -196,7 +197,7 @@ func TestOAuth_CallbackDoesNotSignInWhenSocialLinkIDFails(t *testing.T) {
 	}
 
 	h := newTestOAuthHandler(t, providers, withCache(mockCache), withUsers(users), withSocial(social))
-	oauthgrpStarveEntropy(t, 1)
+	oauthgrpStarveEntropy(t, 2)
 
 	rec := oauthgrpDoCallback(h, state)
 

@@ -301,7 +301,7 @@ func TestSendEmailOTPEntropyFailureCachesNoCode(t *testing.T) {
 
 	serviceAuthStarveEntropy(t, 0)
 
-	err := svc.SendEmailOTP(context.Background(), "user-1", "otp@example.com")
+	err := svc.SendEmailOTP(context.Background(), "user-1", "otp@example.com", "challenge-1")
 
 	if !errors.Is(err, errServiceAuthEntropy) {
 		t.Fatalf("err = %v, want the entropy failure to surface", err)

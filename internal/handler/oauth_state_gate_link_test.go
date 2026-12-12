@@ -99,11 +99,19 @@ func TestOAuth_Callback_RefusedAccountStateLinksNoNewIdentity(t *testing.T) {
 		t.Run(s.name, func(t *testing.T) {
 			rec, linked := runOAuthLinkGate(t, s.user)
 
-			if rec.Code != http.StatusForbidden {
-				t.Fatalf("%s account was not refused: %d %s", s.name, rec.Code, rec.Body.String())
+			// An identity that is not linked yet never signs in to an existing
+			// account, whatever its state, so the answer is the neutral
+			// link-confirmation redirect and not the state's own code: the
+			// caller has proven nothing about the account and is told nothing
+			// about it.
+			if rec.Code != http.StatusFound {
+				t.Fatalf("%s account: status %d %s, want the neutral 302", s.name, rec.Code, rec.Body.String())
 			}
-			if body := rec.Body.String(); !strings.Contains(body, s.code) {
-				t.Fatalf("%s account must answer %s, got %s", s.name, s.code, body)
+			if loc := rec.Header().Get("Location"); loc != "https://vault.test/oauth/callback#error=link_confirmation_required" {
+				t.Fatalf("%s account: redirect %q, want the link-confirmation outcome", s.name, loc)
+			}
+			if body := rec.Body.String(); strings.Contains(body, s.code) {
+				t.Fatalf("%s account: the response names the account state: %s", s.name, body)
 			}
 			if len(linked) != 0 {
 				t.Fatalf("SECURITY: the callback linked %s/%s to the %s account %s before refusing it. "+

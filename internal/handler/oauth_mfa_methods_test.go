@@ -7,10 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	vaultcrypto "github.com/42-v/vault42/internal/crypto"
+	vjwt "github.com/42-v/vault42/internal/jwt"
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/oauth2"
 	"github.com/42-v/vault42/internal/service"
@@ -84,6 +87,56 @@ func TestOAuthChallengeNamesTheFactorsTheUserCanComplete(t *testing.T) {
 	}
 }
 
+// A provider assertion never stands in for an enrolled second factor: the callback
+// issues no token pair, only a challenge, and the challenge carries the assertion as
+// the first factor rather than a password vault42 never verified. The second-factor
+// verify reads these factors to name the completed combination (AAL and amr). Read
+// back through vault42's own verifier, so this sees what that verify sees.
+func TestOAuthChallengeCarriesTheFederatedFirstFactor(t *testing.T) {
+	mfaSvc := service.NewMFAService(
+		&mocks.MockTOTPRepo{
+			GetByUserIDFn: func(context.Context, string) (*model.TOTPSecret, error) {
+				return &model.TOTPSecret{Verified: true}, nil
+			},
+		},
+		&mocks.MockWebAuthnRepo{},
+		&mocks.MockBackupCodeRepo{},
+		false,
+	)
+	// ParseAndValidate requires a hex kid, which newTestTokenService's is not.
+	signingKey := newTestRSAKey(t)
+	tokenSvc := service.NewTokenService(signingKey, "aabbccdd-11223344",
+		oidcCallbackIssuer, oidcCallbackAudience, 5*time.Minute, 24*time.Hour, 30*24*time.Hour)
+	// The callback hands a token pair over under a one-time exchange code, so a
+	// write under oauth_code: is a login completed without the second factor.
+	exchanged := false
+	values := mfaCallbackFragment(t, mfaSvc, withTokenService(tokenSvc), withCache(&mocks.MockCache{
+		GetAndDeleteFn: func(context.Context, string) (string, error) { return "test-verifier", nil },
+		SetFn: func(_ context.Context, key, _ string, _ time.Duration) error {
+			if strings.HasPrefix(key, "oauth_code:") {
+				exchanged = true
+			}
+			return nil
+		},
+	}))
+	if exchanged {
+		t.Error("the callback stored a token pair for exchange although the account owes a second factor")
+	}
+	claims, err := vaultcrypto.ParseAndValidate(values.Get("challenge_token"), func(*vjwt.Token) (any, error) {
+		return &signingKey.PublicKey, nil
+	}, oidcCallbackIssuer, oidcCallbackAudience)
+	if err != nil {
+		t.Fatalf("parse the challenge token: %v", err)
+	}
+	if claims.TokenType != "2fa_challenge" {
+		t.Errorf("token_type = %q, want 2fa_challenge", claims.TokenType)
+	}
+	if want := []string{service.MethodFederated}; !slices.Equal(claims.Factors, want) {
+		t.Errorf("the challenge carries factors %v, want %v: the completed login would claim a "+
+			"first factor vault42 did not observe", claims.Factors, want)
+	}
+}
+
 // Password login mails a code to someone with no factor enrolled under
 // VAULT_MFA_REQUIRED, and the social path issued the challenge and sent nothing, so
 // naming the method would have left them waiting for a code that never comes.
@@ -113,7 +166,7 @@ func TestOAuthChallengeWithNoFactorAndNoMailerNamesNone(t *testing.T) {
 	mfaSvc := service.NewMFAService(&mocks.MockTOTPRepo{}, &mocks.MockWebAuthnRepo{}, &mocks.MockBackupCodeRepo{}, true)
 	h := newTestOAuthHandler(t, map[string]oauth2.Provider{"google": &mockProvider{name: "google"}}, withMFA(mfaSvc))
 	h.authSvc = nil
-	if got := h.federatedChallengeMethods(context.Background(), "mfa-user-789", "mfa@example.test"); got != nil {
+	if got := h.federatedChallengeMethods(context.Background(), "mfa-user-789", "mfa@example.test", "challenge-1"); got != nil {
 		t.Errorf("methods = %v, want none when no code can be sent", got)
 	}
 }

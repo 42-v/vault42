@@ -86,7 +86,7 @@ func TestVerifyEmailOTP_WithoutCacheFailsClosed(t *testing.T) {
 		"", 12, false, nil,
 	)
 
-	if err := svc.VerifyEmailOTP(context.Background(), "user-1", "123456"); !errors.Is(err, ErrInvalidCredentials) {
+	if err := svc.VerifyEmailOTP(context.Background(), "user-1", "challenge-1", "123456"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("err = %v, want ErrInvalidCredentials — an OTP was checked with no store behind it", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -159,6 +160,43 @@ func FilterUserRoles(roles []string) []string {
 	return out
 }
 
+// ClientRoles are the role names a client row may be created with.
+//
+// auth.clients.role was free text, and POST /client/token signs it into the
+// roles claim, so whoever could write a client row chose a role name for a
+// vault-signed token: super_admin included. The user table has had
+// ReservedAdminRoles and the app_roles catalog for this; the client table had
+// nothing. Every writer in Go (the seed file, `vault add-client`,
+// POST /admin/clients) now checks this list, and migration 047 holds the same
+// one as auth.client_roles() for a writer that is not Go.
+// tests/spec/client_role_parity_test.go fails the build when the two differ.
+//
+// It is an allow-list and it is short on purpose. These are the two names the
+// shipped seed files and the documentation use. A deployment that needs another
+// adds it here and in a migration that replaces auth.client_roles(); that it
+// takes a release is the point.
+var ClientRoles = map[string]bool{
+	"service":  true,
+	"frontend": true,
+}
+
+// IsValidClientRole reports whether name may be the role of a new client row.
+// The match is exact: an allow-list has no reason to fold case or trim, and
+// "Service" is not a name anything in this tree writes.
+func IsValidClientRole(name string) bool {
+	return ClientRoles[name]
+}
+
+// ClientRoleNames lists ClientRoles in a stable order, for error messages.
+func ClientRoleNames() []string {
+	names := make([]string, 0, len(ClientRoles))
+	for name := range ClientRoles {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // Deps holds the repositories needed for seeding.
 //
 // The pepper is deliberately NOT a field here. It was one, and cmd/vault's
@@ -194,18 +232,8 @@ func Load(path string) (*File, error) {
 
 // validate checks that all required fields are present and valid.
 func validate(sf *File) error {
-	seen := make(map[string]bool)
-	for i, c := range sf.Clients {
-		if c.Name == "" {
-			return fmt.Errorf("clients[%d]: name is required", i)
-		}
-		if c.Role == "" {
-			return fmt.Errorf("clients[%d] (%s): role is required", i, c.Name)
-		}
-		if seen[c.Name] {
-			return fmt.Errorf("clients[%d]: duplicate name %q", i, c.Name)
-		}
-		seen[c.Name] = true
+	if err := validateClients(sf.Clients); err != nil {
+		return err
 	}
 
 	emails := make(map[string]bool)
@@ -271,6 +299,29 @@ func validate(sf *File) error {
 		usernames[a.Username] = true
 	}
 
+	return nil
+}
+
+// validateClients is validate's check of the clients array: a name, a role
+// from ClientRoles, and no name twice. It reports the first entry that fails.
+func validateClients(clients []ClientSeed) error {
+	seen := make(map[string]bool)
+	for i, c := range clients {
+		if c.Name == "" {
+			return fmt.Errorf("clients[%d]: name is required", i)
+		}
+		if c.Role == "" {
+			return fmt.Errorf("clients[%d] (%s): role is required", i, c.Name)
+		}
+		if !IsValidClientRole(c.Role) {
+			return fmt.Errorf("clients[%d] (%s): role %q is not a client role (allowed: %s)",
+				i, c.Name, c.Role, strings.Join(ClientRoleNames(), ", "))
+		}
+		if seen[c.Name] {
+			return fmt.Errorf("clients[%d]: duplicate name %q", i, c.Name)
+		}
+		seen[c.Name] = true
+	}
 	return nil
 }
 

@@ -62,7 +62,7 @@ func TestSetPassword_AFailedHistoryReadRefusesTheChange(t *testing.T) {
 	t.Run("reset_confirm", func(t *testing.T) {
 		written := false
 		c := &mocks.MockCache{
-			GetFn:          func(context.Context, string) (string, error) { return "user-history", nil },
+			GetFn:          resetLookup("user-history"),
 			GetAndDeleteFn: func(context.Context, string) (string, error) { return "user-history", nil },
 		}
 		h := NewPasswordHandler(

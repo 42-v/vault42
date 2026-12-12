@@ -262,8 +262,8 @@ func TestUpdateConfig_SetError500(t *testing.T) {
 	h := newTestHandler(nil, nil, nil, nil)
 	h.adminConfig = &mocks.MockAdminConfigRepo{SetFn: func(_ context.Context, _, _ string) error { return errors.New("db down") }}
 	rec := httptest.NewRecorder()
-	r := withActor(jsonReq(http.MethodPut, "/admin/config/feature_flag", `{"value":"on"}`))
-	r.SetPathValue("key", "feature_flag")
+	r := withActor(jsonReq(http.MethodPut, "/admin/config/ops.feature_flag", `{"value":"on"}`))
+	r.SetPathValue("key", "ops.feature_flag")
 	h.UpdateConfig(rec, r)
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", rec.Code)
@@ -275,8 +275,8 @@ func TestDeleteConfig_RepoError500(t *testing.T) {
 	h := newTestHandler(nil, nil, nil, nil)
 	h.adminConfig = &mocks.MockAdminConfigRepo{DeleteFn: func(_ context.Context, _ string) error { return errors.New("db down") }}
 	rec := httptest.NewRecorder()
-	r := withActor(httptest.NewRequest(http.MethodDelete, "/admin/config/feature_flag", nil))
-	r.SetPathValue("key", "feature_flag")
+	r := withActor(httptest.NewRequest(http.MethodDelete, "/admin/config/ops.feature_flag", nil))
+	r.SetPathValue("key", "ops.feature_flag")
 	h.DeleteConfig(rec, r)
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", rec.Code)

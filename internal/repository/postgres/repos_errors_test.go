@@ -95,13 +95,13 @@ func TestDeviceRepo_SurfacesDatabaseFailures(t *testing.T) {
 	if _, err := repo.ListByUser(ctx, "u-1"); err == nil {
 		t.Error("ListByUser returned no error — the user would be shown an empty device list")
 	}
-	if err := repo.UpdateLastSeen(ctx, "d-1", "203.0.113.1"); err == nil {
+	if err := repo.UpdateLastSeen(ctx, "d-1", "u-1", "203.0.113.1"); err == nil {
 		t.Error("UpdateLastSeen reported success against an unreachable database")
 	}
-	if err := repo.UpdateFriendlyName(ctx, "d-1", "laptop"); err == nil {
+	if err := repo.UpdateFriendlyName(ctx, "d-1", "u-1", "laptop"); err == nil {
 		t.Error("UpdateFriendlyName reported success against an unreachable database")
 	}
-	if err := repo.Trust(ctx, "d-1", time.Now().Add(30*24*time.Hour)); err == nil {
+	if err := repo.Trust(ctx, "d-1", "u-1", time.Now().Add(30*24*time.Hour)); err == nil {
 		t.Error("Trust reported success against an unreachable database")
 	}
 	if err := repo.Delete(ctx, "d-1", "u-1"); err == nil {

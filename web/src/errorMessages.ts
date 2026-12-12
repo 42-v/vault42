@@ -38,11 +38,17 @@ const errorKeys: Record<string, string> = {
   account_disabled: 'error.account_disabled',
   account_unavailable: 'error.account_disabled',
   too_many_attempts: 'error.too_many_attempts',
+  second_factor_locked: 'error.too_many_attempts',
   too_many_sessions: 'error.too_many_sessions',
   session_limit_reached: 'error.too_many_sessions',
   server_busy: 'error.server_busy',
   rate_limiter_unavailable: 'error.server_busy',
   dpop_replay_check_unavailable: 'error.server_busy',
+  // 503s for a store the request needs and could not reach: nothing the user
+  // did, and the same request succeeds once it is back.
+  account_state_unavailable: 'error.server_busy',
+  client_state_unavailable: 'error.server_busy',
+  audit_unavailable: 'error.server_busy',
   registration_disabled: 'error.registration_disabled',
   email_already_registered: 'error.email_already_registered',
   email_not_verified: 'error.email_not_verified',
@@ -148,6 +154,7 @@ const errorKeys: Record<string, string> = {
   internal_server_error: 'error.internal_error',
   import_claim_failed: 'error.internal_error',
   forced_reset_clear_failed: 'error.internal_error',
+  social_unlink_failed: 'error.internal_error',
   verification_failed: 'error.verification_failed',
   missing_token: 'error.missing_token',
 }

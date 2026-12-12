@@ -3,12 +3,13 @@ package config
 import (
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/42-v/vault42/internal/forwarded"
 )
 
 // This file is the gate between what an operator wrote and what this service
@@ -206,13 +207,7 @@ func checkEnvValues() error {
 		}
 	}
 
-	for _, key := range cidrEnvVars {
-		for _, entry := range splitList(os.Getenv(key)) {
-			if !isAddressOrRange(entry) {
-				errs = append(errs, fmt.Errorf("%s entry %q is not an IP address or CIDR range", key, entry))
-			}
-		}
-	}
+	errs = append(errs, checkCIDREnvValues()...)
 
 	for _, key := range countryEnvVars {
 		for _, entry := range splitList(os.Getenv(key)) {
@@ -223,6 +218,26 @@ func checkEnvValues() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// checkCIDREnvValues reports every entry of the cidrEnvVars lists that is not
+// an address or a range, in list order, for checkEnvValues.
+func checkCIDREnvValues() []error {
+	var errs []error
+	for _, key := range cidrEnvVars {
+		entries := splitList(os.Getenv(key))
+		if key == "TRUSTED_PROXIES" && isTrustedProxiesNone(entries) {
+			// The acknowledgement that there is no proxy. Only on its own:
+			// beside an address it is a typo, and falls through to be reported.
+			continue
+		}
+		for _, entry := range entries {
+			if !isAddressOrRange(entry) {
+				errs = append(errs, fmt.Errorf("%s entry %q is not an IP address or CIDR range", key, entry))
+			}
+		}
+	}
+	return errs
 }
 
 // lookupEnvValue returns the trimmed value of key and whether it carries one.
@@ -292,12 +307,11 @@ func splitList(s string) []string {
 
 // isAddressOrRange accepts what middleware.SetTrustedProxies and parseCIDRList
 // accept: a CIDR range, or a bare address they normalize to a /32 or /128.
+// All three use forwarded.ParseTrusted, so a value this check passes is the
+// value they match on (R6 V2-4).
 func isAddressOrRange(entry string) bool {
-	if strings.Contains(entry, "/") {
-		_, _, err := net.ParseCIDR(entry)
-		return err == nil
-	}
-	return net.ParseIP(entry) != nil
+	_, err := forwarded.ParseTrustedPrefix(entry)
+	return err == nil
 }
 
 // isCountryCode reports whether entry is two ASCII letters.

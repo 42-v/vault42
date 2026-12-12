@@ -1,6 +1,6 @@
 # Test Coverage Report
 
-Generated: 2026-12-08 | Tests: 5192 | Total: 99.62% statement coverage
+Generated: 2026-12-12 | Tests: 5483 | Total: 99.66% statement coverage
 
 Measured across the full suite (unit + attack + fuzz + integration +
 compliance) against `./internal/...`. Regenerate with `scripts/coverage.sh`.
@@ -13,6 +13,7 @@ compliance) against `./internal/...`. Regenerate with `scripts/coverage.sh`.
 | `internal/server` | 100.00% |
 | `internal/seed` | 100.00% |
 | `internal/sanitize` | 100.00% |
+| `internal/revocation` | 100.00% |
 | `internal/redis` | 100.00% |
 | `internal/rbac` | 100.00% |
 | `internal/outbound` | 100.00% |
@@ -25,6 +26,7 @@ compliance) against `./internal/...`. Regenerate with `scripts/coverage.sh`.
 | `internal/httputil` | 100.00% |
 | `internal/honeypot` | 100.00% |
 | `internal/frontend` | 100.00% |
+| `internal/forwarded` | 100.00% |
 | `internal/dpop` | 100.00% |
 | `internal/deferwork` | 100.00% |
 | `internal/config` | 100.00% |
@@ -32,26 +34,26 @@ compliance) against `./internal/...`. Regenerate with `scripts/coverage.sh`.
 | `internal/cache` | 100.00% |
 | `internal/audit` | 100.00% |
 | `internal/alert` | 100.00% |
-| `internal/repository/postgres` | 99.92% |
-| `internal/adminapi` | 99.84% |
-| `internal/oauth2` | 99.74% |
-| `cmd/admin-gateway` | 99.72% |
-| `internal/handler` | 99.70% |
+| `internal/repository/postgres` | 99.93% |
+| `internal/adminapi` | 99.86% |
+| `internal/oauth2` | 99.75% |
+| `internal/handler` | 99.73% |
+| `cmd/admin-gateway` | 99.73% |
+| `cmd/bridge` | 99.70% |
+| `internal/email` | 99.64% |
 | `internal/keystore` | 99.63% |
-| `cmd/bridge` | 99.59% |
-| `internal/email` | 99.58% |
 | `internal/jwt` | 99.36% |
-| `internal/service` | 99.30% |
-| `cmd/vault` | 98.45% |
+| `internal/service` | 99.36% |
+| `cmd/recover` | 98.56% |
+| `cmd/vault` | 98.55% |
 | `internal/crypto` | 98.39% |
-| `cmd/recover` | 98.15% |
 | `internal/firstboot` | 96.88% |
 
 ## Uncovered Functions
 
 | Function | File |
 |----------|------|
-| `main` | cmd/recover/main.go:134 |
+| `main` | cmd/recover/main.go:166 |
 
 ## Low Coverage (1-74%)
 

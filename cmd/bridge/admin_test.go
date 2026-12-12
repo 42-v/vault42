@@ -43,13 +43,15 @@ func TestAdminAuth(t *testing.T) {
 	}
 }
 
-// A full flag table refuses the flag. A 201 would tell the operator the source is now
-// routed to the honeypot when it is still reaching the real vault.
-func TestAdminFlagOnAFullTableIsRefusedNotCreated(t *testing.T) {
+// An operator's flag is admitted even when automatic flags have filled the table
+// (FlagManual bypasses the cap; the admin API is authenticated, so it is not a way to
+// grow the table without bound). The 201 must therefore be true: the source is
+// flagged, and nothing already held was evicted to make room.
+func TestAdminFlagOnAFullTableIsStillCreated(t *testing.T) {
 	fs := NewFlagStore(time.Hour, "")
 	defer fs.Close()
 	live := time.Now().Add(time.Hour)
-	for i := range maxTrackedIPs {
+	for i := range maxFlaggedIPs {
 		ip := fmt.Sprintf("10.%d.%d.%d", i>>16&255, i>>8&255, i&255)
 		fs.flags[ip] = &FlagEntry{IP: ip, ExpiresAt: live}
 	}
@@ -61,18 +63,17 @@ func TestAdminFlagOnAFullTableIsRefusedNotCreated(t *testing.T) {
 	w := httptest.NewRecorder()
 	ah.ServeFlag(w, req)
 
-	if w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusServiceUnavailable)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want %d: an operator flag is not refused by the cap", w.Code, http.StatusCreated)
 	}
-	var resp map[string]string
-	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("body is not JSON: %v (%q)", err, w.Body.String())
+	if !fs.IsFlagged("2001:db8::7") {
+		t.Error("the operator was told the flag was created, and it did not take effect")
 	}
-	if resp["error"] != "flag_table_full" {
-		t.Errorf("error = %q, want flag_table_full", resp["error"])
+	if !fs.IsFlagged("10.0.0.1") {
+		t.Error("an existing flag was evicted to admit the operator's")
 	}
-	if fs.IsFlagged("2001:db8::7") {
-		t.Error("a refused flag took effect")
+	if got := len(fs.flags); got != maxFlaggedIPs+1 {
+		t.Errorf("entries = %d, want %d", got, maxFlaggedIPs+1)
 	}
 }
 

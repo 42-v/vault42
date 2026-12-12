@@ -8,9 +8,9 @@ Vault42 issues its own tokens and is an OAuth2 *client* of other providers. It i
 | Go | Vue | C# | |
 |---|---|---|---|
 | ![Go](https://img.shields.io/badge/Go-1.27.5-00ADD8?style=flat&logo=go&logoColor=white) | ![Vue](https://img.shields.io/badge/Vue-3.5.44-4FC08D?style=flat&logo=vuedotjs&logoColor=white) | ![.NET](https://img.shields.io/badge/.NET-10.0-512BD4?style=flat&logo=dotnet&logoColor=white) | ![License](https://img.shields.io/badge/License-MIT-155724?style=flat&labelColor=000) |
-| ![Go Tests](https://img.shields.io/badge/Tests-5192-155724?style=flat&labelColor=000) | ![Vue Tests](https://img.shields.io/badge/Tests-1426-155724?style=flat&labelColor=000) | ![C# Tests](https://img.shields.io/badge/Tests-272-155724?style=flat&labelColor=000) | ![Total](https://img.shields.io/badge/Total-6890_tests-155724?style=flat&labelColor=000) |
+| ![Go Tests](https://img.shields.io/badge/Tests-5483-155724?style=flat&labelColor=000) | ![Vue Tests](https://img.shields.io/badge/Tests-1426-155724?style=flat&labelColor=000) | ![C# Tests](https://img.shields.io/badge/Tests-272-155724?style=flat&labelColor=000) | ![Total](https://img.shields.io/badge/Total-7181_tests-155724?style=flat&labelColor=000) |
 | ![Go Coverage](https://img.shields.io/badge/Coverage-100.00%25_reachable-155724?style=flat&labelColor=000) | ![Vue Coverage](https://img.shields.io/badge/Coverage-99.79%25-155724?style=flat&labelColor=000) | ![C# Coverage](https://img.shields.io/badge/Coverage-100.00%25-155724?style=flat&labelColor=000) | ![Locales](https://img.shields.io/badge/Locales-38-555?style=flat&labelColor=000) |
-| ![Go Lines](https://img.shields.io/badge/Lines-51138-555?style=flat&labelColor=000) | ![Vue Lines](https://img.shields.io/badge/Lines-7827-555?style=flat&labelColor=000) | ![C# Lines](https://img.shields.io/badge/Lines-2463-555?style=flat&labelColor=000) | ![Standards](https://img.shields.io/badge/Standards-11-555?style=flat&labelColor=000) |
+| ![Go Lines](https://img.shields.io/badge/Lines-57361-555?style=flat&labelColor=000) | ![Vue Lines](https://img.shields.io/badge/Lines-7834-555?style=flat&labelColor=000) | ![C# Lines](https://img.shields.io/badge/Lines-2622-555?style=flat&labelColor=000) | ![Standards](https://img.shields.io/badge/Standards-11-555?style=flat&labelColor=000) |
 | ![Go Deps](https://img.shields.io/badge/Deps-3-555?style=flat&labelColor=000) | ![Vue Deps](https://img.shields.io/badge/Deps-3-555?style=flat&labelColor=000) | ![C# Deps](https://img.shields.io/badge/Deps-7-555?style=flat&labelColor=000) | ![Requirements](https://img.shields.io/badge/Requirements-456-555?style=flat&labelColor=000) |
 | ![Go Transitive Deps](https://img.shields.io/badge/Transitive-15-555?style=flat&labelColor=000) | ![Vue Transitive Deps](https://img.shields.io/badge/Transitive-76-555?style=flat&labelColor=000) | ![C# Transitive Deps](https://img.shields.io/badge/Transitive-26-555?style=flat&labelColor=000) | ![Total Deps](https://img.shields.io/badge/Deps-130_total-555?style=flat&labelColor=000) |
 <!-- /badges -->
@@ -22,16 +22,16 @@ The commands below need no clone.
 
 ```bash
 # Helm chart, from the OCI registry the release pushes it to
-helm pull oci://ghcr.io/42-v/charts/vault-auth --version 1.2.0
+helm pull oci://ghcr.io/42-v/charts/vault-auth --version 1.3.0
 
 # Images: the server, the mTLS admin gateway, the honeypot bridge
-docker pull ghcr.io/42-v/vault42:1.2.0
-docker pull ghcr.io/42-v/vault42-admin-gateway:1.2.0
-docker pull ghcr.io/42-v/vault42-bridge:1.2.0
+docker pull ghcr.io/42-v/vault42:1.3.0
+docker pull ghcr.io/42-v/vault42-admin-gateway:1.3.0
+docker pull ghcr.io/42-v/vault42-bridge:1.3.0
 
 # Client SDKs
-dotnet add package Vault42.AspNetCore --version 1.2.0
-dotnet add package Vault42.Blazor --version 1.2.0
+dotnet add package Vault42.AspNetCore --version 1.3.0
+dotnet add package Vault42.Blazor --version 1.3.0
 ```
 
 A default `helm install` renders, but it will not come up on its own: the Deployment mounts
@@ -233,7 +233,7 @@ Full index with one line on each document: [docs/README.md](docs/README.md).
 | [Specification](docs/spec.md) | Authoritative spec (verified against implementation) |
 | [Architecture](docs/architecture.md) | Auth flows, middleware chain, token architecture |
 | [Configuration](docs/config.md) | Every env var, profiles, `_FILE` convention, fail-closed overrides |
-| [API Reference](docs/api.md) | 108 endpoints, schemas, curl examples: 62 on the main server, 46 on the admin gateway |
+| [API Reference](docs/api.md) | 111 endpoints, schemas, curl examples: 63 on the main server, 48 on the admin gateway |
 | [Deployment Guide](docs/deployment-guide.md) | Kubernetes install, KMS root key, upgrades, backup |
 | [Admin Gateway](docs/admin-gateway.md) | mTLS admin plane, RBAC model, admin endpoints |
 | [Bridge Deployment](docs/bridge.md) | Honeypot bridge proxy |
@@ -267,7 +267,7 @@ the images carry SBOM and SLSA provenance attestations:
 cosign verify \
   --certificate-identity-regexp '^https://github\.com/42-v/vault42/\.github/workflows/release\.yml@refs/tags/v.+$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  ghcr.io/42-v/vault42:1.2.0
+  ghcr.io/42-v/vault42:1.3.0
 ```
 
 Full instructions, covering all four artifact classes, are in

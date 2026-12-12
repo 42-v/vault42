@@ -106,8 +106,11 @@ func TestNIST63B4_2_2_2_AAL2RequiresTwoDistinctFactors(t *testing.T) {
 	if got := service.AALForMethods([]string{service.MethodPassword, service.MethodTOTP}, false); got != service.AAL2 {
 		t.Fatalf("§2.2.2: password+TOTP reached AAL%d, want AAL2", got)
 	}
-	if got := service.AALForMethods([]string{service.MethodPassword, service.MethodEmailOTP}, false); got != service.AAL2 {
-		t.Fatalf("§2.2.2: password+email-OTP reached AAL%d, want AAL2", got)
+	// §3.1.3.1: email SHALL NOT be used for out-of-band authentication. The
+	// mailed code goes to the mailbox the password-reset link goes to, so it is
+	// not a second, independent factor and must not be reported as one.
+	if got := service.AALForMethods([]string{service.MethodPassword, service.MethodEmailOTP}, false); got != service.AAL1 {
+		t.Fatalf("§2.2.2: password+email-OTP reached AAL%d, want AAL1", got)
 	}
 	// §5.1.7 / §5.2.4: a WebAuthn assertion is a multi-factor cryptographic
 	// authenticator only when the authenticator verified the user. With UV clear
@@ -175,13 +178,13 @@ func TestNIST63B4_3_1_3_OutOfBandEmailOTPBindsToRequestAndExpires(t *testing.T) 
 	captured := &capturedOTPSet{}
 	svc := emailOTPServiceWithCaptureCache(t, captured, []byte("nist-3-1-3-out-of-band-secret"))
 
-	if err := svc.SendEmailOTP(context.Background(), subject, "oob@vault.test"); err != nil {
+	if err := svc.SendEmailOTP(context.Background(), subject, "oob@vault.test", "challenge-1"); err != nil {
 		t.Fatalf("§3.1.3: SendEmailOTP failed: %v", err)
 	}
 	if !captured.called {
 		t.Fatal("§3.1.3: SendEmailOTP did not persist an out-of-band code")
 	}
-	if captured.key != "email_otp:"+subject {
+	if captured.key != "email_otp:"+subject+":challenge-1" {
 		t.Fatalf("§3.1.3: OOB code is not bound to the authenticating subject: key=%q, want email_otp:%s", captured.key, subject)
 	}
 	if captured.ttl <= 0 {
@@ -255,7 +258,7 @@ func TestNIST63B4_4_4_EphemeralAuthenticatorsExpire(t *testing.T) {
 
 	captured := &capturedOTPSet{}
 	svc := emailOTPServiceWithCaptureCache(t, captured, []byte("nist-4-4-expiration-secret"))
-	if err := svc.SendEmailOTP(context.Background(), "user-exp-0000-0000-000000000007", "exp@vault.test"); err != nil {
+	if err := svc.SendEmailOTP(context.Background(), "user-exp-0000-0000-000000000007", "exp@vault.test", "challenge-1"); err != nil {
 		t.Fatalf("§4.4: SendEmailOTP failed: %v", err)
 	}
 	if !captured.called || captured.ttl <= 0 {

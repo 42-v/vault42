@@ -161,6 +161,10 @@ func (h *Handler) RequirePasswordReset(w http.ResponseWriter, r *http.Request) {
 	} else if err := h.tokens.RevokeAllForUser(r.Context(), user.ID); err != nil {
 		revoked = false
 	}
+	// And the access tokens those families already produced; see BanUser.
+	if _, err := h.users.InvalidateSessions(r.Context(), user.ID); err != nil {
+		revoked = false
+	}
 
 	admin := GetAdmin(r.Context())
 	_ = h.auditLog.Log(r.Context(), audit.AdminUserResetRequired, admin.ID, "", r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{

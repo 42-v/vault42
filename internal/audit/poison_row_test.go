@@ -21,7 +21,7 @@ import (
 // document filed under an email address, a POST /mint subject like "user-8c1d4f"
 // — is rejected with 22P02 for as long as the row exists. InsertBatch writes the
 // whole slice in one transaction and returns on the first error
-// (internal/repository/postgres/audit.go:41-66), so one such row takes the
+// (internal/repository/postgres/audit.go:46-71), so one such row takes the
 // entire batch down with it and nothing is written.
 type poisonAuditRepo struct {
 	mu       sync.Mutex

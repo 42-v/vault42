@@ -1,5 +1,330 @@
 # Changelog
 
+## 1.3.0 (2026-12-12)
+
+Fixes from the security review of 1.1.3, carried onto 1.2.0. Six migrations (047 to 052), new
+error codes and admin routes, and several changes a client, relying party or
+operator can see; four of them are breaking (client-credentials tokens have
+their own `token_type`, `DELETE /user/account` requires step-up, the
+production profile requires `TRUSTED_PROXIES`, and a deployment without a
+recovery key erases no account until its operator sets the erasure policy).
+See `docs/UPGRADING.md`.
+
+A minor release although those four break: each is the fix for a finding, and
+`SECURITY.md` ("Versioning and compatibility") now says when a security fix may
+change the public surface without a major bump.
+
+### Fixed -- security
+
+* **The app role could erase any account with no escrow (M-14).** `vault_app`
+  and `vault_admin` hold `EXECUTE` on `auth.erase_user_identity()`, and 1.2.0's
+  form (migration 046) still accepted a NULL escrow, so one statement per
+  account retired it with no recoverable copy. Migration 052 makes the function
+  refuse an erasure without an escrow record while `auth.erasure_policy` says
+  one is required (the default, and neither app role can change it), and
+  records each escrow row against the account it was written for. Breaking for
+  deployments without a recovery key: see `docs/UPGRADING.md`.
+
+* **`cmd/recover` called a forged escrow record verified (M-15).** The escrow
+  is sealed with a public key, so a `bound` record proves only that it was not
+  moved between rows. Every output line now carries `attribution`, `verified`
+  only when the database shows the row was written by the erasure of the account
+  it names (migration 052) and that account is tombstoned; `--require-verified`
+  drops the rest.
+
+* **One escrow row blinded `cmd/recover` (L-43).** A `deleted_at` of
+  `infinity` or past year 9999, insertable by either app role and deletable by
+  neither, ended every run with exit 1 and nothing recovered. It now costs that
+  row only (exit 3), and a fatal run keeps what it wrote as `<out>.partial`.
+
+* **Redis write access reset any password (M-24).** `reset:`, `verify:` and
+  `confirm:` values were plain, so a planted entry reset a password, verified an
+  address or passed step-up. They are now sealed with an HMAC under the server
+  secret over key and value; unsealed entries read as absent. Links and step-up
+  windows opened by the previous version must be requested again after upgrade.
+
+* **Fail-closed limiters were not, on a pod booted without Redis (M-22).** The
+  production profile fell back to a per-process memory cache and reported
+  ready, so every limiter counted per pod and never answered 503. It now stays
+  `not_ready` (503) and the fail-closed limiters answer 503 until Redis is first
+  reached. Other profiles keep the fallback.
+
+* **OIDC sign-in without an `id_token` skipped the nonce (L-30).** A generic
+  OIDC provider's code exchange must now return an `id_token`; `iat` is required
+  and may not be more than 2 minutes in the future; several audiences require
+  `azp` equal to this client, and a foreign `azp` is refused.
+
+* **The vault pod held the migration role's password (L-44).** The chart mounted
+  the whole credentials Secret into the serving container. It now projects only
+  the keys that container reads; migrations run in a `migrate` init container
+  (`VAULT_MIGRATE_ONLY=true`) that alone mounts `db-mig-password`. The admin
+  gateway projects only its own four keys.
+
+* **Example values trusted every pod as a proxy (M-23).** The shipped
+  `values-dev`, `values-local` and `values-bridge` files trusted `10.0.0.0/8`
+  (bridge: all of RFC 1918) for `X-Forwarded-For`; they now use `10.42.0.0/16`
+  with a comment to narrow it to the proxy itself.
+
+* **`generate-secrets.sh` left secrets world-readable while it ran (L-72).** It
+  now sets `umask 077` before creating anything and `chmod 700`s the output
+  directory, so each file is 0600 from creation (0400 at the end, as before).
+
+* **A request could keep itself out of the audit log.** A `User-Agent` that is
+  not valid UTF-8, or a `%00` in an admin path, made PostgreSQL refuse the audit
+  insert (22021, 22P05). Every call site discards that error, so the action
+  completed with no row and no log line: failed and successful logins,
+  `POST /mint`, `POST /kms/unwrap`, admin config writes, creating a
+  `super_admin`. The audit repository now repairs every text column and every
+  metadata string (U+FFFD for invalid bytes and for NUL) before the insert, and
+  a row the server still refuses for a value in it (SQLSTATE class 22) is
+  written once more without its optional columns, marked `audit_degraded`, with
+  the refused values kept quoted in metadata. `auth.devices` and
+  `auth.admin_sessions` took the same header and lost the same row; they are
+  repaired the same way.
+* **A failed audit write is logged and counted.** `ERROR: audit: entry not
+  written` names the entry and the store's error, and
+  `vault_audit_write_failures_total` counts it. Neither existed.
+* **`POST /mint`, `POST /kms/unwrap` and the state-changing admin routes fail
+  closed on the audit trail.** A minted token or an unwrapped key is withheld
+  with `503 audit_unavailable` when its audit row cannot be written, in either
+  logger mode. The admin gateway writes an `admin_request` row before a
+  state-changing handler runs and refuses the request with the same answer when
+  it cannot; an admin login whose `admin_login` row cannot be written is refused
+  and its session revoked. See `docs/admin-gateway.md`.
+* **Unauthenticated requests could crash `cmd/bridge` (GO-2026-6859).** A
+  standard-library bug, reachable in the bridge: `concurrent map writes` when
+  `BRIDGE_MAX_BODY_BYTES` was about 2 MiB or less. Nothing moves in this
+  release: 1.2.0's toolchain (Go 1.27.5) already carries the fix. Listed here
+  because the review found it reachable on 1.1.3.
+* **A provider's token endpoint could write lines into the server log.** The
+  refused response body was formatted into the exchange error verbatim, up to a
+  megabyte of it, and the OAuth callback logs that error. The error now carries
+  a 256-byte excerpt with control characters neutralized, quoted, and the three
+  callback log lines pass the error through `SafeLogValue`.
+* **A client-credentials token was a valid credential on every user route.**
+  `POST /client/token` signed `token_type: Bearer` with `sub` set to the client
+  id, which is what a user session looks like, so only "no user has this id"
+  stood between a service credential and an account. Anything able to write
+  `auth.clients` as `vault_app` could insert a row carrying a user's id and
+  receive a token as that user: no password, no second factor, and a ban
+  ignored. Client tokens are now `token_type: client`. User routes refuse
+  that type and `/kms/unwrap`, `/mint` and `/service/documents/*` require it.
+  **Breaking for a relying party that accepts client tokens.**
+* **Client roles are validated.** `POST /client/token` signed the row's `role`
+  verbatim, `super_admin` included. The seed loader, `vault add-client` and
+  `POST /admin/clients` (`400 invalid_role`) now take `service` or `frontend`
+  only, and an admin-tier name on an older row is not signed.
+* **Federated sign-in issued `roles: ["user"]` whatever the account held.**
+  With `VAULT_MFA_REQUIRED=false` and no second factor enrolled, a user whose
+  role an admin had replaced got `user` back at every provider sign-in until
+  the first refresh, and an elevated role went missing. The callback now
+  computes roles as login, refresh and MFA completion do.
+* **A user could sign any registered client's id into their own token** by
+  naming it in the `POST /auth/login` body (`VAULT_MFA_REQUIRED=false`). The
+  mint and service-document rate limiters keyed on that claim ahead of the
+  scope check, so the user could hold a chosen service at 429, with the
+  refusals audited under its id. The claim is now signed only when the login
+  request authenticated as that client, the service routes refuse a user token
+  before the limiter, and the limiter keys on the claim of a client token only.
+* **A token with no `token_type` is refused.** The middleware read an absent
+  claim as `Bearer`. Nothing issued such a token; one omission in a future
+  issuer would have minted access tokens.
+* **Logout, sign-out-everywhere, a password change and a password reset left
+  every issued token working.** They revoked refresh tokens only, so an access
+  token kept its full 15 minutes, the 5-minute step-up window opened by
+  `POST /auth/confirm` survived the sign-out meant to end it (enough for a
+  copied token to enrol its own TOTP and lock the owner out), and a
+  `2fa_challenge` minted with the old password still completed into a new
+  session. `auth.users.sessions_valid_after` (migration 048) is stamped by each
+  of those events and by the admin lock, ban, forced reset and revoke-all;
+  `middleware.ActiveAccount` compares it with the token's `iat` on every user
+  route, behind a 10-second cache entry that the web server's own events delete,
+  and uncached on second-factor, step-up and destructive routes. The `confirm:`
+  key is deleted with it. The stamp is the start of the next clock second, so
+  no token minted in the second of the event survives it, and logout,
+  sign-out-everywhere and password change or reset wait for that second to end
+  (under a second) before answering.
+* **A banned or locked user's access token kept reading and writing until it
+  expired.** The same gate refuses a banned, disabled, operator-locked or erased
+  subject on every authenticated user route, and the write guard
+  (`middleware.LiveAccount`) now refuses the first three uncached as well.
+* **A revoked or deleted client kept using `/mint`, `/kms/unwrap` and
+  `/service/documents` for the rest of its token's lifetime.**
+  `middleware.ActiveClient` re-reads the client behind the scope gate: uncached
+  on the two oracles, cached for 10 seconds on the document routes. A refusal on
+  `/mint` is audited as `token_minted` with reason `client_revoked`.
+* **`DELETE /user/account` allowed unlimited password guesses.** Its only bound
+  was three an hour per source address. It now requires an open step-up window
+  like the other destructive routes, sits behind the fail-closed per-user
+  `pwconfirm` limiter, and counts wrong passwords against the `/auth/confirm`
+  lockout (5 in 15 minutes). **Breaking for a client that deletes accounts:**
+  call `POST /auth/confirm` first.
+* **An unconfirmed TOTP secret completed a login.** `POST /auth/2fa/totp/verify`
+  accepted a correct code for a secret that had been set up and never
+  confirmed, on a `2fa_challenge` token, and issued the session. Anyone who
+  held a session for a moment could plant a secret and answer the account's
+  second factor from then on. Only a confirmed secret satisfies a challenge
+  now (`404 totp_not_setup`, counted as a failed attempt); an unconfirmed one
+  expires after 15 minutes, is discarded on logout, session revocation and
+  any password change or reset, and starting a setup is audited (`2fa_setup`,
+  `action: setup_started`).
+* **A mailed login code belonged to the account, not to the login.** A code
+  mailed for one challenge completed any other challenge for the same user. It
+  is now keyed by the challenge's `jti`.
+* **Second-factor guessing was never stopped, only slowed** (1,440 guesses a
+  day, indefinitely). Failed TOTP, backup-code and mailed-code attempts are
+  counted per account in PostgreSQL (`auth.mfa_lockouts`): every tenth failure
+  locks the second factor for 15 min, 1 h, 4 h, 24 h, and the fiftieth locks it
+  until a password reset (at most twice), a successful verification or an
+  operator clears it. Wrong passwords never advance the count, so an address
+  alone cannot be used to lock its owner out. New error `second_factor_locked`
+  (429 with `Retry-After`, or 403 when terminal).
+* **Whoever registered an address first kept its password.** A second
+  registration for an unverified account was silently dropped, and the owner's
+  eventual verification activated an account a stranger could sign in to. A
+  registration over an account that was never verified and never used now
+  replaces its password, profile fields and verification link; a completed
+  password reset marks the address verified and retires any verification link;
+  only the newest verification link works; and with `VAULT_MFA_REQUIRED=false`
+  an account's first login is completed with a mailed code.
+* **Two reset requests in parallel left two working reset links**, and one
+  survived the other being used. Redemption honours only the link the account
+  currently names, and a completed reset ends every outstanding link.
+* **Two backup-code regenerations in parallel left twenty valid codes.** The
+  old set is retired and the new one inserted in one transaction under a
+  per-user advisory lock.
+* **Password reset confirmation shared the request route's rate-limit bucket**
+  (three requests from an address shut it out of confirming), and **a reset or
+  change accepted the current password as the new one** when it had no history
+  row. Confirmation has its own 3/hour bucket; the current hash is checked.
+* **A provider's word was enough to attach its identity to an existing
+  account.** The OAuth callback linked a provider identity to any account whose
+  address the provider called verified, before any second factor and with no
+  mail to the owner, and the link survived password resets. An existing account
+  is now linked only through a single-use confirmation mailed to its address and
+  redeemed in the browser that started the sign-in
+  (`GET /auth/oauth2/link/confirm`); the callback answers
+  `302 /oauth/callback#error=link_confirmation_required` whatever the account's
+  state. A completed password reset removes every provider link before it
+  writes the password (`500 social_unlink_failed`, password unchanged, if it
+  cannot). Each provider can be held to a list of email domains
+  (`VAULT_OIDC_<NAME>_ALLOWED_EMAIL_DOMAINS`,
+  `VAULT_OAUTH_{GOOGLE,GITHUB,FACEBOOK}_ALLOWED_EMAIL_DOMAINS`). **A generic
+  OIDC provider with no such list no longer offers to link an existing
+  account** (same `link_confirmation_required` answer, but no mail): the
+  confirmation is a consent prompt a lying IdP can lead the owner through. New accounts and existing
+  links are unaffected.
+* **An email-template override could branch on live data** and send what the
+  guard never saw, because the guard judged one sample render. The guard now
+  runs on every render; a refused override falls back to the built-in template,
+  counts in `vault_email_override_refused_total` and writes an
+  `email_override_refused` audit row (once per app and template per hour). A
+  file in `VAULT_EMAIL_TEMPLATES_DIR` is judged for every message too, and a
+  refused one is logged and counted (no audit row: there is no app to name).
+  A subject is held to "no link, token or code" for the message being sent,
+  with and without a logo configured. A
+  bare host in text (`evil.example/123`, which mail clients autolink) is
+  refused like a URL, and a URL-shaped run in text now ends only at whitespace,
+  `"`, `<` or `>`, so a secret after brackets in a foreign path
+  (`https://evil.example/(r){{.Token}}`) is refused too.
+  `Subject` counts as a secret-bearing field.
+* **`PUT`/`DELETE /admin/config/{key}` wrote and deleted any key,** including
+  `admin_token_hash`, `hmac_secret_fingerprint` and
+  `first_admin_bootstrapped_at`. Internal keys answer `403 reserved_key`; other
+  keys must match `ADMIN_GW_CONFIG_KEY_ALLOWLIST` (default `ops.*`) or answer
+  `403 key_not_allowed`. **Migration 050** stops `vault_app` overwriting the
+  HMAC fingerprint or writing the bootstrap marker in the database.
+* **One failed admin login after an expired lock re-locked the account,** and
+  the lock also ended live admin sessions. The count restarts after expiry, the
+  lock refuses logins only, and `POST /admin/admins/{id}/unlock` (`admins:create`)
+  is new. Enrolling admin TOTP revokes the account's other sessions; a seed file
+  is applied before the first-boot admin is created.
+* **The admin gateway accepted client certificates without the `clientAuth`
+  extended key usage.** It is now required
+  (`ADMIN_GW_ALLOW_CLIENT_CERT_WITHOUT_EKU=true` admits leaves with no EKU at
+  all), and `scripts/generate-admin-certs.sh` issues both EKUs.
+* **Behind a proxy, every client shared one rate-limit bucket and one lockout
+  counter.** With `TRUSTED_PROXIES` empty the peer address is the client, which
+  behind an ingress is the ingress. The production profile now refuses to start
+  with the key unset; `TRUSTED_PROXIES=none` says clients connect directly. A
+  request carrying a forwarding header that is not read is counted in
+  `vault_unread_forwarding_headers_total` and logged. **Breaking for production
+  deployments that leave the key unset,** including the CLI subcommands, which
+  run the same configuration check.
+* **The vault and the bridge walked `X-Forwarded-For` differently.** Both now use
+  `internal/forwarded`: a non-address entry ends the walk at the peer, and an
+  all-trusted chain resolves to the leftmost entry. `BRIDGE_TRUSTED_PROXIES`
+  (and the chart's `bridge.trustedProxies`) is parsed like `TRUSTED_PROXIES`
+  and refuses an entry wider than an IPv4 /8 or an IPv6 /32, or with a leading
+  zero, in every profile; with `0.0.0.0/0` one host could have the bridge flag
+  any address, and with the /48 collapse any IPv6 /48. A bare address is now a
+  /32. See `docs/UPGRADING.md`.
+* **Bridge (deception proxy) hardening.** Decoy `GET`s cannot flag on their
+  own, and a passive `GET` another site caused (cross-site `Sec-Fetch-Site`,
+  foreign `Origin`/`Referer`) does not score at all; those headers are never
+  consulted for the User-Agent, rate, decoy-POST or failed-login rules, so
+  sending them does not opt a client out of flagging. Library User-Agents no
+  longer flag; `/.well-known/*` always comes from the real vault and is never
+  publicly cacheable; bridge state is keyed on the IPv6 /64; the flag table is
+  capped at 20,000 (256 /64s per IPv6 /48, past which the whole /48 is flagged
+  as one entry) and refuses new automatic flags when full instead of evicting
+  live ones, logging and webhooking the refusal as `flag_refused`; flagged traffic
+  has its own honeypot pool (`BRIDGE_HONEYPOT_MAX_INFLIGHT`, default 16) and body
+  cap; readiness no longer depends on the honeypot; the bridge authenticates to
+  Redis (`BRIDGE_REDIS_PASSWORD_FILE`) and refuses to start when Redis rejects
+  its credentials.
+* **Migrations.** Numbered after 1.2.0's 045 and 046. 047 keeps client and user
+  ids apart and holds client roles to `service` / `frontend` (`vault_app` may no
+  longer INSERT a user holding roles; 044 kept UPDATE of that column from it and
+  INSERT wrote the same column). 048 adds `auth.users.sessions_valid_after`. 049
+  adds `auth.mfa_lockouts`. 050 guards the boot-critical rows of
+  `auth.admin_config`. 051 adds the one-row `auth.global_session_epoch` that
+  admin revoke-all stamps instead of every account row. 052 makes 046's erasure
+  function require an escrow (M-14, above). None changes an existing row.
+* **The bridge's Redis client redials on the next command** after a failed one,
+  as 1.2.0's does; the review's in-call retry was not taken. The flag table's
+  cap is 20,000 (1.2.0 had 50,000) and refuses only automatic flags: an operator
+  flag is always stored, so `POST /bridge/flag` no longer answers
+  `503 flag_table_full`.
+
+### Fixed
+
+* **A panic in a deferred job or in the audit flush loop ended the process.**
+  Neither goroutine serves a request, so nothing recovered it. Both now recover,
+  log the stack and count it in `vault_background_panics_total`; the worker and
+  the loop carry on.
+
+### Added
+
+* **`POST /admin/users/{id}/reset-mfa`** (`users:unenroll`, `super_admin`
+  only): removes every second factor and the second-factor lock from an
+  account and revokes its sessions, for an owner locked out by a lost or
+  planted factor. Audited as `admin_user_mfa_reset`. `POST
+  /admin/users/{id}/unlock` also clears the second-factor lock.
+* **`POST /admin/admins/{id}/unlock`** and `GET /auth/oauth2/link/confirm`
+  (see above). New configuration keys: `ADMIN_GW_CONFIG_KEY_ALLOWLIST`,
+  `ADMIN_GW_ALLOW_CLIENT_CERT_WITHOUT_EKU`, the per-provider
+  `*_ALLOWED_EMAIL_DOMAINS`, `BRIDGE_HONEYPOT_MAX_INFLIGHT`,
+  `BRIDGE_REDIS_PASSWORD_FILE`; `TRUSTED_PROXIES=none`. New metrics:
+  `vault_audit_write_failures_total`, `vault_background_panics_total`,
+  `vault_unread_forwarding_headers_total`.
+
+### Changed
+
+* **`docs/relying-parties.md` states the `token_type` rule** and carries a
+  verification example. It told every relying party to accept a set of
+  audiences and never mentioned the claim, and a validator written that way
+  accepts the `2fa_challenge` token, which is issued on the password alone.
+* **`Vault42.AspNetCore`** gains `AcceptedTokenTypes` (default `Bearer`) and
+  `MintAudience`, so it can validate `/mint` tokens, which the guide told
+  relying parties to accept and the package could not.
+* **Hardening:** `DeviceRepo.UpdateFriendlyName`, `UpdateLastSeen` and `Trust`
+  carry `AND user_id = $n`, as `Delete` always has.
+* **A login completed with a mailed code is `urn:vault42:aal:1`**, `amr`
+  `["pwd","otp"]`, no `mfa`. It was stamped `aal:2` on mailbox control alone,
+  which is also what resets the password. A relying party that requires
+  `aal:2` now refuses users with no enrolled factor.
+
 ## 1.2.0 (2026-12-12)
 
 A minor release: new routes in the SPA and new API in the Vue SDK, and two migrations: 045

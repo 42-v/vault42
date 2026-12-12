@@ -57,6 +57,18 @@ type ErasureService struct {
 	// table is unconditional — so tests/spec/erasure_cascade_test.go is what holds
 	// every production call site to setting it.
 	loginCountries repository.LoginCountryRepository
+
+	// mfaLockouts is the durable second-factor failure count (migration 049),
+	// attached the same way. Nil skips the step.
+	mfaLockouts repository.MFALockoutRepository
+}
+
+// SetMFALockouts attaches the second-factor lockout store to the erasure
+// cascade. The row holds no personal data beyond the user id it is keyed by,
+// but it is keyed by one, and like every other table here its ON DELETE
+// CASCADE never fires on a tombstoned account.
+func (s *ErasureService) SetMFALockouts(repo repository.MFALockoutRepository) {
+	s.mfaLockouts = repo
 }
 
 // SetLoginCountries attaches the login-country store to the erasure cascade.
@@ -254,6 +266,13 @@ func (s *ErasureService) DeleteAccount(ctx context.Context, userID, deletedBy, r
 	if s.loginCountries != nil {
 		if err := s.loginCountries.DeleteAllForUser(ctx, userID); err != nil {
 			return fmt.Errorf("erasure: delete login countries: %w", err)
+		}
+	}
+
+	// The second-factor failure count goes with the factors it counted against.
+	if s.mfaLockouts != nil {
+		if err := s.mfaLockouts.Clear(ctx, userID); err != nil {
+			return fmt.Errorf("erasure: delete second-factor lockout: %w", err)
 		}
 	}
 

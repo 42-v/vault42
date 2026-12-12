@@ -103,6 +103,12 @@ func (m *fakeAdminRepo) IncrementFailedLogin(_ context.Context, id string) (int,
 	if m.errIncr != nil {
 		return 0, m.errIncr
 	}
+	// Mirrors the repository statement: a lock that has run out takes the
+	// count with it, in the same step that counts this failure.
+	if u, ok := m.users[id]; ok && u.LockedUntil != nil && !time.Now().Before(*u.LockedUntil) {
+		m.failed[id] = 0
+		u.LockedUntil = nil
+	}
 	m.failed[id]++
 	if u, ok := m.users[id]; ok {
 		u.FailedLoginCount = m.failed[id]
@@ -110,8 +116,13 @@ func (m *fakeAdminRepo) IncrementFailedLogin(_ context.Context, id string) (int,
 	return m.failed[id], nil
 }
 
+// ResetFailedLogin mirrors the repository: the counter and the lock go together.
 func (m *fakeAdminRepo) ResetFailedLogin(_ context.Context, id string) error {
 	m.failed[id] = 0
+	if u, ok := m.users[id]; ok {
+		u.FailedLoginCount = 0
+		u.LockedUntil = nil
+	}
 	return nil
 }
 
@@ -177,8 +188,16 @@ func (m *fakeSessionRepo) GetByTokenHash(_ context.Context, hash string) (*model
 	return nil, nil
 }
 
+// ListByAdmin mirrors the repository: live sessions only.
 func (m *fakeSessionRepo) ListByAdmin(_ context.Context, adminID string) ([]*model.AdminSession, error) {
-	return nil, nil
+	var out []*model.AdminSession
+	for _, s := range m.sessions {
+		if s.AdminID == adminID && !s.Revoked && time.Now().Before(s.ExpiresAt) {
+			cp := *s
+			out = append(out, &cp)
+		}
+	}
+	return out, nil
 }
 
 func (m *fakeSessionRepo) ListActive(_ context.Context) ([]*model.AdminSession, error) {
@@ -364,7 +383,7 @@ func TestCreateClient_SuccessReturnsSecret(t *testing.T) {
 	h := newTestHandler(nil, nil, clients, nil)
 	rec := httptest.NewRecorder()
 	h.CreateClient(rec, withActor(jsonReq(http.MethodPost, "/admin/clients",
-		`{"name":"svc","role":"viewer","scopes":["read"]}`)))
+		`{"name":"svc","role":"service","scopes":["read"]}`)))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201, body=%s", rec.Code, rec.Body.String())
 	}
@@ -877,6 +896,29 @@ func TestSessionAuth_AdminNotFound401(t *testing.T) {
 	}
 }
 
+// R2-ADM2-3. A lock on an admin is written by the failed-login counter and by
+// nothing else, and a failed login is something any holder of an accepted
+// client certificate can produce for any username. SessionAuth used to answer
+// 403 account_locked to the account's live sessions, so five wrong passwords
+// from elsewhere ended an operator's working session. The lock refuses logins;
+// it does not reach back into a session that already passed both factors.
+func TestSessionAuth_LockDoesNotEndALiveSession(t *testing.T) {
+	sessions := newFakeSessionRepo()
+	admins := newFakeAdminRepo()
+	until := time.Now().Add(time.Hour)
+	admins.users["a1"] = &model.AdminUser{ID: "a1", LockedUntil: &until, TOTPVerified: true}
+	token := "tok-locked"
+	sessions.sessions["s1"] = &model.AdminSession{
+		ID: "s1", AdminID: "a1", TokenHash: hashSessionToken(token),
+		ExpiresAt: time.Now().Add(time.Hour),
+	}
+	rec := httptest.NewRecorder()
+	sessionAuthHandler(sessions, admins).ServeHTTP(rec, authedRequest(token))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: a failed-login lock must not end a session that is already open", rec.Code)
+	}
+}
+
 func TestSessionAuth_2FARequiredOnProtectedPath403(t *testing.T) {
 	sessions := newFakeSessionRepo()
 	admins := newFakeAdminRepo()
@@ -1132,8 +1174,8 @@ func TestHandler_ConfigOps(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	r = withActor(httptest.NewRequest(http.MethodPut, "/admin/config/foo", strings.NewReader(`{"value":"bar"}`)))
-	r.SetPathValue("key", "foo")
+	r = withActor(httptest.NewRequest(http.MethodPut, "/admin/config/ops.foo", strings.NewReader(`{"value":"bar"}`)))
+	r.SetPathValue("key", "ops.foo")
 	r.Header.Set("Content-Type", "application/json")
 	h.UpdateConfig(rec, r)
 	// may 200 or 500 depending mock, just exercise
@@ -1142,8 +1184,8 @@ func TestHandler_ConfigOps(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	r = withActor(httptest.NewRequest(http.MethodDelete, "/admin/config/foo", nil))
-	r.SetPathValue("key", "foo")
+	r = withActor(httptest.NewRequest(http.MethodDelete, "/admin/config/ops.foo", nil))
+	r.SetPathValue("key", "ops.foo")
 	h.DeleteConfig(rec, r)
 	if rec.Code == 0 {
 		t.Error("delete no code")

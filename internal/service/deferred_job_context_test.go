@@ -42,7 +42,7 @@ func TestSendingAnEmailedCodeStopsWithItsJob(t *testing.T) {
 		return ctx.Err()
 	}
 
-	svc.sendEmailOTP(stopped, "user-1", "user@example.com", "")
+	svc.sendEmailOTP(stopped, "user-1", "user@example.com", "", "challenge-1")
 
 	if !errors.Is(seen, context.Canceled) {
 		t.Errorf("the sender saw ctx.Err() = %v, want the job's cancellation", seen)

@@ -119,6 +119,15 @@ type User struct {
 	// caller that authenticated with client credentials carrying the
 	// login:status scope is told why.
 	MustResetPassword bool `json:"must_reset_password"`
+	// SessionsValidAfter is the instant before which no access or
+	// 2fa_challenge token issued to this account is honored (migration 048).
+	// Logout, sign-out-everywhere, a password change or reset and the
+	// operator's lock, ban and forced reset each move it to the database's
+	// clock; internal/revocation compares it with a token's iat on every
+	// authenticated request. Nil means nothing has been revoked. It is server
+	// state about tokens rather than data about the person, so it is not
+	// serialized.
+	SessionsValidAfter *time.Time `json:"-"`
 }
 
 // PasswordHistory tracks previous password hashes to prevent reuse.
@@ -357,6 +366,24 @@ type Device struct {
 	// CreatedAt is when the row was inserted, RFC3339 UTC. Equal to
 	// FirstSeenAt on current issuance.
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// MFALockout is one account's durable second-factor failure state
+// (auth.mfa_lockouts, migration 049).
+type MFALockout struct {
+	// UserID is the account the row belongs to.
+	UserID string `json:"user_id"`
+	// FailedCount is the number of consecutive failed TOTP, backup-code and
+	// email-code verifications since the last successful one.
+	FailedCount int `json:"failed_count"`
+	// LockedUntil is the end of the current temporary lock, nil when there is
+	// none.
+	LockedUntil *time.Time `json:"locked_until"`
+	// ResetUnlocks counts how many times a password-reset link has lifted the
+	// terminal lock since the last successful second factor.
+	ResetUnlocks int `json:"reset_unlocks"`
+	// UpdatedAt is when the row last changed.
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // TOTPSecret holds an encrypted TOTP secret for a user.

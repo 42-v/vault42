@@ -11,6 +11,16 @@ wherever a process genuinely writes.
 asserts all of that, so a workload added without it fails CI rather than
 shipping.
 
+## trustedProxies is required
+
+The production profile refuses to render with `trustedProxies` empty, which is the
+shipped default, so a bare `helm install` fails by design with a one-line message. Set it
+to the address or CIDR of the hop in front of the pod (`--set trustedProxies=10.42.0.12/32`; a whole pod network such as `10.0.0.0/8` lets every pod on it forge its client address),
+or to `none` when clients connect to the pod directly. `none` is refused when the same
+release enables `ingress`, `bridge` or `cloudflared`, and a range wider than an IPv4 /8 or
+an IPv6 /32 (`0.0.0.0/0`, `::/0`, `::ffff:0.0.0.0/96`) is refused outright: vault42 itself
+refuses to start on either.
+
 ## The Secrets you have to create first
 
 **This chart creates no credential Secret.** It mounts them; something else has to
@@ -36,6 +46,10 @@ the whole point of it: the honeypot is the component this deployment invites
 attackers into, so whatever it holds is what breaking the decoy yields. It used to
 mount the release Secret, which meant the decoy held the production master key.
 The chart now refuses to render if the two names resolve to the same Secret.
+
+The vault container does not mount the whole Secret: it projects only the keys it
+reads, and `db-mig-password` is mounted only into the `migrate` init container
+that applies schema migrations when `autoMigrate` is on (L-44).
 
 ## Where the security context comes from
 

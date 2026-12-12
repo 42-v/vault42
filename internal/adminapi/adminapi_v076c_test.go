@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,6 +147,39 @@ func TestLockUser_InvalidDurationFallsBackTo200(t *testing.T) {
 // role+scopes+redirect_uris success persistence assertion not yet exercised.
 // ---------------------------------------------------------------------------
 
+// The role of a client row is signed into the roles claim of every token the
+// client is issued. This route accepted any string for it, so a super_admin
+// could create a client whose tokens said super_admin, or anything else, to
+// every relying party. Nothing must be written for a refused role.
+func TestCreateClient_RoleMustBeAClientRole(t *testing.T) {
+	for _, role := range []string{"super_admin", "admin", "Admin", "operator", "editor", "Service", ""} {
+		t.Run("role "+role, func(t *testing.T) {
+			created := false
+			clients := &mocks.MockClientRepo{CreateFn: func(_ context.Context, _ *model.Client) error {
+				created = true
+				return nil
+			}}
+			h := newTestHandler(nil, nil, clients, nil)
+			rec := httptest.NewRecorder()
+			body := `{"name":"svc-role","role":"` + role + `","scopes":["read"]}`
+			h.CreateClient(rec, withActor(jsonReq(http.MethodPost, "/admin/clients", body)))
+			// An empty role is refused first, as missing_role
+			// (TestCreateClientRequiresARoleAndAuditsWhatItGranted pins that
+			// code); every other one as invalid_role.
+			want := "invalid_role"
+			if role == "" {
+				want = "missing_role"
+			}
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+				t.Fatalf("status = %d %s, want 400 %s", rec.Code, rec.Body.String(), want)
+			}
+			if created {
+				t.Fatal("a client row was written for a refused role")
+			}
+		})
+	}
+}
+
 func TestCreateClient_PersistsRoleAndRedirects(t *testing.T) {
 	var created *model.Client
 	clients := &mocks.MockClientRepo{CreateFn: func(_ context.Context, c *model.Client) error {
@@ -154,12 +188,12 @@ func TestCreateClient_PersistsRoleAndRedirects(t *testing.T) {
 	}}
 	h := newTestHandler(nil, nil, clients, nil)
 	rec := httptest.NewRecorder()
-	body := `{"name":"svc2","role":"editor","scopes":["read","write"],"redirect_uris":["https://app/cb"]}`
+	body := `{"name":"svc2","role":"frontend","scopes":["read","write"],"redirect_uris":["https://app/cb"]}`
 	h.CreateClient(rec, withActor(jsonReq(http.MethodPost, "/admin/clients", body)))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201, body=%s", rec.Code, rec.Body.String())
 	}
-	if created == nil || created.Role != "editor" || len(created.Scopes) != 2 || len(created.RedirectURIs) != 1 {
+	if created == nil || created.Role != "frontend" || len(created.Scopes) != 2 || len(created.RedirectURIs) != 1 {
 		t.Fatalf("client fields not persisted: %+v", created)
 	}
 	if !created.Active {

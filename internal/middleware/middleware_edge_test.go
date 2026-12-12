@@ -557,3 +557,36 @@ func TestConfirmed_WithConfirmation(t *testing.T) {
 
 // The ClientIP cases that used to close this file are rows in TestClientIP
 // (ratelimit_coverage_test.go), which is the one table for address resolution.
+
+// M-24: a confirm:<sub> entry planted straight into the cache (an attacker with
+// Redis write sets it to the jti of their own token) must not open the step-up
+// gate once the cache is bound; the one the confirm handler writes through the
+// bound cache still does.
+func TestConfirmed_PlantedConfirmationIsRefused_M24(t *testing.T) {
+	inner := cache.NewMemoryCache()
+	defer inner.Close()
+	c := cache.NewBound(inner, []byte("server-hmac-secret"))
+
+	handler := Confirmed(c)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	claims := &vaultcrypto.VaultClaims{
+		RegisteredClaims: vjwt.RegisteredClaims{Subject: "victim", ID: "attacker-jti"},
+	}
+	serve := func() int {
+		req := httptest.NewRequest(http.MethodPost, "/sensitive", nil)
+		req = req.WithContext(context.WithValue(req.Context(), ClaimsKey, claims))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	_ = inner.Set(context.Background(), "confirm:victim", "attacker-jti", time.Minute)
+	if code := serve(); code != http.StatusForbidden {
+		t.Fatalf("planted confirmation: status %d, want 403", code)
+	}
+	_ = c.Set(context.Background(), "confirm:victim", "attacker-jti", time.Minute)
+	if code := serve(); code != http.StatusOK {
+		t.Fatalf("sealed confirmation: status %d, want 200", code)
+	}
+}

@@ -130,18 +130,23 @@ func TestOAuth_Callback_CreateRaceRefusesUnverifiedProviderEmail(t *testing.T) {
 	}
 }
 
-// The legitimate race still resolves: both sides verified, so the callback
-// adopts the winner and completes. This pins that the fix refuses on the
-// predicate rather than refusing the whole 23505 branch.
-func TestOAuth_Callback_CreateRaceVerifiedBothSidesProceeds(t *testing.T) {
+// Both sides verified is the case that used to adopt the winner and link. The
+// row that won the race is somebody else's account like any other existing
+// account, so it takes the same path as the lookup-hit branch: nothing is
+// linked, nobody is signed in, and the owner is asked by mail.
+func TestOAuth_Callback_CreateRaceVerifiedBothSidesAsksTheOwner(t *testing.T) {
 	out := runOAuthCreateRace(t, "race-both-verified", true,
 		&model.User{ID: "race-winner", Email: "shared@ex.com", EmailVerified: true})
 
 	if out.rec.Code != http.StatusFound {
-		t.Fatalf("a doubly-verified race should still resolve to a redirect, got %d %s",
+		t.Fatalf("a doubly-verified race should resolve to a redirect, got %d %s",
 			out.rec.Code, out.rec.Body.String())
 	}
-	if !out.linked {
-		t.Fatalf("a doubly-verified race should still link the social account")
+	if loc := out.rec.Header().Get("Location"); loc != "https://vault.test/oauth/callback#error=link_confirmation_required" {
+		t.Fatalf("redirect %q, want the link-confirmation outcome", loc)
+	}
+	if out.linked {
+		t.Fatalf("SECURITY: the 23505 path linked a provider identity to the account that " +
+			"won the race on the provider's assertion alone")
 	}
 }

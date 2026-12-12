@@ -114,7 +114,7 @@ Through 1.0.0 this paragraph said 15 "is the minimum vault42 has enforced since
 any floor at all. The row was downgraded to an accepted risk, CR-31, rather than
 the claim being softened.
 
-The floor is now 15 (`passwordMinLengthFloor`, `internal/config/config.go:1006`),
+The floor is now 15 (`passwordMinLengthFloor`, `internal/config/config.go:1096`),
 a non-dev profile refuses to start below it (`:644`), and dev carries a lower
 floor of 8 (`:1014`, selected by `passwordFloorFor` at `:1018`) rather than none
 -- 8 being the figure §3.1.1.1 requires a verifier to accept, so no profile now
@@ -246,7 +246,7 @@ Twenty-one Not Applicable rows rested on three sentences that were false on the
 facts. The V3 rationale said vault42 "ships no browser-facing application of its
 own"; `internal/frontend` embeds the SPA into the binary, `Dockerfile:32` and
 `.goreleaser.yaml:26-29` put a real Vue build there before compiling, and
-`internal/server/server.go:842` serves it. The V5 rationale said vault42
+`internal/server/server.go:1024` serves it. The V5 rationale said vault42
 "accepts no file uploads" and never "stores by client-supplied name";
 `internal/handler/blob.go:52` calls `r.FormFile("file")` and
 `PUT /user/blobs/named/{name}` stores under a caller-supplied name. The V1.3.7
@@ -321,7 +321,7 @@ of the list:
 
 | Added | Why it fits |
 |---|---|
-| **OWASP API Security Top 10:2023** | Its top two categories are object-level and function-level authorization, which is where an authentication service lives or dies. All ten Met. API7 was carried as an accepted risk alongside ASVS V1.3.6 until the four destinations an OIDC discovery document supplies -- the only ones vault42 takes from data -- were held to the issuer's own domain and judged again at dial time; see CR-17, retired. API9 is asserted rather than described: all 108 mounted routes must appear in `docs/api.md` and in the route inventory in `docs/spec.md`, checked on every build in both directions -- a route the source registers and no document lists, and a route a document lists that the source does not register. This row read "51" from 1.0.0 until 1.0.3, and 51 was never the number: the inventory held 105 routes on the day the sentence was written. A count in prose beside a gate that counts for itself is a claim with nothing behind it, so `TestRouteInventoryCountInProseIsCurrent` now checks this one. |
+| **OWASP API Security Top 10:2023** | Its top two categories are object-level and function-level authorization, which is where an authentication service lives or dies. All ten Met. API7 was carried as an accepted risk alongside ASVS V1.3.6 until the four destinations an OIDC discovery document supplies -- the only ones vault42 takes from data -- were held to the issuer's own domain and judged again at dial time; see CR-17, retired. API9 is asserted rather than described: all 111 mounted routes must appear in `docs/api.md` and in the route inventory in `docs/spec.md`, checked on every build in both directions -- a route the source registers and no document lists, and a route a document lists that the source does not register. This row read "51" from 1.0.0 until 1.0.3, and 51 was never the number: the inventory held 105 routes on the day the sentence was written. A count in prose beside a gate that counts for itself is a claim with nothing behind it, so `TestRouteInventoryCountInProseIsCurrent` now checks this one. |
 | **NIST SP 800-218 (SSDF v1.1)** | Almost every practice was already performed and cited nowhere. Every row names a workflow job or a tracked file, and the test asserts the named thing exists -- a practice nobody automated is a practice nobody performs on the release that happens at 2am. Assessed at 17 of the framework's 42 tasks until 1.0.3, which is a denominator the register never stated; all 42 are classified now. Four are accepted risks and three of those are the same fact twice over: SSDF's PO.2 and PW.2 tasks assume an organization with roles, a trainer and an authority above the developer, and a single-maintainer project has none of them (CR-36, CR-39). The fourth is the development endpoint, which is a personal machine outside anything a reader could check (CR-40). |
 | **Kubernetes Pod Security Standards, restricted** | Workload-scoped, which is what a Helm chart can be held to. All ten controls Met across every workload the chart deploys, with no exclusions and no deviations. |
 
@@ -382,7 +382,7 @@ rather than deleted.
   `:752-754`. The register's SSDF PS.3.2 row still carries the superseded
   wording and is owed the same edit.
 - **AAL3 is asserted**, on any login completed with a user-verified WebAuthn
-  authenticator. `internal/service/mfa.go:106-108` returns `AAL3` for that case,
+  authenticator. `internal/service/mfa.go:120-122` returns `AAL3` for that case,
   `ACRForAAL` renders it as `urn:vault42:aal:3`, and
   `internal/service/token.go:166` signs it into the access token's `acr` claim.
   The precise statement is that AAL2 is the level vault42 meets in full, with
@@ -487,9 +487,9 @@ behind a Not Applicable filed on a premise that was wrong on the facts:
   or `base-uri 'none'`. Filed as **CR-27**, and since closed: both policies
   declare both directives at `internal/middleware/security_headers.go:30-31`.
 - **ASVS V3.5.3** -- `GET /auth/verify-email` mutates state
-  (`internal/server/server.go:537`, `internal/handler/auth.go:194`) and the auth
+  (`internal/server/server.go:619`, `internal/handler/auth.go:211`) and the auth
   server performs no `Sec-Fetch-*` validation. Now **CR-28**. The bridge does
-  validate those headers (`cmd/bridge/proxy.go:452-469`), which is outside this
+  read fetch metadata (`Sec-Fetch-Site`, `cmd/bridge/proxy.go:757`), which is outside this
   assessment's scope; the earlier wording said no such validation existed
   anywhere in the tree, and that was wrong.
 
@@ -504,8 +504,8 @@ the day they were written.
 **Correction.** This section previously said CR-14's mandatory half was
 unwired and that `TestNIST63B4_2_2_3_TheAbsoluteBoundIsStillUnwired` would fail
 when the wiring landed. Both halves were wrong. The wiring is present, at
-`cmd/vault/main.go:430` -- `tokenSvc.SetMaxSessionLifetime(cfg.MaxSessionLifetime)`,
-fed by the `VAULT_MAX_SESSION_LIFETIME` default at `internal/config/config.go:519`
+`cmd/vault/main.go:492` -- `tokenSvc.SetMaxSessionLifetime(cfg.MaxSessionLifetime)`,
+fed by the `VAULT_MAX_SESSION_LIFETIME` default at `internal/config/config.go:526`
 -- and no test of that name has ever existed. The tests that do exist are
 `TestNIST63B4_2_2_3_AbsoluteReauthenticationBoundIsImplemented`, which asserts
 the mandatory SHALL is satisfied, and

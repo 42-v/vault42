@@ -34,9 +34,25 @@
 //
 // Records written before the binding existed are still readable, because they
 // are the only recoverable copy of the accounts they describe. Every output line
-// carries escrow_format, "bound" or "legacy", so a restore can tell a verified
-// attribution from an unverified one without reading stderr, and every legacy
-// read is announced there as well. --allow-legacy=false refuses them outright;
+// carries escrow_format, "bound" or "legacy", and every legacy read is announced
+// on stderr as well.
+//
+// # What "bound" does not prove (M-15)
+//
+// The binding is RSA-OAEP under a PUBLIC key that every vault pod holds. It stops
+// a payload being moved between rows; it does not say who sealed it. Anything
+// that can INSERT into auth.account_recovery can seal a "bound" record naming
+// any user id with any email and roles. So every output line also carries
+// attribution, "verified" or "unverified", from a check against the database:
+// the record is verified only when migration 052's auth.erasure_escrow_claims
+// says this escrow row was written by the erasure of the very user id the
+// payload names (auth.erase_user_identity is the table's only writer), and that
+// account is tombstoned. A forged row inserted on its own, or
+// attached to somebody else's erasure, is unverified. What the tool still cannot
+// see: an attacker holding vault_app at erasure time can seal false contents
+// for the account it is erasing; nothing short of an offline signature can tell
+// that apart. attribution_note says why a record is unverified, and
+// --require-verified drops unverified records from the output. --allow-legacy=false refuses them outright;
 // once the retention horizon has aged the last one out, the legacy path here and
 // in internal/crypto can be deleted.
 package main
@@ -57,6 +73,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/httputil"
@@ -70,10 +87,18 @@ import (
 // sealed to, not because they are printed. id is cast to text so the value that
 // reaches crypto.RecoveryBinding is PostgreSQL's canonical UUID spelling rather
 // than whatever the driver would have produced from the binary representation.
+//
+// The last three columns are the M-15 cross-check: whose erasure wrote this
+// escrow row (migration 052's auth.erasure_escrow_claims), and whether that
+// account is tombstoned. Reading them needs SELECT on the claims table and on
+// auth.users (id, deleted, email), which the migration role has.
 const escrowQuery = `
-		SELECT id::text, pseudonym, payload, deleted_at, deleted_by, reason
-		FROM auth.account_recovery
-		ORDER BY deleted_at DESC
+		SELECT r.id::text, r.pseudonym, r.payload, r.deleted_at, r.deleted_by, r.reason,
+		       c.user_id::text, u.deleted, u.email
+		FROM auth.account_recovery r
+		LEFT JOIN auth.erasure_escrow_claims c ON c.escrow_id = r.id
+		LEFT JOIN auth.users u ON u.id = c.user_id
+		ORDER BY r.deleted_at DESC
 		LIMIT $1`
 
 // boundPayloadVersion is the version stamp internal/service/erasure.go puts
@@ -95,12 +120,16 @@ type escrowedPayload struct {
 // recoveredRecord is the JSON-line output for one recovered account.
 //
 // EscrowFormat is not decoration and has no omitempty: every line says which
-// framing it came from. "bound" means the payload was cryptographically sealed
-// to this row, so the profile and the deleted_at/deleted_by/reason beside it are
-// the same erasure event. "legacy" means it was not, and the attribution is
-// unverified. A restore driven off this output has to be able to tell the two
-// apart without reading stderr, which is why it is a field and not only a log
-// line.
+// framing it came from. "bound" means the payload was sealed to this row, so it
+// was not moved here from another row; it does NOT mean the payload is genuine,
+// because the sealing key is public (M-15). "legacy" means it was not bound.
+//
+// Attribution is the answer to "is this the erasure it claims to be":
+// "verified" only when the database records this escrow row as written by the
+// erasure of the user id inside it and that account is tombstoned;
+// "unverified" otherwise, with AttributionNote saying why. A restore driven off
+// this output has to be able to tell these apart without reading stderr, which
+// is why they are fields and not only log lines.
 type recoveredRecord struct {
 	UserID       string    `json:"user_id,omitempty"`
 	Email        string    `json:"email"`
@@ -111,6 +140,9 @@ type recoveredRecord struct {
 	DeletedBy    string    `json:"deleted_by,omitempty"`
 	Reason       string    `json:"reason,omitempty"`
 	EscrowFormat string    `json:"escrow_format"`
+	Attribution  string    `json:"attribution"`
+	// AttributionNote is empty for a verified record.
+	AttributionNote string `json:"attribution_note,omitempty"`
 }
 
 // rowSource is the read side of the escrow log. pgx.Rows satisfies it; the
@@ -198,6 +230,8 @@ func run(args []string, stdout, stderr io.Writer, open escrowOpener) (code int) 
 	// has no legacy records left before the legacy path is deleted from the tree.
 	allowLegacy := fs.Bool("allow-legacy", true,
 		"read pre-binding escrow records, whose payload is not bound to its row (set false once none remain)")
+	requireVerified := fs.Bool("require-verified", false,
+		"drop records the database does not show as written by the erasure of the account they name (attribution=unverified)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -251,11 +285,18 @@ func run(args []string, stdout, stderr io.Writer, open escrowOpener) (code int) 
 	}
 	defer release()
 
-	enc := json.NewEncoder(out)
-	var count, failures, legacy, scanned int
+	var count, failures, legacy, scanned, unverified, dropped int
 	for rows.Next() {
 		var row escrowLogRow
-		if err := rows.Scan(&row.id, &row.pseudonym, &row.payload, &row.deletedAt, &row.deletedBy, &row.reason); err != nil {
+		// deleted_at is scanned as pgtype.Timestamptz, not time.Time: the column
+		// is the writer's choice, and 'infinity' or '-infinity' made pgx refuse the
+		// time.Time scan, which ended the whole run on one row any app role can
+		// insert and nobody can delete (L-43 / R2-CRY-1). Read this way a
+		// non-finite or out-of-range value is a property of that row, checked
+		// below, and every other row is still recovered.
+		var deletedAt pgtype.Timestamptz
+		if err := rows.Scan(&row.id, &row.pseudonym, &row.payload, &deletedAt, &row.deletedBy, &row.reason,
+			&row.claimedFor, &row.subjectDeleted, &row.subjectEmail); err != nil {
 			// Redacted for the same reason as the connect failure above: this
 			// error comes from pgx, pgx puts the DSN it dialed into the errors it
 			// raises, and a connection that dies mid-read surfaces here rather
@@ -270,12 +311,39 @@ func run(args []string, stdout, stderr io.Writer, open escrowOpener) (code int) 
 		// whether the read was truncated.
 		scanned++
 
+		if problem := deletedAtProblem(deletedAt); problem != "" {
+			fmt.Fprintf(stderr, "recover: skipped a record (id=%s): deleted_at %s\n", row.id, problem)
+			failures++
+			continue
+		}
+		row.deletedAt = deletedAt.Time
+
 		rec, format, ok := recoverRow(priv, row, *allowLegacy, stderr)
 		if !ok {
 			failures++
 			continue
 		}
-		if err := enc.Encode(rec); err != nil {
+		if rec.Attribution != attributionVerified {
+			unverified++
+			fmt.Fprintf(stderr, "recover: unverified record (id=%s deleted_at=%s): %s\n",
+				row.id, row.deletedAt.Format(time.RFC3339), rec.AttributionNote)
+			if *requireVerified {
+				dropped++
+				continue
+			}
+		}
+		// Marshaled before anything is written, so a record JSON cannot express
+		// (a payload's created_at with a UTC offset of +24:00, which encoding/json
+		// reads and refuses to write) is that record's failure and not a fatal
+		// one: one sealed row used to end the run with nothing emitted (L-43).
+		// Only a failed write to the output is fatal.
+		line, err := json.Marshal(rec)
+		if err != nil {
+			fmt.Fprintf(stderr, "recover: skipped a record (id=%s): cannot encode it: %v\n", row.id, err)
+			failures++
+			continue
+		}
+		if _, err := out.Write(append(line, '\n')); err != nil {
 			// The least likely of the three to be handed a DSN, since this error
 			// comes from the output writer. It goes through the helper anyway:
 			// the value of "every error this function logs is redacted" is that
@@ -324,6 +392,8 @@ func run(args []string, stdout, stderr io.Writer, open escrowOpener) (code int) 
 			"run did not read; re-run with a higher --limit before treating this output as the complete set.\n", *limit)
 	}
 
+	reportUnverified(stderr, unverified, dropped, requireVerified)
+
 	if legacy > 0 {
 		fmt.Fprintf(stderr, "recover: %d of those came from the legacy pre-binding escrow format; "+
 			"they are marked escrow_format=legacy in the output and their attribution is unverified. "+
@@ -344,6 +414,36 @@ func run(args []string, stdout, stderr io.Writer, open escrowOpener) (code int) 
 		return exitIncomplete
 	}
 	return 0
+}
+
+// reportUnverified is run's summary line for the records the database does not
+// attribute, and says whether --require-verified left them out. It prints
+// nothing when every record was verified.
+func reportUnverified(stderr io.Writer, unverified, dropped int, requireVerified *bool) {
+	if unverified > 0 {
+		verb := "they are in the output marked attribution=unverified; restore them only after checking each by hand"
+		if *requireVerified {
+			verb = fmt.Sprintf("%d were left out (--require-verified)", dropped)
+		}
+		fmt.Fprintf(stderr, "recover: %d record(s) are not shown by the database as the escrow of the erasure "+
+			"of the account they name, so their contents may be forged by anything that could write the escrow "+
+			"log; %s.\n", unverified, verb)
+	}
+}
+
+// deletedAtProblem says why a deleted_at cannot stand in a record, or "" when
+// it can. The column is NOT NULL but has no range check, and the escrow writer
+// chooses its value.
+func deletedAtProblem(ts pgtype.Timestamptz) string {
+	switch {
+	case !ts.Valid:
+		return "is NULL"
+	case ts.InfinityModifier != pgtype.Finite:
+		return "is not a finite time"
+	case ts.Time.Year() < 1 || ts.Time.Year() > 9999:
+		return fmt.Sprintf("is outside years 1 to 9999 (%d)", ts.Time.Year())
+	}
+	return ""
 }
 
 // warnIfUnhardened says out loud that the process could not be made undumpable,
@@ -432,15 +532,36 @@ func openOutput(logger *log.Logger, path string, fallback io.Writer) (io.Writer,
 	}
 
 	return f, func(code *int) {
+		// Size taken before the close: it is how the cleanup tells an empty file
+		// from one holding recovered records.
+		var written int64
+		if info, serr := f.Stat(); serr == nil {
+			written = info.Size()
+		}
 		if cerr := f.Close(); cerr != nil {
 			logger.Printf("recover: close output: %v", cerr)
 			*code = 1
 		}
 		// A fatal run stopped at an arbitrary row, and the prefix it wrote is
-		// indistinguishable from a complete recovery once the process is gone. An
-		// incomplete run (exitIncomplete) is different: it read the whole log and
-		// reported every record it could not recover, so its output is kept.
+		// indistinguishable from a complete recovery once the process is gone, so
+		// it must not stay at the path a script will read. An incomplete run
+		// (exitIncomplete) is different: it read the whole log and reported every
+		// record it could not recover, so its output is kept where it is.
+		//
+		// The prefix is not deleted either when it holds records (L-43): those
+		// were decrypted and are the only recovered copy this run produced. It is
+		// moved to <path>.partial, without overwriting anything there, and the
+		// operator is told. An empty file is removed as before.
 		if *code == 1 {
+			if written > 0 {
+				partial := path + ".partial"
+				if lerr := os.Link(path, partial); lerr != nil {
+					logger.Printf("recover: keep partial output as %s: %v; it stays at %s", partial, lerr, path)
+					return
+				}
+				logger.Printf("recover: the run stopped early; the records written before it stopped are kept in %s, "+
+					"which is NOT the complete set", partial)
+			}
 			if rerr := os.Remove(path); rerr != nil {
 				logger.Printf("recover: remove partial output: %v", rerr)
 			}
@@ -458,6 +579,36 @@ type escrowLogRow struct {
 	deletedAt time.Time
 	deletedBy *string
 	reason    *string
+
+	// The M-15 cross-check, NULL when no claim names this row: the user id whose
+	// erasure wrote it, and that account's deleted flag and email.
+	claimedFor     *string
+	subjectDeleted *bool
+	subjectEmail   *string
+}
+
+const (
+	attributionVerified   = "verified"
+	attributionUnverified = "unverified"
+)
+
+// attribute decides whether the database backs a decrypted record's claim to be
+// the escrow of the erasure of p.UserID. It returns the note for an unverified
+// record, "" for a verified one.
+func attribute(row escrowLogRow, format vaultcrypto.RecoveryFormat, userID string) string {
+	switch {
+	case format != vaultcrypto.RecoveryFormatBound:
+		return "legacy record: not bound to its row and predates the erasure claim (migration 052)"
+	case row.claimedFor == nil:
+		return "no erasure wrote this escrow row (written before migration 052, or inserted without an erasure)"
+	case !strings.EqualFold(*row.claimedFor, userID):
+		return "this escrow row was written by the erasure of a different account than the one it names"
+	case row.subjectDeleted == nil || !*row.subjectDeleted:
+		return "the account it names is not tombstoned"
+	case row.subjectEmail == nil || !strings.HasPrefix(strings.ToLower(*row.subjectEmail), "deleted-"+strings.ToLower(userID)+"@"):
+		return "the account it names does not hold its erasure tombstone address"
+	}
+	return ""
 }
 
 // recoverRow turns one escrow row into an output record, reporting on stderr and
@@ -533,16 +684,23 @@ func recoverRow(priv *rsa.PrivateKey, row escrowLogRow, allowLegacy bool, stderr
 		return recoveredRecord{}, format, false
 	}
 
+	attribution, note := attributionVerified, attribute(row, format, p.UserID)
+	if note != "" {
+		attribution = attributionUnverified
+	}
+
 	return recoveredRecord{
-		UserID:       p.UserID,
-		Email:        p.Email,
-		DisplayName:  p.DisplayName,
-		Roles:        p.Roles,
-		CreatedAt:    p.CreatedAt,
-		DeletedAt:    row.deletedAt,
-		DeletedBy:    deref(row.deletedBy),
-		Reason:       deref(row.reason),
-		EscrowFormat: format.String(),
+		Attribution:     attribution,
+		AttributionNote: note,
+		UserID:          p.UserID,
+		Email:           p.Email,
+		DisplayName:     p.DisplayName,
+		Roles:           p.Roles,
+		CreatedAt:       p.CreatedAt,
+		DeletedAt:       row.deletedAt,
+		DeletedBy:       deref(row.deletedBy),
+		Reason:          deref(row.reason),
+		EscrowFormat:    format.String(),
 	}, format, true
 }
 

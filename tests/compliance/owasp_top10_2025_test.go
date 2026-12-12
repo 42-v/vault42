@@ -105,14 +105,15 @@ var publicRoutePrefixes = []string{
 // handler runs. They differ in which credential they accept, not in whether
 // they require one: authMw and confirmed take an access token, authedChallenge
 // takes an MFA challenge token issued only after a first factor succeeded, and
-// docRead/docWrite compose authMw with a required scope.
+// docRead/docWrite compose clientMw, which takes a client-credentials token,
+// with a required scope.
 //
 // Adding a name here is the deliberate cost of introducing a new guard: the
 // reviewer has to confirm the closure really authenticates before the route
 // scan will accept it. TestOWASP_A01_2025_GuardClosuresReallyAuthenticate keeps
 // that confirmation executable rather than trusting this list.
 var authGuards = []string{
-	"authed(", "authMw(", "authedChallenge(", "confirmed(", "challengeLimited(",
+	"authed(", "authMw(", "clientMw(", "authedChallenge(", "confirmed(", "challengeLimited(",
 	// authedWrite and confirmedWrite are authed and confirmed with the
 	// erased-account guard in front of the handler. They compose the same
 	// authentication middleware as the pair they extend, and guardComposes below
@@ -147,8 +148,8 @@ var guardComposes = map[string]string{
 	// subject-keyed guessing limiter mounted inside it, so the limiter can key
 	// on the challenge's subject.
 	"challengeLimited": "challengeMw(",
-	"docRead":          "authMw(",
-	"docWrite":         "authMw(",
+	"docRead":          "clientMw(",
+	"docWrite":         "clientMw(",
 }
 
 func isDeclaredPublic(path string) bool {
@@ -213,7 +214,7 @@ func TestOWASP_A01_2025_GuardClosuresReallyAuthenticate(t *testing.T) {
 	src := readProductionSource(t, "internal/server/server.go")
 	for _, guard := range authGuards {
 		name := strings.TrimSuffix(guard, "(")
-		if name == "authMw" {
+		if name == "authMw" || name == "clientMw" {
 			continue // the middleware itself, not a closure over it
 		}
 		idx := strings.Index(src, name+" := func(")
@@ -236,7 +237,7 @@ func TestOWASP_A01_2025_GuardClosuresReallyAuthenticate(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("A01:2025: guard %q no longer composes %s; it is defined as %s", name, want, body)
 		}
-		for _, mw := range []string{"authMw(", "challengeMw("} {
+		for _, mw := range []string{"authMw(", "challengeMw(", "clientMw("} {
 			if mw == want || !strings.Contains(body, mw) {
 				continue
 			}
@@ -671,6 +672,10 @@ func TestOWASP_A02_2025_ProductionProfileRefusesInsecureDefaults(t *testing.T) {
 			TLSCertFile:      "/tls/cert.pem",
 			TLSKeyFile:       "/tls/key.pem",
 			RateLimitEnabled: true,
+			// Production refuses to start without being told what is in front
+			// of it; that refusal is TestProductionRefusesAnUnsetTrustedProxies
+			// in internal/config.
+			TrustedProxies: []string{"10.0.0.0/8"},
 		}
 	}
 	if err := secure(config.ProfileProduction).Validate(); err != nil {

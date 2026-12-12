@@ -33,6 +33,9 @@ func (h *EmailOTPHandler) Verify(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusTooManyRequests, "account_locked")
 		return
 	}
+	if refuseIfSecondFactorLocked(w, r, h.authSvc, claims.Subject) {
+		return
+	}
 
 	var req struct {
 		// Code is the 6-digit email OTP. Required. Same shape check as
@@ -46,8 +49,10 @@ func (h *EmailOTPHandler) Verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.authSvc.VerifyEmailOTP(r.Context(), claims.Subject, req.Code); err != nil {
-		h.authSvc.RecordMFAFailure(r.Context(), claims.Subject, middleware.ClientIP(r), r.Header.Get("User-Agent"))
+	// claims.ID is the jti of the token presenting the code, and the code has
+	// to be one that was mailed for that token.
+	if err := h.authSvc.VerifyEmailOTP(r.Context(), claims.Subject, claims.ID, req.Code); err != nil {
+		recordSecondFactorMiss(r, h.authSvc, claims)
 		WriteError(w, http.StatusUnauthorized, "invalid_code")
 		return
 	}
@@ -68,13 +73,22 @@ func (h *EmailOTPHandler) Resend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// No code is mailed while the account's second factors are locked: it
+	// could not be redeemed, and a locked account must not be a way to keep
+	// mailing its owner.
+	if refuseIfSecondFactorLocked(w, r, h.authSvc, claims.Subject) {
+		return
+	}
+
 	user, err := h.users.GetByID(r.Context(), claims.Subject)
 	if err != nil || user == nil {
 		WriteError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
 
-	if err := h.authSvc.SendEmailOTP(r.Context(), claims.Subject, user.Email); err != nil {
+	// Bound to claims.ID: the code this mails is good for the token that asked
+	// for it and for no other challenge.
+	if err := h.authSvc.SendEmailOTP(r.Context(), claims.Subject, user.Email, claims.ID); err != nil {
 		WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}

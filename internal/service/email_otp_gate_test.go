@@ -52,12 +52,12 @@ func TestEmailOTPAllowed(t *testing.T) {
 func TestEmailOTP_DowngradeBlocked(t *testing.T) {
 	s := &AuthService{mfaSvc: mfaWithTOTP(true)}
 
-	if err := s.SendEmailOTP(context.Background(), "u1", "v@x.test"); !errors.Is(err, ErrEmailOTPNotAllowed) {
+	if err := s.SendEmailOTP(context.Background(), "u1", "v@x.test", "challenge-1"); !errors.Is(err, ErrEmailOTPNotAllowed) {
 		t.Fatalf("SendEmailOTP for TOTP user = %v, want ErrEmailOTPNotAllowed", err)
 	}
 	// Verify is gated before any cache lookup, so a nil cache must not panic and
 	// must reject as invalid credentials.
-	if err := s.VerifyEmailOTP(context.Background(), "u1", "123456"); !errors.Is(err, ErrInvalidCredentials) {
+	if err := s.VerifyEmailOTP(context.Background(), "u1", "challenge-1", "123456"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("VerifyEmailOTP for TOTP user = %v, want ErrInvalidCredentials", err)
 	}
 }
@@ -67,7 +67,7 @@ func TestEmailOTP_DowngradeBlocked(t *testing.T) {
 // reason, not the gate.
 func TestEmailOTP_FallbackPassesGate(t *testing.T) {
 	s := &AuthService{mfaSvc: mfaNoMethods(true)}
-	err := s.SendEmailOTP(context.Background(), "u1", "v@x.test")
+	err := s.SendEmailOTP(context.Background(), "u1", "v@x.test", "challenge-1")
 	if errors.Is(err, ErrEmailOTPNotAllowed) {
 		t.Fatalf("fallback account should pass the gate, got ErrEmailOTPNotAllowed")
 	}

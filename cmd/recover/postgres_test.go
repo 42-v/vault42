@@ -27,6 +27,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // PostgreSQL type OIDs for the six columns escrowQuery selects. The record id is
@@ -36,6 +38,7 @@ const (
 	oidText        = 25
 	oidInt8        = 20
 	oidTimestamptz = 1184
+	oidBool        = 16
 )
 
 // pgEpoch is the origin PostgreSQL counts binary timestamps from.
@@ -393,6 +396,9 @@ func (w *wire) rowDescription() {
 		{"deleted_at", oidTimestamptz, 8},
 		{"deleted_by", oidText, -1},
 		{"reason", oidText, -1},
+		{"user_id", oidText, -1},
+		{"deleted", oidBool, 1},
+		{"email", oidText, -1},
 	}
 
 	var body bytes.Buffer
@@ -416,6 +422,20 @@ func (w *wire) rowDescription() {
 // derived.
 func (w *wire) dataRow(row escrowRow, formats []int16, corruptTimestamp bool) {
 	timestamp := encodeTimestamptz(row.deletedAt, format(formats, 3))
+	switch row.deletedAtInfinity {
+	case pgtype.Infinity:
+		timestamp = []byte("infinity")
+		if format(formats, 3) == 1 {
+			timestamp = []byte{0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
+		}
+	case pgtype.NegativeInfinity:
+		timestamp = []byte("-infinity")
+		if format(formats, 3) == 1 {
+			timestamp = []byte{0x80, 0, 0, 0, 0, 0, 0, 0}
+		}
+	case pgtype.Finite:
+		// The encoded deletedAt above stands.
+	}
 	if corruptTimestamp {
 		timestamp = []byte{0x00, 0x00, 0x00, 0x01} // too short for either encoding
 	}
@@ -427,6 +447,9 @@ func (w *wire) dataRow(row escrowRow, formats []int16, corruptTimestamp bool) {
 		timestamp,
 		encodeNullableText(row.deletedBy),
 		encodeNullableText(row.reason),
+		encodeNullableText(row.claimedFor),
+		encodeNullableBool(row.subjectDeleted, format(formats, 7)),
+		encodeNullableText(row.subjectEmail),
 	}
 	if row.payload == nil {
 		cols[2] = nil
@@ -496,6 +519,22 @@ func encodeNullableText(s *string) []byte {
 	return []byte(*s)
 }
 
+func encodeNullableBool(b *bool, format int16) []byte {
+	if b == nil {
+		return nil
+	}
+	if format == 1 {
+		if *b {
+			return []byte{1}
+		}
+		return []byte{0}
+	}
+	if *b {
+		return []byte("t")
+	}
+	return []byte("f")
+}
+
 func cstring(s string) []byte { return append([]byte(s), 0) }
 
 // cursor walks a message body.
@@ -553,9 +592,12 @@ func (c *cursor) value() []byte {
 // Nothing here can be recomputed from main.go, so a change to the escrow read
 // has to be made in two places and is reviewed as a change to what the recovery
 // tool reads out of the production database.
-const wantEscrowSQL = "SELECT id::text, pseudonym, payload, deleted_at, deleted_by, reason " +
-	"FROM auth.account_recovery " +
-	"ORDER BY deleted_at DESC " +
+const wantEscrowSQL = "SELECT r.id::text, r.pseudonym, r.payload, r.deleted_at, r.deleted_by, r.reason, " +
+	"c.user_id::text, u.deleted, u.email " +
+	"FROM auth.account_recovery r " +
+	"LEFT JOIN auth.erasure_escrow_claims c ON c.escrow_id = r.id " +
+	"LEFT JOIN auth.users u ON u.id = c.user_id " +
+	"ORDER BY r.deleted_at DESC " +
 	"LIMIT $1"
 
 // normalizeSQL collapses the layout so that reindenting the constant is not a
@@ -624,7 +666,7 @@ func TestOpenPostgres_RecoversFromTheEscrowLog(t *testing.T) {
 	if sql != escrowQuery {
 		t.Errorf("pgx did not send escrowQuery verbatim:\n%q", sql)
 	}
-	if !strings.Contains(sql, "auth.account_recovery") || !strings.Contains(sql, "ORDER BY deleted_at DESC") {
+	if !strings.Contains(sql, "auth.account_recovery") || !strings.Contains(sql, "ORDER BY r.deleted_at DESC") {
 		t.Errorf("the query no longer reads the escrow log newest first:\n%q", sql)
 	}
 	// The binding columns have to be in the SELECT list, not merely in the Scan.

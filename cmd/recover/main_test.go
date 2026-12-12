@@ -40,6 +40,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 )
 
@@ -105,6 +107,16 @@ type escrowRow struct {
 	deletedBy *string
 	reason    *string
 
+	// The M-15 cross-check columns (LEFT JOINs, so NULL when no erasure claim
+	// names this row): the user id whose erasure wrote it, and that account's
+	// deleted flag and email.
+	claimedFor     *string
+	subjectDeleted *bool
+	subjectEmail   *string
+
+	// deletedAtInfinity is the writer's 'infinity' / '-infinity' (L-43).
+	deletedAtInfinity pgtype.InfinityModifier
+
 	// scanErr models a driver-level decode failure on this row (a NULL in a NOT
 	// NULL column, a type the driver cannot map). The tool must treat it as
 	// fatal, not as one more skippable record.
@@ -133,9 +145,22 @@ func (f *fakeRows) Scan(dest ...any) error {
 	if row.scanErr != nil {
 		return row.scanErr
 	}
-	if len(dest) != 6 {
-		return fmt.Errorf("escrow query selects 6 columns, tool scanned %d", len(dest))
+	if len(dest) != 9 {
+		return fmt.Errorf("escrow query selects 9 columns, tool scanned %d", len(dest))
 	}
+	claimedFor, ok := dest[6].(**string)
+	if !ok {
+		return fmt.Errorf("column 7 (claim user_id::text, nullable) scanned into %T", dest[6])
+	}
+	subjectDeleted, ok := dest[7].(**bool)
+	if !ok {
+		return fmt.Errorf("column 8 (users.deleted, nullable via LEFT JOIN) scanned into %T", dest[7])
+	}
+	subjectEmail, ok := dest[8].(**string)
+	if !ok {
+		return fmt.Errorf("column 9 (users.email, nullable via LEFT JOIN) scanned into %T", dest[8])
+	}
+	*claimedFor, *subjectDeleted, *subjectEmail = row.claimedFor, row.subjectDeleted, row.subjectEmail
 	id, ok := dest[0].(*string)
 	if !ok {
 		return fmt.Errorf("column 1 (id::text) scanned into %T", dest[0])
@@ -148,9 +173,9 @@ func (f *fakeRows) Scan(dest ...any) error {
 	if !ok {
 		return fmt.Errorf("column 3 (payload, BYTEA) scanned into %T", dest[2])
 	}
-	deletedAt, ok := dest[3].(*time.Time)
+	deletedAt, ok := dest[3].(*pgtype.Timestamptz)
 	if !ok {
-		return fmt.Errorf("column 4 (deleted_at, TIMESTAMPTZ) scanned into %T", dest[3])
+		return fmt.Errorf("column 4 (deleted_at, TIMESTAMPTZ) scanned into %T, want *pgtype.Timestamptz so infinity is not a scan error", dest[3])
 	}
 	deletedBy, ok := dest[4].(**string)
 	if !ok {
@@ -161,7 +186,8 @@ func (f *fakeRows) Scan(dest ...any) error {
 		return fmt.Errorf("column 6 (reason, nullable TEXT) scanned into %T", dest[5])
 	}
 	*id, *pseudonym = row.id, row.pseudonym
-	*payload, *deletedAt, *deletedBy, *reason = row.payload, row.deletedAt, row.deletedBy, row.reason
+	*payload, *deletedBy, *reason = row.payload, row.deletedBy, row.reason
+	*deletedAt = pgtype.Timestamptz{Time: row.deletedAt, InfinityModifier: row.deletedAtInfinity, Valid: true}
 	return nil
 }
 
@@ -300,12 +326,19 @@ func sealLegacy(t *testing.T, pub *rsa.PublicKey, plaintext []byte) []byte {
 // bound blob would be sealed to, plus the audit columns.
 func bareRow(email string) escrowRow {
 	by, reason := "admin:00000000-0000-0000-0000-000000000001", "user_request"
+	// A genuine erasure since migration 052: the escrow row was written by the
+	// erasure of the account it names, and that account holds its tombstone.
+	uid, deleted := userIDFor(email), true
+	tomb := "deleted-" + uid + "@deleted.invalid"
 	return escrowRow{
-		id:        rowIDFor(email),
-		pseudonym: pseudonymFor(email),
-		deletedAt: time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC),
-		deletedBy: &by,
-		reason:    &reason,
+		id:             rowIDFor(email),
+		pseudonym:      pseudonymFor(email),
+		deletedAt:      time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC),
+		deletedBy:      &by,
+		reason:         &reason,
+		claimedFor:     &uid,
+		subjectDeleted: &deleted,
+		subjectEmail:   &tomb,
 	}
 }
 

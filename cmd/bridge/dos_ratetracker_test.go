@@ -94,6 +94,21 @@ func TestDoS_LoginFailTrackerIsCappedToo(t *testing.T) {
 	}
 }
 
+// A decoy score for an address the full table cannot take is returned and not
+// stored, like any other score past the cap.
+func TestDoS_AddDecoyPastTheCapIsNotTracked(t *testing.T) {
+	sm := NewScoreMap()
+	for i := 0; i < maxTrackedIPs; i++ {
+		sm.Add(slash96(i), 1)
+	}
+	if got := sm.AddDecoy("2001:db8:ffff::3", 15); got != 15 {
+		t.Fatalf("AddDecoy past the cap = %d, want the delta 15", got)
+	}
+	if got := len(sm.scores); got != maxTrackedIPs {
+		t.Fatalf("scores = %d, want the cap %d", got, maxTrackedIPs)
+	}
+}
+
 // TestDoS_ScoreMapCapsDistinctIPs pins the score table. Live totals never
 // decay, so an entry survives for FlagTTL — 24 hours by default — and an
 // address-varying flood chose the map size.

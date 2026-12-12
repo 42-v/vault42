@@ -306,7 +306,7 @@ func (s *pgStub) handle(conn net.Conn) {
 				break
 			}
 			if kind == 'S' {
-				pending = append(pending, pgParamDesc(pgParamCount(sql))...)
+				pending = append(pending, pgParamDesc(sql)...)
 			}
 			pending = append(pending, s.rowDescription(sql, false)...)
 
@@ -496,6 +496,7 @@ const (
 	pgOIDText        uint32 = 25
 	pgOIDBytea       uint32 = 17
 	pgOIDTimestamptz uint32 = 1184
+	pgOIDTextArray   uint32 = 1009
 
 	pgTextFormatCode   int16 = 0
 	pgBinaryFormatCode int16 = 1
@@ -507,7 +508,7 @@ const (
 // one function makes a future scripted column type an explicit decision.
 func pgWireFormat(oid uint32) int16 {
 	switch oid {
-	case pgOIDBool, pgOIDBytea, pgOIDTimestamptz:
+	case pgOIDBool, pgOIDBytea, pgOIDTimestamptz, pgOIDTextArray:
 		return pgBinaryFormatCode
 	default:
 		return pgTextFormatCode
@@ -531,14 +532,29 @@ func pgParamCount(sql string) int {
 	return high
 }
 
-// pgParamDesc declares n parameters of unspecified type. OID 0 makes pgx encode
-// each argument from its Go type instead of from a type the stub would have to
-// guess, so a statement binding a timestamp works without the stub knowing that
-// the column is a timestamp.
-func pgParamDesc(n int) []byte {
+// pgOIDJSONB is the jsonb type, the one parameter the stub has to name.
+const pgOIDJSONB = 3802
+
+// pgParamDesc declares the statement's parameters, of unspecified type. OID 0
+// makes pgx encode each argument from its Go type instead of from a type the
+// stub would have to guess, so a statement binding a timestamp works without
+// the stub knowing that the column is a timestamp.
+//
+// The audit insert is the exception, because a Go map has no encoding without
+// a type: with OID 0 pgx refuses the metadata argument before anything is
+// sent, so against this stub no audit row was ever written. Nothing noticed
+// while every call site discarded the error. POST /mint now withholds a token
+// whose audit row did not land, so the stub answers what PostgreSQL answers
+// for that column.
+func pgParamDesc(sql string) []byte {
+	n := pgParamCount(sql)
 	parts := [][]byte{pgInt16(int16(n))}
-	for i := 0; i < n; i++ {
-		parts = append(parts, pgInt32(0))
+	for i := 1; i <= n; i++ {
+		oid := int32(0)
+		if i == 10 && strings.Contains(sql, "INSERT INTO audit.audit_log") {
+			oid = pgOIDJSONB
+		}
+		parts = append(parts, pgInt32(oid))
 	}
 	return pgMsg('t', parts...)
 }

@@ -303,6 +303,31 @@ func TestRevokeAllSessions_RepoError(t *testing.T) {
 	}
 }
 
+// Sign-out-everywhere whose access tokens could not be ended is a failure,
+// and the device list is left alone.
+func TestRevokeAllSessions_StampFailureIsAFailure(t *testing.T) {
+	users := &mocks.MockUserRepo{InvalidateSessionsFn: func(context.Context, string) (time.Time, error) {
+		return time.Time{}, errors.New("stamp not written")
+	}}
+	devicesCleared := false
+	devices := &mocks.MockDeviceRepo{DeleteAllForUserFn: func(context.Context, string) error {
+		devicesCleared = true
+		return nil
+	}}
+	h := NewUserHandler(users, devices, &mocks.MockRefreshTokenRepo{}, nil)
+
+	req := setAuthContext(httptest.NewRequest(http.MethodDelete, "/user/sessions", nil), "user-123")
+	rec := httptest.NewRecorder()
+	h.RevokeAllSessions(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d; body: %s", rec.Code, rec.Body.String())
+	}
+	if devicesCleared {
+		t.Fatal("the devices were cleared although the sessions were not ended")
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Devices edge cases
 // ---------------------------------------------------------------------------

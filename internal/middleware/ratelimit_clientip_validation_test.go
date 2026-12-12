@@ -40,7 +40,10 @@ func TestClientIPRealIPHeaderAlwaysReturnsSingleIP(t *testing.T) {
 		{"ipv6 bracketed with port", []string{"[2001:db8::1]:443"}, "2001:db8::1"},
 		{"ipv6 expanded is canonicalised", []string{"2001:0db8:0000:0000:0000:0000:0000:0001"}, "2001:db8::1"},
 		{"multiple header lines take the last", []string{"1.2.3.4", "203.0.113.9"}, "203.0.113.9"},
-		{"junk tail falls through to the xff walk", []string{"203.0.113.9, junk"}, "203.0.113.9"},
+		// An entry that is not an address ends the walk (forwarded.Resolver):
+		// reading on past it would resurrect whatever was written to its left.
+		// cmd/bridge always stopped here and the vault used to walk on.
+		{"junk tail ends the walk at the peer", []string{"203.0.113.9, junk"}, remote},
 	}
 
 	for _, tt := range tests {

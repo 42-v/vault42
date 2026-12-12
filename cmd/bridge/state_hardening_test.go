@@ -208,7 +208,7 @@ func TestARedisThatStaysDownFailsTheRedial(t *testing.T) {
 // dead socket be replaced on the next call, not kept and failed on for ever.
 func TestARedisSocketClosedUnderTheClientIsReplaced(t *testing.T) {
 	f := newScriptedRedis(t)
-	rc, err := newRedisClient(f.ln.Addr().String())
+	rc, err := newRedisClient(f.ln.Addr().String(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,11 +254,12 @@ func TestARedisWriteFailureDropsTheConnection(t *testing.T) {
 
 // One decoy hit per address costs an attacker nothing and a /64 holds plenty. The
 // three other per-source tables here refuse at maxTrackedIPs; this one had no cap,
-// and 100k entries was 38 MiB against a 64 MiB limit.
+// and 100k entries was 38 MiB against a 64 MiB limit. It now refuses automatic
+// flags at maxFlaggedIPs.
 func TestFlagStoreIsBoundedAndKeepsWhatItHolds(t *testing.T) {
 	fs := NewFlagStore(time.Hour, "")
 	defer fs.Close()
-	for i := range maxTrackedIPs {
+	for i := range maxFlaggedIPs {
 		if !fs.Flag(fmt.Sprintf("10.%d.%d.%d", i>>16&255, i>>8&255, i&255), "decoy:/x", 100) {
 			t.Fatalf("entry %d was refused below the cap", i)
 		}
@@ -269,8 +270,8 @@ func TestFlagStoreIsBoundedAndKeepsWhatItHolds(t *testing.T) {
 	if fs.IsFlagged("2001:db8::1") {
 		t.Error("a refused flag took effect")
 	}
-	if len(fs.flags) != maxTrackedIPs {
-		t.Errorf("entries = %d, want %d", len(fs.flags), maxTrackedIPs)
+	if len(fs.flags) != maxFlaggedIPs {
+		t.Errorf("entries = %d, want %d", len(fs.flags), maxFlaggedIPs)
 	}
 	// Renewing someone already held costs no room, and must still work at the cap.
 	if !fs.Flag("10.0.0.1", "decoy:/y", 100) {
@@ -284,9 +285,11 @@ func TestFlagStoreMakesRoomFromExpiredEntries(t *testing.T) {
 	fs := NewFlagStore(time.Hour, "")
 	defer fs.Close()
 	past := time.Now().Add(-time.Minute)
-	for i := range maxTrackedIPs {
+	for i := range maxFlaggedIPs {
 		ip := fmt.Sprintf("10.%d.%d.%d", i>>16&255, i>>8&255, i&255)
-		fs.flags[ip] = &FlagEntry{IP: ip, ExpiresAt: past}
+		// set, not a bare map write: the store finds lapsed flags through its
+		// write order, so an entry must be in it to be found.
+		fs.set(&FlagEntry{IP: ip, ExpiresAt: past})
 	}
 	if !fs.Flag("2001:db8::2", "decoy:/x", 100) {
 		t.Error("a table holding only expired entries refused a new flag")

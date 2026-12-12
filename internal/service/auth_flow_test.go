@@ -435,7 +435,9 @@ func TestSendVerificationEmail_TokenIs64HexChars(t *testing.T) {
 
 	var cachedKey string
 	mockCache.SetFn = func(_ context.Context, key, _ string, _ time.Duration) error {
-		cachedKey = key
+		if strings.HasPrefix(key, "verify:") {
+			cachedKey = key
+		}
 		return nil
 	}
 	mockEmail.SendFn = func(_ context.Context, _, _, _, _ string) error {
@@ -477,8 +479,10 @@ func TestSendVerificationEmail_CacheStoresUserID(t *testing.T) {
 	svc, mockCache, mockEmail := newAuthServiceWithDeps(t)
 
 	var cachedValue string
-	mockCache.SetFn = func(_ context.Context, _, value string, _ time.Duration) error {
-		cachedValue = value
+	mockCache.SetFn = func(_ context.Context, key, value string, _ time.Duration) error {
+		if strings.HasPrefix(key, "verify:") {
+			cachedValue = value
+		}
 		return nil
 	}
 	mockEmail.SendFn = func(_ context.Context, _, _, _, _ string) error {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
+	"github.com/42-v/vault42/internal/dpop"
 	vjwt "github.com/42-v/vault42/internal/jwt"
 )
 
@@ -223,6 +224,40 @@ func TestIssueChallengeToken(t *testing.T) {
 	ttl := time.Until(exp.Time)
 	if ttl < 4*time.Minute || ttl > 6*time.Minute {
 		t.Errorf("challenge token TTL should be ~5 minutes, got %v", ttl)
+	}
+}
+
+// A client token carries cnf.jkt exactly when the request presented a DPoP
+// proof, the way a user token does.
+func TestIssueClientTokenBindsTheDPoPThumbprint(t *testing.T) {
+	svc, key := newTestTokenService(t)
+	keyFunc := func(*vjwt.Token) (any, error) { return &key.PublicKey, nil }
+
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		want string
+	}{
+		{"with a proof", dpop.WithThumbprint(context.Background(), "jkt-client-1"), "jkt-client-1"},
+		{"without a proof", context.Background(), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			token, err := svc.IssueClientToken(tc.ctx, "client-1", nil, []string{"read"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			claims, err := vaultcrypto.ParseAndValidate(token, keyFunc, "test-issuer", "test-audience")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			if claims.Confirmation != nil {
+				got = claims.Confirmation.JKT
+			}
+			if got != tc.want || claims.TokenType != vaultcrypto.TokenTypeClient {
+				t.Errorf("cnf.jkt = %q, token_type = %q; want %q, client", got, claims.TokenType, tc.want)
+			}
+		})
 	}
 }
 

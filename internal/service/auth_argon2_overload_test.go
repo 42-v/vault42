@@ -112,6 +112,29 @@ func TestAuthArgon2OverloadPropagatesFromEveryEntryPoint(t *testing.T) {
 			notWant: ErrEmailTaken,
 		},
 		{
+			// Verified, so not a pending registration to replace: this is the
+			// constant-time path that burns a dummy hash before ErrEmailTaken.
+			name: "register with an address that is verified and taken",
+			build: func(rec *serviceAuthOverloadSideEffects) *AuthService {
+				svc, _ := newMockAuthService(t, func(o *mockAuthOpts) {
+					o.userRepo.GetByEmailFn = func(context.Context, string) (*model.User, error) {
+						return &model.User{ID: "user-1", Email: "taken@example.com", PasswordHash: hash, EmailVerified: true}, nil
+					}
+					o.userRepo.CreateFn = func(context.Context, *model.User) error {
+						rec.userCreated.Store(true)
+						return nil
+					}
+				})
+				return svc
+			},
+			invoke: func(svc *AuthService, rec *serviceAuthOverloadSideEffects) error {
+				res, err := svc.Register(ctx, RegisterInput{Email: "taken@example.com", Password: password}, "1.2.3.4")
+				rec.gotResult.Store(res != nil)
+				return err
+			},
+			notWant: ErrEmailTaken,
+		},
+		{
 			name: "register with a fresh address",
 			build: func(rec *serviceAuthOverloadSideEffects) *AuthService {
 				svc, _ := newMockAuthService(t, func(o *mockAuthOpts) {

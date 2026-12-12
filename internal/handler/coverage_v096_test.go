@@ -653,3 +653,60 @@ func TestLoginTooManySessions(t *testing.T) {
 		t.Fatalf("expected error=too_many_sessions, got %q", result["error"])
 	}
 }
+
+// L-30 / R2-FLOW-5: a generic OIDC provider that answers the code exchange
+// without an id_token used to be read through userinfo, which skips the nonce
+// check entirely (the reviewer's {"omit_id_token":true} got a 302 with a code).
+// It is now a provider error, and no account is touched.
+func TestOAuth_Callback_OIDCWithoutIDTokenIsRefused_L30(t *testing.T) {
+	hmacSecret := []byte("test-hmac-secret-32-bytes-long!!")
+	// The provider omits the id_token and serves a perfectly good userinfo
+	// answer, which is what the old fallback read instead.
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer":                 srv.URL,
+			"authorization_endpoint": srv.URL + "/authorize",
+			"token_endpoint":         srv.URL + "/token",
+			"userinfo_endpoint":      srv.URL + "/userinfo",
+			"jwks_uri":               srv.URL + "/jwks",
+		})
+	})
+	mux.HandleFunc("/token", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "oidc-access-token", "token_type": "Bearer", "expires_in": 3600})
+	})
+	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"sub": "oidc-sub-1", "email": "oidc@example.com", "email_verified": true, "name": "OIDC User"})
+	})
+	provider := oauth2.NewOIDCProvider("okta", srv.URL, "client-1", "secret", "https://vault.test/cb", "")
+
+	looked := false
+	mockCache := &mocks.MockCache{
+		GetAndDeleteFn: func(context.Context, string) (string, error) { return "test-verifier", nil },
+	}
+	social := &mocks.MockSocialAccountRepo{
+		GetByProviderAndIDFn: func(context.Context, string, string) (*model.SocialAccount, error) {
+			looked = true
+			return &model.SocialAccount{UserID: "user-oidc-1"}, nil
+		},
+	}
+	h := newTestOAuthHandler(t, map[string]oauth2.Provider{"okta": provider}, withCache(mockCache), withSocial(social))
+
+	expiry := fmt.Sprintf("%d", time.Now().Add(10*time.Minute).Unix())
+	state := signedOAuthState("okta", "oidc-nonce-1", expiry, hmacSecret)
+	req := httptest.NewRequest(http.MethodGet, "/auth/oauth2/callback/okta?state="+state+"&code=test-code", nil)
+	req.AddCookie(testOAuthCookie())
+	req.SetPathValue("provider", "okta")
+	req.RemoteAddr = "10.0.0.1:5000"
+	rec := httptest.NewRecorder()
+	h.Callback(rec, req)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502 provider_error, got %d; body: %s", rec.Code, rec.Body.String())
+	}
+	if looked {
+		t.Fatal("an account was looked up from a response with no id_token")
+	}
+}

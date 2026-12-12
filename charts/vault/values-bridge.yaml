@@ -26,7 +26,14 @@ forceSecureCookies: true
 # trusting anything a client puts in X-Vault-App, the JA4 fingerprint header or
 # REAL_IP_HEADER, which is worse than the misattribution it fixes. The two are one
 # change: do not ship this line into a cluster whose bridge image predates it.
-trustedProxies: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+#
+# A pod-network CIDR here trusts every pod on it, not just the proxy: any
+# neighbour pod can then send X-Forwarded-For and pick its own rate-limit
+# bucket and lockout counter (M-23). 10.42.0.0/16 is the k3s default pod CIDR,
+# an example only: narrow it to the proxy's own address (a /32, or the CIDR of
+# a dedicated node pool) and keep a NetworkPolicy that admits only the proxy
+# to this pod.
+trustedProxies: "10.42.0.0/16"
 
 database:
   host: vault-postgres
@@ -61,7 +68,8 @@ bridge:
   flagTTL: "24h"
   flagThreshold: 100
   logLevel: "info"
-  trustedProxies: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+  # The hop in front of the bridge (cloudflared); same caveat as trustedProxies.
+  trustedProxies: "10.42.0.0/16"
   redis:
     enabled: true
     addr: "vault-redis:6379"

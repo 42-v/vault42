@@ -6,7 +6,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/42-v/vault42/internal/repository"
 	"github.com/42-v/vault42/internal/repository/postgres"
 	"github.com/42-v/vault42/internal/service"
 )
@@ -86,8 +85,7 @@ func TestAWriteThatLosesTheRaceWithErasureLeavesNothingBehind(t *testing.T) {
 		if err := users.Create(ctx, user); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
-		if err := users.SoftDeleteScrub(ctx, user.ID, "deleted-"+user.ID+"@deleted.invalid",
-			repository.ErasureRecord{DeletedBy: "self", Reason: "test"}); err != nil {
+		if err := users.SoftDeleteScrub(ctx, user.ID, "deleted-"+user.ID+"@deleted.invalid", testErasure()); err != nil {
 			t.Fatalf("tombstone: %v", err)
 		}
 

@@ -261,6 +261,13 @@ func TestEveryRenderedContainerIsProbed(t *testing.T) {
 			continue
 		}
 		for _, c := range containersOf(t, w) {
+			// Kubernetes rejects readiness and liveness probes on an init
+			// container that is not a restartable sidecar: it runs to
+			// completion before the pod is started, like a Job (L-44's
+			// migrate step is one).
+			if c.init && !c.sidecar {
+				continue
+			}
 			for _, probe := range []string{"readinessProbe", "livenessProbe"} {
 				if mapAt(c.spec, probe) == nil {
 					t.Errorf("%s container %q has no %s.", w, c.name, probe)
@@ -792,6 +799,7 @@ func renderedWorkloads(t *testing.T) []workload {
 		if profile != "" {
 			args = append(args, "-f", filepath.Join(chartDir, profile))
 		}
+		args = append(args, chartRenderBaseline...)
 
 		cmd := exec.Command(helm, args...) // #nosec G204 -- fixed args over paths inside this repo
 		cmd.Dir = root
@@ -869,6 +877,10 @@ func workloadsIn(t *testing.T, profile string, manifest []byte) []workload {
 type container struct {
 	name string
 	spec map[string]any
+	// init is an entry of initContainers; sidecar one of those with
+	// restartPolicy: Always, which runs alongside the main containers.
+	init    bool
+	sidecar bool
 }
 
 func containersOf(t *testing.T, w workload) []container {
@@ -886,7 +898,11 @@ func containersOf(t *testing.T, w workload) []container {
 			if name == "" {
 				name = fmt.Sprintf("%s[%d]", key, i)
 			}
-			out = append(out, container{name: name, spec: spec})
+			restart, _ := spec["restartPolicy"].(string)
+			out = append(out, container{
+				name: name, spec: spec,
+				init: key == "initContainers", sidecar: restart == "Always",
+			})
 		}
 	}
 	if len(out) == 0 {

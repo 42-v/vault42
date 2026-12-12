@@ -322,6 +322,19 @@ func TestMainStartsServesAndShutsDown(t *testing.T) {
 			t.Fatalf("decoy status = %d, want %d", resp.StatusCode, http.StatusOK)
 		}
 
+		// Fetching the page does not flag; submitting its form does.
+		form, err := http.NewRequest(http.MethodPost, base+"/wp-admin", strings.NewReader("log=admin&pwd=x"))
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		form.Header.Set("User-Agent", benignUA)
+		resp, err = client.Do(form)
+		if err != nil {
+			t.Fatalf("POST wp-admin: %v", err)
+		}
+		io.Copy(io.Discard, resp.Body) // #nosec G104 -- draining for connection reuse
+		resp.Body.Close()
+
 		follow, err := http.NewRequest(http.MethodGet, base+"/auth/login", nil)
 		if err != nil {
 			t.Fatalf("NewRequest: %v", err)

@@ -45,7 +45,7 @@ func (h *KMSHandler) Unwrap(w http.ResponseWriter, r *http.Request) {
 
 	var req KMSUnwrapRequest
 	if err := decodeJSON(r, &req); err != nil {
-		h.audit(r, claims.ClientID, "", false)
+		_ = h.audit(r, claims.ClientID, "", false)
 		WriteError(w, http.StatusBadRequest, unwrapFailed)
 		return
 	}
@@ -54,7 +54,7 @@ func (h *KMSHandler) Unwrap(w http.ResponseWriter, r *http.Request) {
 	// failure is treated identically to a crypto failure (uniform error).
 	envelope, err := base64.StdEncoding.DecodeString(req.Ciphertext)
 	if err != nil {
-		h.audit(r, claims.ClientID, req.Kid, false)
+		_ = h.audit(r, claims.ClientID, req.Kid, false)
 		WriteError(w, http.StatusBadRequest, unwrapFailed)
 		return
 	}
@@ -62,12 +62,18 @@ func (h *KMSHandler) Unwrap(w http.ResponseWriter, r *http.Request) {
 	plaintext, err := h.kms.Unwrap(req.Kid, envelope)
 	if err != nil {
 		// err is always kms.ErrUnwrap — a single opaque value. Do not surface it.
-		h.audit(r, claims.ClientID, req.Kid, false)
+		_ = h.audit(r, claims.ClientID, req.Kid, false)
 		WriteError(w, http.StatusBadRequest, unwrapFailed)
 		return
 	}
 
-	h.audit(r, claims.ClientID, req.Kid, true)
+	// Fail closed. The key is unwrapped but has not left the process; a release
+	// that cannot be recorded is not answered. The refusals above stay
+	// best-effort: they release nothing.
+	if err := h.audit(r, claims.ClientID, req.Kid, true); err != nil {
+		WriteError(w, http.StatusServiceUnavailable, "audit_unavailable")
+		return
+	}
 	WriteJSON(w, http.StatusOK, KMSUnwrapResponse{
 		Plaintext: base64.StdEncoding.EncodeToString(plaintext),
 	})
@@ -75,12 +81,19 @@ func (h *KMSHandler) Unwrap(w http.ResponseWriter, r *http.Request) {
 
 // audit records the unwrap attempt with the KEK kid and outcome only. It never
 // logs the ciphertext, the plaintext, or any derived key material.
-func (h *KMSHandler) audit(r *http.Request, clientID, kid string, ok bool) {
+//
+// A successful unwrap is written as a required entry (audit.Required): the
+// insert is synchronous in either logger mode and the error is returned for
+// Unwrap to act on. A refused attempt keeps the ordinary path.
+func (h *KMSHandler) audit(r *http.Request, clientID, kid string, ok bool) error {
 	if h.auditLog == nil {
-		return
+		return nil
 	}
-	// #nosec G104 -- audit is best-effort and must never block the KMS path
-	h.auditLog.Log(r.Context(), audit.KMSUnwrap, clientID, clientID, middleware.ClientIP(r),
+	ctx := r.Context()
+	if ok {
+		ctx = audit.Required(ctx)
+	}
+	return h.auditLog.Log(ctx, audit.KMSUnwrap, clientID, clientID, middleware.ClientIP(r),
 		r.Header.Get("User-Agent"), "", "",
 		map[string]interface{}{"kid": kid, "success": ok})
 }

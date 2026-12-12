@@ -133,6 +133,13 @@ var erasureRegister = map[string]erasureEntry{
 		note: "recovery-code hashes (migration 001). Purge, not DeleteAllForUser: the latter " +
 			"only marks codes used and leaves the hash and the user_id behind",
 	},
+	"auth.mfa_lockouts": {
+		erasedBy: "mfaLockouts.Clear",
+		source:   "internal/repository/postgres/mfa_lockout.go",
+		proof:    "DELETE FROM auth.mfa_lockouts",
+		note: "the count of consecutive failed second-factor attempts and the lock derived " +
+			"from it (migration 049). No personal data beyond the user id it is keyed by",
+	},
 	"auth.login_countries": {
 		erasedBy: "loginCountries.DeleteAllForUser",
 		source:   "internal/repository/postgres/login_country.go",
@@ -183,6 +190,14 @@ var erasureRegister = map[string]erasureEntry{
 			"time instead — VAULT_RECOVERY_RETENTION_DAYS, migrations 007 and 011 — and " +
 			"append-only by trigger, so nothing can rewrite an escrow record either.",
 		note: "pseudonym, encrypted profile payload, deleted_at/deleted_by/reason (migration 007)",
+	},
+	"auth.erasure_escrow_claims": {
+		retained: "Written BY the erasure (migration 052): it records which escrow row was written " +
+			"by the erasure of which account, so cmd/recover can tell a genuine record from a " +
+			"forged one (M-15). It holds two random UUIDs and a timestamp; the user id is the " +
+			"one the tombstoned auth.users row keeps on purpose, and nothing else about the " +
+			"person. Neither app role can write it except through the erasure function.",
+		note: "escrow_id, user_id, claimed_at (migration 052)",
 	},
 	"audit.audit_log": {
 		retained: "Art. 17(3): the security and abuse record a controller must keep, and the " +

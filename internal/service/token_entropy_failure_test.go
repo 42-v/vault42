@@ -66,3 +66,18 @@ func TestIssueChallengeTokenEntropyFailureIssuesNothing(t *testing.T) {
 		t.Errorf("challenge token = %q, want empty when it has no JTI", token)
 	}
 }
+
+// A client token without a JTI is not minted either.
+func TestIssueClientTokenEntropyFailureIssuesNothing(t *testing.T) {
+	svc, _ := newTestTokenService(t)
+	serviceAuthStarveEntropy(t, 0)
+
+	token, err := svc.IssueClientToken(context.Background(), "client-1", nil, []string{"read"})
+
+	if !errors.Is(err, errServiceAuthEntropy) || !strings.Contains(err.Error(), "generate client JTI") {
+		t.Fatalf("err = %v, want the client JTI step to fail", err)
+	}
+	if token != "" {
+		t.Errorf("client token = %q, want empty when it has no JTI", token)
+	}
+}

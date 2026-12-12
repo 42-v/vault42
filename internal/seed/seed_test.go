@@ -47,9 +47,16 @@ func (m *mockUserRepo) GetByEmail(_ context.Context, email string) (*model.User,
 	return m.users[email], nil
 }
 
-func (m *mockUserRepo) GetByID(context.Context, string) (*model.User, error)     { return nil, nil }
-func (m *mockUserRepo) Update(context.Context, *model.User) error                { return nil }
-func (m *mockUserRepo) UpdatePassword(context.Context, string, string) error     { return nil }
+func (m *mockUserRepo) GetByID(context.Context, string) (*model.User, error) { return nil, nil }
+func (m *mockUserRepo) Update(context.Context, *model.User) error            { return nil }
+func (m *mockUserRepo) UpdatePassword(context.Context, string, string) error { return nil }
+func (m *mockUserRepo) ReplacePendingPassword(context.Context, string, string) (bool, error) {
+	return true, nil
+}
+
+func (m *mockUserRepo) VerifyEmailForPassword(context.Context, string, string) (bool, error) {
+	return true, nil
+}
 func (m *mockUserRepo) IncrementFailedLogin(context.Context, string) error       { return nil }
 func (m *mockUserRepo) ResetFailedLogin(context.Context, string) error           { return nil }
 func (m *mockUserRepo) LockUntil(_ context.Context, _ string, _ time.Time) error { return nil }
@@ -61,7 +68,11 @@ func (m *mockUserRepo) ClearImportPending(context.Context, string) error        
 func (m *mockUserRepo) ClearMustResetPassword(context.Context, string) error     { return nil }
 func (m *mockUserRepo) SetMustResetPassword(context.Context, string, bool) error { return nil }
 func (m *mockUserRepo) SetBanned(context.Context, string, bool, string) error    { return nil }
-func (m *mockUserRepo) SetRoles(context.Context, string, []string) error         { return nil }
+func (m *mockUserRepo) InvalidateSessions(context.Context, string) (time.Time, error) {
+	return time.Time{}, nil
+}
+func (m *mockUserRepo) InvalidateAllSessions(context.Context) error      { return nil }
+func (m *mockUserRepo) SetRoles(context.Context, string, []string) error { return nil }
 func (m *mockUserRepo) SoftDeleteScrub(context.Context, string, string, repository.ErasureRecord) error {
 	return nil
 }
@@ -415,7 +426,10 @@ func TestLoad_ValidationErrors(t *testing.T) {
 	}{
 		{"client name required", `{"clients":[{"role":"frontend"}]}`, "name is required"},
 		{"client role required", `{"clients":[{"name":"web"}]}`, "role is required"},
-		{"duplicate client", `{"clients":[{"name":"web","role":"a"},{"name":"web","role":"b"}]}`, "duplicate name"},
+		{"duplicate client", `{"clients":[{"name":"web","role":"frontend"},{"name":"web","role":"service"}]}`, "duplicate name"},
+		{"client role outside the list", `{"clients":[{"name":"web","role":"backend"}]}`, `role "backend" is not a client role (allowed: frontend, service)`},
+		{"client role is an admin tier", `{"clients":[{"name":"web","role":"super_admin"}]}`, `role "super_admin" is not a client role`},
+		{"client role differs only by case", `{"clients":[{"name":"web","role":"Service"}]}`, `role "Service" is not a client role`},
 		{"user email required", `{"users":[{"password":"TestPassword12345!"}]}`, "email is required"},
 		{"user email invalid no @", `{"users":[{"email":"noat","password":"TestPassword12345!"}]}`, "invalid email"},
 		{"user password required", `{"users":[{"email":"a@b.com"}]}`, "password is required"},
@@ -553,7 +567,7 @@ func TestLoad_Table(t *testing.T) {
 		{"empty ok", `{}`, ""},
 		{"client missing name", `{"clients":[{"role":"web"}]}`, "name is required"},
 		{"client missing role", `{"clients":[{"name":"c"}]}`, "role is required"},
-		{"client dup name", `{"clients":[{"name":"c","role":"r"},{"name":"c","role":"r"}]}`, "duplicate name"},
+		{"client dup name", `{"clients":[{"name":"c","role":"service"},{"name":"c","role":"service"}]}`, "duplicate name"},
 		{"user missing email", `{"users":[{"password":"123456789012345"}]}`, "email is required"},
 		{"user invalid email no @", `{"users":[{"email":"noat","password":"123456789012345"}]}`, "invalid email"},
 		{"user missing pass", `{"users":[{"email":"e@x.com"}]}`, "password is required"},

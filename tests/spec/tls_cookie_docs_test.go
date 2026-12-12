@@ -78,6 +78,7 @@ var envKeysUnderTest = []string{
 	"VAULT_PEPPER_FILE",
 	"MASTER_KEY_FILE",
 	"REDIS_ADDR",
+	"TRUSTED_PROXIES",
 	"CACHE_BACKEND",
 	"VAULT_RATE_LIMIT_ENABLED",
 	"VAULT_ALLOW_RATE_LIMIT_DISABLED",
@@ -550,6 +551,9 @@ func writeSecretFiles(t *testing.T) map[string]string {
 		"VAULT_PEPPER_FILE": write("pepper", key32),
 		"MASTER_KEY_FILE":   write("master", key32),
 		"REDIS_ADDR":        "redis.test:6379",
+		// Production refuses to start with TRUSTED_PROXIES unset, ahead of
+		// nothing TLS-related but behind it in Validate; none is the opt-out.
+		"TRUSTED_PROXIES": "none",
 		// Paths only. Nothing in Load or Validate reads the bytes, and the rows
 		// that name them are about whether the variables are set.
 		"_certPath": write("tls.crt", "cert"),

@@ -63,12 +63,6 @@ func (h *BackupCodeHandler) Generate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Delete existing backup codes
-	if err := h.backupRepo.DeleteAllForUser(r.Context(), claims.Subject); err != nil {
-		WriteError(w, http.StatusInternalServerError, "internal_error")
-		return
-	}
-
 	// Generate new codes
 	codes := make([]string, backupCodeCount)
 	var dbCodes []*model.BackupCode
@@ -77,6 +71,7 @@ func (h *BackupCodeHandler) Generate(w http.ResponseWriter, r *http.Request) {
 	for i := 0; i < backupCodeCount; i++ {
 		code, err := vaultcrypto.RandomHex(8) // 16 hex chars, 64-bit entropy
 		if err != nil {
+			h.retireAfterFailedGeneration(r, claims.Subject)
 			WriteError(w, http.StatusInternalServerError, "internal_error")
 			return
 		}
@@ -85,6 +80,7 @@ func (h *BackupCodeHandler) Generate(w http.ResponseWriter, r *http.Request) {
 		hash := vaultcrypto.HMACSign([]byte(code), h.hmacKey)
 		id, err := vaultcrypto.RandomUUID()
 		if err != nil {
+			h.retireAfterFailedGeneration(r, claims.Subject)
 			WriteError(w, http.StatusInternalServerError, "internal_error")
 			return
 		}
@@ -96,7 +92,11 @@ func (h *BackupCodeHandler) Generate(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	if err := h.backupRepo.CreateBatch(r.Context(), dbCodes); err != nil {
+	// Retire the old set and store the new one as one serialized unit of work.
+	// As two calls, two regenerations in flight together each retired the old
+	// set and each inserted ten codes, leaving twenty valid ones while the user
+	// was shown ten and told the rest were gone.
+	if err := h.backupRepo.ReplaceAllForUser(r.Context(), claims.Subject, dbCodes); err != nil {
 		WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
@@ -123,6 +123,15 @@ func (h *BackupCodeHandler) Generate(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// retireAfterFailedGeneration invalidates the caller's existing codes when a
+// new set could not be generated. The caller asked for the old set to stop
+// working, usually because it may have been seen, and that half of the request
+// is still honored, as it was when invalidation ran first as its own call.
+// Best-effort: the request is already answering 500.
+func (h *BackupCodeHandler) retireAfterFailedGeneration(r *http.Request, userID string) {
+	_ = h.backupRepo.DeleteAllForUser(r.Context(), userID)
+}
+
 // Verify handles POST /auth/2fa/backup-code/verify.
 // Accepts a backup code and completes the MFA login flow if the token is a 2FA challenge.
 func (h *BackupCodeHandler) Verify(w http.ResponseWriter, r *http.Request) {
@@ -135,6 +144,9 @@ func (h *BackupCodeHandler) Verify(w http.ResponseWriter, r *http.Request) {
 	// Per-account lockout gate (audit H2) — shared with TOTP/password failures.
 	if h.authSvc != nil && h.authSvc.MFAVerifyLocked(r.Context(), claims.Subject) {
 		WriteError(w, http.StatusTooManyRequests, "account_locked")
+		return
+	}
+	if refuseIfSecondFactorLocked(w, r, h.authSvc, claims.Subject) {
 		return
 	}
 
@@ -167,9 +179,7 @@ func (h *BackupCodeHandler) Verify(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if matchedID == "" {
-		if h.authSvc != nil {
-			h.authSvc.RecordMFAFailure(r.Context(), claims.Subject, middleware.ClientIP(r), r.Header.Get("User-Agent"))
-		}
+		recordSecondFactorMiss(r, h.authSvc, claims)
 		WriteError(w, http.StatusUnauthorized, "invalid_backup_code")
 		return
 	}

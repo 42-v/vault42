@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/42-v/vault42/internal/model"
@@ -271,5 +273,20 @@ func TestIsRequired(t *testing.T) {
 	svcFalse := NewMFAService(&mocks.MockTOTPRepo{}, &mocks.MockWebAuthnRepo{}, &mocks.MockBackupCodeRepo{}, false)
 	if svcFalse.IsRequired() {
 		t.Error("IsRequired should return false when mfaRequired=false")
+	}
+}
+
+// Discarding a pending TOTP setup is best effort; a failed delete is logged
+// with the account it was for.
+func TestDiscardPendingTOTPLogsAFailedDelete(t *testing.T) {
+	logs := captureServiceLog(t)
+	totp := &mocks.MockTOTPRepo{DeleteUnverifiedByUserIDFn: func(context.Context, string) error {
+		return errors.New("db down")
+	}}
+	NewMFAService(totp, &mocks.MockWebAuthnRepo{}, &mocks.MockBackupCodeRepo{}, false).
+		DiscardPendingTOTP(context.Background(), "user-7")
+
+	if got := logs.String(); !strings.Contains(got, "pending TOTP setup for user-7: db down") {
+		t.Errorf("log = %q, want the failed discard named", got)
 	}
 }

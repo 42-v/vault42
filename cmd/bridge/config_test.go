@@ -33,6 +33,8 @@ var bridgeEnvKeys = []string{
 	"BRIDGE_STRIP_HEADERS",
 	"BRIDGE_MAX_BODY_BYTES",
 	"BRIDGE_MAX_INFLIGHT",
+	"BRIDGE_HONEYPOT_MAX_INFLIGHT",
+	"BRIDGE_REDIS_PASSWORD_FILE",
 }
 
 // clearBridgeEnv blanks every BRIDGE_* variable for the duration of the test.
@@ -413,6 +415,22 @@ func TestLoadConfigAdminTokenFileMissing(t *testing.T) {
 	}
 }
 
+// The Redis password file is held to the same rule: a bridge that cannot read
+// it does not start, rather than connect without the password it was given.
+func TestLoadConfigRedisPasswordFileMissing(t *testing.T) {
+	clearBridgeEnv(t)
+	setRequiredUpstreams(t)
+	t.Setenv("BRIDGE_REDIS_PASSWORD_FILE", filepath.Join(t.TempDir(), "does-not-exist"))
+
+	cfg, err := LoadConfig()
+	if err == nil {
+		t.Fatalf("LoadConfig = %+v, want an error", cfg)
+	}
+	if !strings.Contains(err.Error(), "reading redis password file") {
+		t.Errorf("error = %v, want it to mention reading the redis password file", err)
+	}
+}
+
 // TestLoadConfigTrustedProxies is the parsing half of the most
 // security-sensitive setting in the file. A CIDR that silently failed to parse
 // would leave the list shorter than the operator intended, which fails closed,
@@ -451,19 +469,21 @@ func TestLoadConfigTrustedProxies(t *testing.T) {
 			want:  []string{"10.0.0.0/8"},
 		},
 		{
-			name:    "a bare address is not a CIDR",
-			value:   "10.0.0.1",
-			wantErr: `invalid trusted proxy CIDR "10.0.0.1"`,
+			// R7 V3-2: the vault's parser reads a bare address as a /32 (the
+			// bridge used to refuse it), so the two hops accept the same list.
+			name:  "a bare address is a single host",
+			value: "10.0.0.1",
+			want:  []string{"10.0.0.1/32"},
 		},
 		{
 			name:    "nonsense",
 			value:   "not-a-cidr",
-			wantErr: `invalid trusted proxy CIDR "not-a-cidr"`,
+			wantErr: `BRIDGE_TRUSTED_PROXIES entry "not-a-cidr" is not an IP address or CIDR range`,
 		},
 		{
 			name:    "one bad entry rejects the whole list",
 			value:   "10.0.0.0/8,999.0.0.0/8",
-			wantErr: `invalid trusted proxy CIDR "999.0.0.0/8"`,
+			wantErr: `BRIDGE_TRUSTED_PROXIES entry "999.0.0.0/8" is not an IP address or CIDR range`,
 		},
 	}
 

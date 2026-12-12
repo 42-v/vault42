@@ -120,7 +120,7 @@ func TestSetPassword_BreachedPasswordIsRejectedOnEveryPath(t *testing.T) {
 			},
 		}
 		c := &mocks.MockCache{
-			GetFn:          func(context.Context, string) (string, error) { return "user-reset", nil },
+			GetFn:          resetLookup("user-reset"),
 			GetAndDeleteFn: func(context.Context, string) (string, error) { return "user-reset", nil },
 		}
 		h := acctBreachPasswordHandler(t, users, &mocks.MockPasswordHistoryRepo{}, c)
@@ -198,7 +198,7 @@ func TestSetPassword_BreachCheckOutageFailsOpen(t *testing.T) {
 		},
 	}
 	c := &mocks.MockCache{
-		GetFn:          func(context.Context, string) (string, error) { return "user-reset", nil },
+		GetFn:          resetLookup("user-reset"),
 		GetAndDeleteFn: func(context.Context, string) (string, error) { return "user-reset", nil },
 	}
 	h := acctBreachPasswordHandler(t, users, &mocks.MockPasswordHistoryRepo{}, c)

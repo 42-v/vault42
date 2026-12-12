@@ -312,7 +312,7 @@ BASELINE_TOTAL_STATEMENTS = 13132
 #       rejects it only under a seccomp rule or an LSM, a state a test cannot
 #       enter in-process because a filter cannot be removed once installed and
 #       would then catch the Go runtime's own prctl calls.
-#   +1  cmd/recover/main.go:584, the f.Stat() error in readKeyFile, from the same
+#   +1  cmd/recover/main.go:733, the f.Stat() error in readKeyFile, from the same
 #       audit's key-permission warning. The descriptor is open eight lines above
 #       and fstat has no failure mode on a valid descriptor for a local file.
 #       The error must stay rather than be dropped: the mode it carries is what
@@ -346,7 +346,7 @@ BASELINE_TOTAL_STATEMENTS = 13132
 # existed when 50 was measured, so it is a like-for-like move rather than a
 # loosened bar, and the pair is named in the set with the argument that fstat
 # fails only with EBADF or EFAULT and this call site can produce neither.
-# Lowered from 52 to 51 by covering internal/crypto/jwt.go:147, the modulus
+# Lowered from 52 to 51 by covering internal/crypto/jwt.go:169, the modulus
 # fallback in KIDFromPublicKey. Its exclusion argued that reaching it "would need
 # the standard library to stop understanding RSA public keys", and that is not
 # so: x509.MarshalPKIXPublicKey understands *rsa.PublicKey perfectly well and
@@ -700,7 +700,7 @@ def check_sources(entries):
     not "this text appears at this line".
 
     The difference is the whole check. Eight entries freeze text that appears
-    more than once in its file, and internal/handler/webauthn.go:77 and :190
+    more than once in its file, and internal/handler/webauthn.go:78 and :198
     freeze a bare `return` that appears 37 times there. Comparing text at the
     named line alone accepts any of those 37 landing on line 77 after a refactor
     removed the block the entry was written for, and reports 40/40 matching.

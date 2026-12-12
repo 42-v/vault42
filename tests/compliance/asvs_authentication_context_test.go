@@ -105,7 +105,12 @@ func TestASVS_V6_8_4_FederatedLoginAssumesTheMinimumAuthenticationStrength(t *te
 	// A provider assertion never satisfies an enrolled second factor: the
 	// callback still routes an MFA-enrolled user through the challenge, carrying
 	// the federated first factor rather than claiming a password.
-	if !strings.Contains(callback, "IssueChallengeToken(r.Context(), userID, fp, service.MethodFederated)") {
+	//
+	// IssueChallenge, not IssueChallengeToken: the callback needs the challenge's
+	// jti to bind the emailed code to it. Both mint the same challenge. The
+	// behavioral half is TestOAuthChallengeCarriesTheFederatedFirstFactor in
+	// package handler, which reads the issued challenge's factors back.
+	if !strings.Contains(callback, "h.tokenSvc.IssueChallenge(r.Context(), userID, fp, service.MethodFederated)") {
 		t.Error("V6.8.4: the OAuth callback no longer issues a second-factor challenge carrying " +
 			"MethodFederated. If a federated login can now complete without vault42's own second " +
 			"factor, the assumed minimum strength is being used to skip a check rather than to " +

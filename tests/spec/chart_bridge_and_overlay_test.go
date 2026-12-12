@@ -18,7 +18,10 @@ import (
 func renderOverlay(t *testing.T, release string, args ...string) []map[string]any {
 	t.Helper()
 	helm := requireTool(t, "helm", "the rendered manifests cannot be produced, and the bridge and overlay wiring goes unasserted")
-	all := append([]string{"template", release, chartDir, "--namespace", "vault"}, args...)
+	// The package's render baseline first (see chartRenderBaseline), so a test's
+	// own --set still wins.
+	all := append([]string{"template", release, chartDir, "--namespace", "vault"}, chartRenderBaseline...)
+	all = append(all, args...)
 	cmd := exec.Command(helm, all...) // #nosec G204 -- fixed args over paths inside this repo
 	cmd.Dir = repoRoot(t)
 	var stdout, stderr bytes.Buffer

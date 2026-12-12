@@ -35,8 +35,11 @@ import (
 // being on the context.
 const clientKeyedFunc = "ClientRateLimitKey"
 
-// authIdent is the middleware that puts them there.
-const authIdent = "authMw"
+// authIdent is the middleware that puts them there. Every route these limiters
+// front is a service route, so it is the client-credentials middleware: it
+// admits only token_type "client", which is what makes the client id in the
+// claims the caller's own by the time the key function reads it.
+const authIdent = "clientMw"
 
 // TestClientKeyedLimitersSitInsideAuth fails when a limiter configured with
 // ClientRateLimitKey is applied outside the Auth middleware.
@@ -121,7 +124,7 @@ func TestClientKeyedLimitersSitInsideAuth(t *testing.T) {
 	})
 
 	if checked == 0 {
-		t.Fatal("no route was found applying a client-keyed limiter alongside authMw; " +
+		t.Fatal("no route was found applying a client-keyed limiter alongside clientMw; " +
 			"the mounting style changed and this gate needs updating")
 	}
 }
@@ -184,7 +187,7 @@ func TestFailClosedCredentialReleaseLimitersSitInsideAuth(t *testing.T) {
 
 	if checked == 0 {
 		t.Fatal("no route was found applying a fail-closed credential-release limiter alongside " +
-			"authMw; the mounting style changed and this gate needs updating")
+			"clientMw; the mounting style changed and this gate needs updating")
 	}
 }
 

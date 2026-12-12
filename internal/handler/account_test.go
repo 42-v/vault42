@@ -20,7 +20,7 @@ func newTestAccountHandler(users *mocks.MockUserRepo) *AccountHandler {
 		&mocks.MockTOTPRepo{}, &mocks.MockWebAuthnRepo{}, &mocks.MockBackupCodeRepo{},
 		&mocks.MockAccountRecoveryRepo{}, newTestAuditLogger(), nil, nil,
 	)
-	return NewAccountHandler(erasure, users, newTestAuditLogger(), "")
+	return NewAccountHandler(erasure, users, newTestAuditLogger(), "", nil)
 }
 
 func TestAccountDelete_Success(t *testing.T) {
@@ -134,7 +134,7 @@ func TestAccountDelete_AnInterruptedErasureCanBeFinished(t *testing.T) {
 		&mocks.MockTOTPRepo{}, &mocks.MockWebAuthnRepo{}, &mocks.MockBackupCodeRepo{},
 		&mocks.MockAccountRecoveryRepo{}, newTestAuditLogger(), nil, nil,
 	)
-	h := NewAccountHandler(erasure, users, newTestAuditLogger(), "")
+	h := NewAccountHandler(erasure, users, newTestAuditLogger(), "", nil)
 
 	req := httptest.NewRequest(http.MethodDelete, "/user/account",
 		jsonBody(t, map[string]string{"password": "correctP@ssw0rd!"}))

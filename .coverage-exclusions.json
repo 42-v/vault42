@@ -73,12 +73,12 @@
     {
       "package": "cmd/admin-gateway",
       "file": "cmd/admin-gateway/main.go",
-      "line": 371,
+      "line": 387,
       "occurrence": 1,
       "source": "\t\tfatalAfterDrain(ctx, auditLogger, \"admin-gateway: keystore init: %v\", err)",
       "bucket": "B",
       "confirmed": true,
-      "justification": "LoadConfig returns an error unless len(c.MasterKey) == 32 (cmd/admin-gateway/config.go:197) and main() dies on that error at main.go:73, long before this line. main.go:160 makes the copy keystore.New is handed a full-length copy of that key, append([]byte(nil), cfg.MasterKey...), and internal/keystore/keystore.go:144 holds keystore.New's only error return, the len(masterKey) != 32 check, so New cannot fail at this call site. Both legs are pinned by tests that fail if the reasoning stops holding: TestKeystoreNewHasExactlyOneErrorPath (cmd/admin-gateway/main_test.go:1083) fails if keystore.New grows a second error return or if its one return stops being guarded by the length check, and TestLoadConfigRequiredSettings/\"master key must be 32 bytes\" (cmd/admin-gateway/config_test.go:220) fails if LoadConfig stops refusing a short key. The child-process fixture cannot provoke it either: the master key reaches the binary only through MASTER_KEY_FILE, which LoadConfig validates before the process opens a database connection (TestConfigErrorIsFatalBeforeAnyDatabaseWork). The error is read rather than discarded on purpose, so a future second error path in keystore.New arrives here as a loud exit instead of a nil dereference on the next line. The call is fatalAfterDrain rather than an inline drain plus log.Fatalf so this unreachable block costs one statement instead of two; the helper's own body is covered by the three reachable sites that call it."
+      "justification": "LoadConfig returns an error unless len(c.MasterKey) == 32 (cmd/admin-gateway/config.go:215) and main() dies on that error at main.go:73, long before this line. main.go:168 makes the copy keystore.New is handed a full-length copy of that key, append([]byte(nil), cfg.MasterKey...), and internal/keystore/keystore.go:144 holds keystore.New's only error return, the len(masterKey) != 32 check, so New cannot fail at this call site. Both legs are pinned by tests that fail if the reasoning stops holding: TestKeystoreNewHasExactlyOneErrorPath (cmd/admin-gateway/main_test.go:1083) fails if keystore.New grows a second error return or if its one return stops being guarded by the length check, and TestLoadConfigRequiredSettings/\"master key must be 32 bytes\" (cmd/admin-gateway/config_test.go:220) fails if LoadConfig stops refusing a short key. The child-process fixture cannot provoke it either: the master key reaches the binary only through MASTER_KEY_FILE, which LoadConfig validates before the process opens a database connection (TestConfigErrorIsFatalBeforeAnyDatabaseWork). The error is read rather than discarded on purpose, so a future second error path in keystore.New arrives here as a loud exit instead of a nil dereference on the next line. The call is fatalAfterDrain rather than an inline drain plus log.Fatalf so this unreachable block costs one statement instead of two; the helper's own body is covered by the three reachable sites that call it."
     },
     {
       "package": "cmd/bridge",
@@ -98,7 +98,7 @@
       "source": "\t\tlog.Fatalf(\"bridge: initialization error: %v\", err)",
       "bucket": "B",
       "confirmed": true,
-      "justification": "The same os.Exit(1) as the config guard above it, on the NewBridge error. NewBridge (cmd/bridge/proxy.go:96) returns an error only when url.Parse rejects one of the two upstreams, which TestNewBridgeRejectsUnparseableUpstreams asserts directly on the constructor; what stays unexecuted here is only main's log.Fatalf reaction to it."
+      "justification": "The same os.Exit(1) as the config guard above it, on the NewBridge error. NewBridge (cmd/bridge/proxy.go:136) returns an error only when url.Parse rejects one of the two upstreams, which TestNewBridgeRejectsUnparseableUpstreams asserts directly on the constructor; what stays unexecuted here is only main's log.Fatalf reaction to it."
     },
     {
       "package": "cmd/bridge",
@@ -118,12 +118,12 @@
       "source": "\t\treturn errno",
       "bucket": "B",
       "confirmed": true,
-      "justification": "hardenProcess takes no arguments and is called from exactly one place, run (cmd/recover/main.go:178), so every execution makes the identical syscall: both operands of this prctl are untyped constants declared at cmd/recover/harden_linux.go:11-12, prSetDumpable = 4 (PR_SET_DUMPABLE) and dumpDisable = 0 (SUID_DUMP_DISABLE). The kernel returns EINVAL only for an unknown option or for a dumpable value outside {0, 1}, and this call needs no privilege, so on a Linux kernel errno is always 0 here. What the branch defends against is a host that refuses the syscall anyway: a seccomp filter carrying a prctl rule, or an LSM that denies it. A test cannot enter that state in-process, because a seccomp filter cannot be removed once installed and would go on filtering the Go runtime's own prctl calls for the life of the test binary; the alternative is to parameterize the prctl value so a test can pass an invalid one, a seam whose only consumer would be the test. The call is proven rather than assumed on the kernel the tests run on: TestHardenProcess_LeavesTheProcessUndumpable (cmd/recover/harden_linux_test.go:94) puts PR_SET_DUMPABLE back to SUID_DUMP_USER, calls hardenProcess and reads the flag back as 0, so a kernel that started refusing the call fails that test instead of passing silently. The errno is returned rather than dropped because run reports it to the operator through warnIfUnhardened (cmd/recover/main.go:178), whose own branches are covered by TestWarnIfUnhardened_SaysWhatTheFailedStepWouldHavePrevented (cmd/recover/opsec_test.go:155)."
+      "justification": "hardenProcess takes no arguments and is called from exactly one place, run (cmd/recover/main.go:210), so every execution makes the identical syscall: both operands of this prctl are untyped constants declared at cmd/recover/harden_linux.go:11-12, prSetDumpable = 4 (PR_SET_DUMPABLE) and dumpDisable = 0 (SUID_DUMP_DISABLE). The kernel returns EINVAL only for an unknown option or for a dumpable value outside {0, 1}, and this call needs no privilege, so on a Linux kernel errno is always 0 here. What the branch defends against is a host that refuses the syscall anyway: a seccomp filter carrying a prctl rule, or an LSM that denies it. A test cannot enter that state in-process, because a seccomp filter cannot be removed once installed and would go on filtering the Go runtime's own prctl calls for the life of the test binary; the alternative is to parameterize the prctl value so a test can pass an invalid one, a seam whose only consumer would be the test. The call is proven rather than assumed on the kernel the tests run on: TestHardenProcess_LeavesTheProcessUndumpable (cmd/recover/harden_linux_test.go:94) puts PR_SET_DUMPABLE back to SUID_DUMP_USER, calls hardenProcess and reads the flag back as 0, so a kernel that started refusing the call fails that test instead of passing silently. The errno is returned rather than dropped because run reports it to the operator through warnIfUnhardened (cmd/recover/main.go:210), whose own branches are covered by TestWarnIfUnhardened_SaysWhatTheFailedStepWouldHavePrevented (cmd/recover/opsec_test.go:155)."
     },
     {
       "package": "cmd/recover",
       "file": "cmd/recover/main.go",
-      "line": 135,
+      "line": 167,
       "occurrence": 1,
       "source": "\tos.Exit(run(os.Args[1:], os.Stdout, os.Stderr, openPostgres))",
       "bucket": "B",
@@ -133,17 +133,17 @@
     {
       "package": "cmd/recover",
       "file": "cmd/recover/main.go",
-      "line": 584,
+      "line": 742,
       "occurrence": 2,
       "source": "\t\treturn nil, 0, err",
       "bucket": "B",
       "confirmed": true,
-      "justification": "The fstat error inside readKeyFile, on the descriptor os.Open returned eight lines above at cmd/recover/main.go:576. readKeyFile's only caller is loadRecoveryKey (cmd/recover/main.go:377) and its only argument is the operator's --key path; the handle is open and stays open until the deferred Close at cmd/recover/main.go:580, and fstat(2) on a valid descriptor has no failure mode for a file on a local filesystem, so no --key value reaches this return. The failures a bad --key really produces are the os.Open error above it and the io.ReadAll error below it, both covered by TestRun_UnusableKeyIsFatalBeforeConnecting (cmd/recover/main_test.go:661), whose 'path is a directory' case opens and stats the directory successfully and then fails at the read with EISDIR. What is left needs the key file on a filesystem that can fail a getattr after a successful open, a FUSE or network mount that disconnects between the two calls, which a test cannot construct in-process; the alternative is to give readKeyFile an interface parameter so a fake can fail its Stat, a seam whose only consumer would be the test. The error is returned rather than ignored because the mode it carries is what drives the group- and other-readable key warning at cmd/recover/main.go:378: a run that could not read the mode must not report 0 and silently suppress that warning."
+      "justification": "The fstat error inside readKeyFile, on the descriptor os.Open returned eight lines above at cmd/recover/main.go:734. readKeyFile's only caller is loadRecoveryKey (cmd/recover/main.go:477) and its only argument is the operator's --key path; the handle is open and stays open until the deferred Close at cmd/recover/main.go:738, and fstat(2) on a valid descriptor has no failure mode for a file on a local filesystem, so no --key value reaches this return. The failures a bad --key really produces are the os.Open error above it and the io.ReadAll error below it, both covered by TestRun_UnusableKeyIsFatalBeforeConnecting (cmd/recover/main_test.go:694), whose 'path is a directory' case opens and stats the directory successfully and then fails at the read with EISDIR. What is left needs the key file on a filesystem that can fail a getattr after a successful open, a FUSE or network mount that disconnects between the two calls, which a test cannot construct in-process; the alternative is to give readKeyFile an interface parameter so a fake can fail its Stat, a seam whose only consumer would be the test. The error is returned rather than ignored because the mode it carries is what drives the group- and other-readable key warning at cmd/recover/main.go:492: a run that could not read the mode must not report 0 and silently suppress that warning."
     },
     {
       "package": "cmd/vault",
       "file": "cmd/vault/main.go",
-      "line": 337,
+      "line": 383,
       "occurrence": 1,
       "source": "\t\t\tlog.Fatalf(\"Failed to create keystore: %v\", err)",
       "bucket": "B",
@@ -153,7 +153,7 @@
     {
       "package": "cmd/vault",
       "file": "cmd/vault/main.go",
-      "line": 463,
+      "line": 513,
       "occurrence": 1,
       "source": "\t\tlog.Printf(\"WARNING: ipintel load failed (%v); continuing with an empty table (new-location notice and VPN scrutiny inert)\", err)",
       "bucket": "C",
@@ -163,7 +163,7 @@
     {
       "package": "cmd/vault",
       "file": "cmd/vault/main.go",
-      "line": 464,
+      "line": 514,
       "occurrence": 1,
       "source": "\t\tipIntelDB = ipintel.NewEmpty()",
       "bucket": "C",
@@ -273,7 +273,7 @@
     {
       "package": "internal/email",
       "file": "internal/email/mailer.go",
-      "line": 182,
+      "line": 232,
       "occurrence": 3,
       "source": "\t\treturn false",
       "bucket": "C",
@@ -293,7 +293,7 @@
     {
       "package": "internal/email",
       "file": "internal/email/templates.go",
-      "line": 289,
+      "line": 350,
       "occurrence": 1,
       "source": "\t\tpanic(\"email: failed to initialize default templates: \" + err.Error())",
       "bucket": "C",
@@ -303,7 +303,7 @@
     {
       "package": "internal/handler",
       "file": "internal/handler/webauthn.go",
-      "line": 161,
+      "line": 169,
       "occurrence": 1,
       "source": "\t\tWriteError(w, http.StatusInternalServerError, \"internal_error\")",
       "bucket": "C",
@@ -313,7 +313,7 @@
     {
       "package": "internal/handler",
       "file": "internal/handler/webauthn.go",
-      "line": 162,
+      "line": 170,
       "occurrence": 7,
       "source": "\t\treturn",
       "bucket": "C",
@@ -323,7 +323,7 @@
     {
       "package": "internal/handler",
       "file": "internal/handler/webauthn.go",
-      "line": 313,
+      "line": 321,
       "occurrence": 9,
       "source": "\t\tWriteError(w, http.StatusInternalServerError, \"internal_error\")",
       "bucket": "C",
@@ -333,7 +333,7 @@
     {
       "package": "internal/handler",
       "file": "internal/handler/webauthn.go",
-      "line": 314,
+      "line": 322,
       "occurrence": 26,
       "source": "\t\treturn",
       "bucket": "C",
@@ -488,7 +488,7 @@
       "source": "\t\treturn nil, ErrMintRoleNotPermitted",
       "bucket": "C",
       "confirmed": true,
-      "justification": "checkRoles' second, defence-in-depth role filter. Reaching it needs a role that the loop above accepted, meaning !seed.IsReservedAdminRole(r), and that seed.FilterUserRoles then dropped. FilterUserRoles (internal/seed/seed.go:149) drops exactly the roles for which IsReservedAdminRole(r) is true, so the two predicates are the same case-folded lookup on the same slice and the lengths cannot differ. The early return at internal/service/mint.go:407 means requested is never empty, which is FilterUserRoles' only other way to shorten the result."
+      "justification": "checkRoles' second, defence-in-depth role filter. Reaching it needs a role that the loop above accepted, meaning !seed.IsReservedAdminRole(r), and that seed.FilterUserRoles then dropped. FilterUserRoles (internal/seed/seed.go:150) drops exactly the roles for which IsReservedAdminRole(r) is true, so the two predicates are the same case-folded lookup on the same slice and the lengths cannot differ. The early return at internal/service/mint.go:407 means requested is never empty, which is FilterUserRoles' only other way to shorten the result."
     },
     {
       "package": "internal/service",
@@ -543,7 +543,7 @@
     {
       "package": "cmd/vault",
       "file": "cmd/vault/main.go",
-      "line": 531,
+      "line": 581,
       "occurrence": 1,
       "source": "\t\t\tlog.Fatalf(\"Failed to generate the honeypot signing key: %v\", err)",
       "bucket": "B",
@@ -553,7 +553,7 @@
     {
       "package": "cmd/vault",
       "file": "cmd/vault/main.go",
-      "line": 540,
+      "line": 590,
       "occurrence": 1,
       "source": "\t\t\tlog.Printf(\"WARNING: honeypot profile with VAULT_KEY_ROTATION_DB=true: the trap signing key (kid=%s) \"+",
       "bucket": "B",

@@ -46,6 +46,10 @@ var (
 	BuildTime = "unknown"
 )
 
+// cacheRetryInterval is how often a production pod that could not reach the
+// shared cache at startup dials it again (M-22).
+const cacheRetryInterval = 5 * time.Second
+
 // sanitizeDBError strips connection-URL credentials from an error before it
 // reaches a log.
 //
@@ -86,20 +90,31 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)
 	}
+	// VAULT_MIGRATE_ONLY=true is the chart's migrate init container (L-44): it
+	// applies the migrations and exits, so the migration role's password lives
+	// in that short-lived container and never in the serving one. It is handed
+	// that password and nothing else, so the serving checks below (master key,
+	// pepper, HMAC secret, ...) are not its to make: the serving container that
+	// starts after it makes them on the same configuration.
+	migrateOnly := os.Getenv("VAULT_MIGRATE_ONLY") == "true"
+
 	// The outbound widenings are checked here rather than where the policy is
 	// built, because an entry that can never match is a control the operator
 	// believes is in force and is not, and this is the line every other
 	// configuration refusal already comes out of. cmp.Or reports the first
 	// non-nil error; both calls are pure, so evaluating both costs nothing.
-	if err := cmp.Or(cfg.Validate(), outbound.ValidateAllowedHosts(cfg.OutboundAllowedHosts)); err != nil {
-		log.Fatalf("Invalid configuration: %v", err)
+	// Skipped for the migrate container: validation is the serving container's; see above.
+	if !migrateOnly {
+		if err := cmp.Or(cfg.Validate(), outbound.ValidateAllowedHosts(cfg.OutboundAllowedHosts)); err != nil {
+			log.Fatalf("Invalid configuration: %v", err)
+		}
 	}
 	// The process is committed to running now, so what Load read can be wiped.
 	config.ConsumeLoadedSecrets()
 	log.Printf("Configuration loaded:\n%s", cfg)
 
-	// Run migrations (using vault_mig role)
-	if cfg.AutoMigrate {
+	// Run migrations (using vault_mig role).
+	if cfg.AutoMigrate || migrateOnly {
 		migConn, err := pgx.Connect(ctx, cfg.DatabaseURL("migration"))
 		if err != nil {
 			log.Fatalf("Failed to connect for migrations: %v", sanitizeDBError(err))
@@ -110,6 +125,13 @@ func main() {
 		// Closing migration connection; error is irrelevant post-migration.
 		_ = migConn.Close(ctx)
 		log.Println("Migrations complete")
+	}
+	// Nothing after this point connects as the migration role, so the process
+	// does not keep its password for the rest of its life (L-44).
+	cfg.DBMigPassword = ""
+	if migrateOnly {
+		log.Println("VAULT_MIGRATE_ONLY: migrations applied, exiting")
+		return
 	}
 
 	// Working copies of the key material, taken BEFORE anything consumes it.
@@ -159,7 +181,26 @@ func main() {
 		RootCAs:    cfg.RedisTLSRootCAs,
 		ServerName: cfg.RedisTLSServerName,
 	})
-	if err != nil {
+	// In the production profile there is no memory fallback (M-22). The
+	// fail-closed limiters are documented to answer 503 while the shared cache is
+	// down, and the fallback made them per-pod counters instead while /readyz
+	// said ready. The process keeps dialing in the background; until the first
+	// success every cache call fails (so those limiters answer 503) and /readyz
+	// answers 503 not_ready. The dev profile keeps the memory fallback.
+	var pendingCache *cache.Pending
+	if err != nil && cfg.Profile == config.ProfileProduction {
+		log.Printf("WARNING: cache init failed: %v. Production profile: no per-process fallback; "+
+			"fail-closed limiters answer 503 and /readyz reports not_ready until the cache is reached "+
+			"(retrying every %s).", httputil.RedactDSN(err), cacheRetryInterval)
+		pendingCache = cache.NewPending(func() (cache.Cache, error) {
+			return cache.NewCache(cfg.CacheBackend, cfg.RedisAddr, cfg.RedisPass, db.Pool, cache.RedisTLS{
+				Enabled:    cfg.RedisTLS,
+				RootCAs:    cfg.RedisTLSRootCAs,
+				ServerName: cfg.RedisTLSServerName,
+			})
+		}, cacheRetryInterval, func() { log.Printf("cache reached; /readyz will report ready") })
+		appCache = pendingCache
+	} else if err != nil {
 		log.Printf("WARNING: cache init failed, falling back to per-process memory: %v. "+
 			"Cross-replica rate limiting, OAuth state and TOTP replay protection are degraded "+
 			"until the cache returns; /readyz reports cache=degraded.", err)
@@ -167,6 +208,11 @@ func main() {
 		cacheDegraded = true
 	}
 	defer func() { _ = appCache.Close() }()
+	// Values under reset:, verify: and confirm: are authorities (a password
+	// reset, an address verification, a step-up window), so they are sealed with
+	// an HMAC under the server secret and a planted one reads as absent (M-24).
+	// Wrapped once, here, so every consumer of these keys sees the same rule.
+	appCache = cache.NewBound(appCache, hmacSecret)
 
 	// Initialize repositories
 	userRepo := postgres.NewUserRepo(db)
@@ -433,9 +479,13 @@ func main() {
 		},
 		cfg.EmailFromAllowedDomains,
 	)
+	mailer.OnOverrideRefused(auditOverrideRefusals(auditLogger))
 	authSvc.SetMailer(mailer)
 
 	authSvc.SetRateLimitRepo(rateLimitRepo)
+	// The durable count of consecutive second-factor failures (migration 049).
+	mfaLockoutRepo := postgres.NewMFALockoutRepo(db)
+	authSvc.SetMFALockouts(mfaLockoutRepo)
 	authSvc.SetMaxSessionsPerUser(cfg.MaxSessionsPerUser)
 	authSvc.SetStrictSessionLimit(cfg.StrictSessionLimit)
 	tokenSvc.SetMaxSessionLifetime(cfg.MaxSessionLifetime)
@@ -716,6 +766,12 @@ func main() {
 		// which is pinned in internal/handler. Taking every replica out of
 		// rotation the moment Redis blinks is worse for an auth service than
 		// running degraded and saying so.
+		CacheRequired: func() error {
+			if pendingCache != nil && !pendingCache.Connected() {
+				return errors.New("production profile: the shared cache has not been reached since startup")
+			}
+			return nil
+		},
 		PingCache: func() error {
 			if cacheDegraded {
 				return errors.New("cache fell back to per-process memory at startup")
@@ -773,12 +829,24 @@ func main() {
 		AuditEvents:       auditRepo,
 		ServiceDocs:       serviceDocRepo,
 		LoginCountries:    loginCountryRepo,
+		MFALockouts:       mfaLockoutRepo,
 		Mint:              mintSvc,
 	}
 
 	srv := server.New(deps)
 	if err := srv.Start(); err != nil {
 		log.Fatalf("Server error: %v", err)
+	}
+}
+
+// auditOverrideRefusals is the mailer's hook for a per-app override refused at
+// send: the refusal reaches the audit trail as well as the log and the
+// vault_email_override_refused_total counter (R5-PLAT-5). The row names the app
+// as its client and the template in its metadata.
+func auditOverrideRefusals(auditLogger *audit.Logger) func(ctx context.Context, app, templateName string) {
+	return func(ctx context.Context, app, templateName string) {
+		_ = auditLogger.Log(ctx, audit.EmailOverrideRefused, "", app, "", "", "", "", // #nosec G104 -- best-effort; the mail already went out on the built-in template
+			map[string]interface{}{"template": templateName})
 	}
 }
 

@@ -16,6 +16,7 @@ var apAllTemplateNames = []string{
 	TemplateVerification, TemplatePasswordReset, TemplateNewDevice,
 	TemplateAccountLocked, Template2FASetup, TemplateSuspiciousActivity,
 	TemplateEmailOTP, TemplateNewLocation,
+	TemplateSocialLinkConfirm, TemplateSocialLinkAdded,
 }
 
 // apUseTemplateFS swaps the built-in template source for one test.

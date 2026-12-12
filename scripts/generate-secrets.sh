@@ -3,11 +3,19 @@
 # Usage: ./generate-secrets.sh [output-dir]
 set -euo pipefail
 
+# Every file below is a secret from the moment it exists (L-72). With the
+# caller's umask (typically 022) each was world-readable 0644 from creation
+# until the chmod at the end, and stayed so if anything in between failed
+# under set -e. 077 makes them 0600 (the directory 0700) as they are created.
+umask 077
+
 # shellcheck source=lib/credential-output.sh
 source "$(dirname "$0")/lib/credential-output.sh"
 
 SECRETS_DIR="${1:-./secrets}"
 mkdir -p "$SECRETS_DIR"
+# An existing output directory keeps its mode under mkdir -p; close it too.
+chmod 700 "$SECRETS_DIR"
 
 echo "Generating Vault secrets in $SECRETS_DIR..."
 

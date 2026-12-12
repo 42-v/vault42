@@ -79,13 +79,22 @@ func (m *mockClientRepo) Deactivate(ctx context.Context, id string) error {
 type mockUserRepo struct {
 	LockUntilFn func(ctx context.Context, id string, until time.Time) error
 	UnlockFn    func(ctx context.Context, id string) error
+	// InvalidateAllFn, when set, answers InvalidateAllSessions.
+	InvalidateAllFn func(ctx context.Context) error
 }
 
-func (m *mockUserRepo) Create(context.Context, *model.User) error                { return nil }
-func (m *mockUserRepo) GetByID(context.Context, string) (*model.User, error)     { return nil, nil }
-func (m *mockUserRepo) GetByEmail(context.Context, string) (*model.User, error)  { return nil, nil }
-func (m *mockUserRepo) Update(context.Context, *model.User) error                { return nil }
-func (m *mockUserRepo) UpdatePassword(context.Context, string, string) error     { return nil }
+func (m *mockUserRepo) Create(context.Context, *model.User) error               { return nil }
+func (m *mockUserRepo) GetByID(context.Context, string) (*model.User, error)    { return nil, nil }
+func (m *mockUserRepo) GetByEmail(context.Context, string) (*model.User, error) { return nil, nil }
+func (m *mockUserRepo) Update(context.Context, *model.User) error               { return nil }
+func (m *mockUserRepo) UpdatePassword(context.Context, string, string) error    { return nil }
+func (m *mockUserRepo) ReplacePendingPassword(context.Context, string, string) (bool, error) {
+	return true, nil
+}
+
+func (m *mockUserRepo) VerifyEmailForPassword(context.Context, string, string) (bool, error) {
+	return true, nil
+}
 func (m *mockUserRepo) IncrementFailedLogin(context.Context, string) error       { return nil }
 func (m *mockUserRepo) ResetFailedLogin(context.Context, string) error           { return nil }
 func (m *mockUserRepo) VerifyEmail(context.Context, string) error                { return nil }
@@ -95,7 +104,17 @@ func (m *mockUserRepo) ClearImportPending(context.Context, string) error        
 func (m *mockUserRepo) ClearMustResetPassword(context.Context, string) error     { return nil }
 func (m *mockUserRepo) SetMustResetPassword(context.Context, string, bool) error { return nil }
 func (m *mockUserRepo) SetBanned(context.Context, string, bool, string) error    { return nil }
-func (m *mockUserRepo) SetRoles(context.Context, string, []string) error         { return nil }
+func (m *mockUserRepo) InvalidateSessions(context.Context, string) (time.Time, error) {
+	return time.Time{}, nil
+}
+
+func (m *mockUserRepo) InvalidateAllSessions(ctx context.Context) error {
+	if m.InvalidateAllFn != nil {
+		return m.InvalidateAllFn(ctx)
+	}
+	return nil
+}
+func (m *mockUserRepo) SetRoles(context.Context, string, []string) error { return nil }
 func (m *mockUserRepo) SoftDeleteScrub(context.Context, string, string, repository.ErasureRecord) error {
 	return nil
 }
@@ -592,7 +611,7 @@ func TestAddClient(t *testing.T) {
 			return nil
 		}
 
-		args := []string{"vault", "add-client", "--admin-token", token, "--name", "frontend", "--role", "web", "--scopes", "user:read,user:write"}
+		args := []string{"vault", "add-client", "--admin-token", token, "--name", "frontend", "--role", "frontend", "--scopes", "user:read,user:write"}
 		out := captureStdout(t, func() {
 			result := c.Run(context.Background(), args)
 			if !result {
@@ -606,8 +625,8 @@ func TestAddClient(t *testing.T) {
 		if created.Name != "frontend" {
 			t.Errorf("name = %q, want %q", created.Name, "frontend")
 		}
-		if created.Role != "web" {
-			t.Errorf("role = %q, want %q", created.Role, "web")
+		if created.Role != "frontend" {
+			t.Errorf("role = %q, want %q", created.Role, "frontend")
 		}
 		if len(created.Scopes) != 2 {
 			t.Errorf("scopes len = %d, want 2", len(created.Scopes))
@@ -654,6 +673,35 @@ func TestAddClient(t *testing.T) {
 		}
 	})
 
+	// The role is signed into every token the client is issued, so it comes
+	// from seed.ClientRoles. The refusal has to come before the secret is
+	// delivered and before the row is written: neither may exist for a client
+	// the command declined to create.
+	t.Run("a role outside the client role list is refused", func(t *testing.T) {
+		for _, role := range []string{"super_admin", "admin", "operator", "web"} {
+			firstBootSink(t)
+			c, clients, _, _, _, token := setupAuthenticatedCLI(t)
+			created := false
+			clients.CreateFn = func(_ context.Context, _ *model.Client) error {
+				created = true
+				return nil
+			}
+			args := []string{"vault", "add-client", "--admin-token", token, "--name", "svc", "--role", role, "--scopes", "user:read"}
+			stderr := captureStderr(t, func() {
+				captureStdout(t, func() { c.Run(context.Background(), args) })
+			})
+			if !strings.Contains(stderr, "is not a client role (allowed: frontend, service)") {
+				t.Errorf("role %q: stderr = %q, want the refusal naming the allowed roles", role, stderr)
+			}
+			if created {
+				t.Errorf("role %q: a client row was written", role)
+			}
+			if !c.Failed() {
+				t.Errorf("role %q: the command reported success", role)
+			}
+		}
+	})
+
 	t.Run("repo create error", func(t *testing.T) {
 		// The sink matters: without it the command stops at delivery and never
 		// reaches Create, so the assertion below would pass on the wrong error.
@@ -663,7 +711,7 @@ func TestAddClient(t *testing.T) {
 			return errors.New("duplicate client")
 		}
 
-		args := []string{"vault", "add-client", "--admin-token", token, "--name", "frontend", "--role", "web", "--scopes", "user:read"}
+		args := []string{"vault", "add-client", "--admin-token", token, "--name", "frontend", "--role", "frontend", "--scopes", "user:read"}
 		stderr := captureStderr(t, func() {
 			captureStdout(t, func() {
 				result := c.Run(context.Background(), args)

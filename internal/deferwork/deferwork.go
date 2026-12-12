@@ -23,8 +23,11 @@ package deferwork
 import (
 	"context"
 	"log"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
+
+	"github.com/42-v/vault42/internal/metrics"
 )
 
 // Defaults, matching cmd/bridge's webhook pool, for the same reason: deep
@@ -58,6 +61,7 @@ type Dispatcher struct {
 	closeOnce sync.Once
 	dropOnce  sync.Once
 	dropped   atomic.Uint64
+	panicked  atomic.Uint64
 }
 
 // New starts a dispatcher with the given pool size and queue depth.
@@ -79,11 +83,39 @@ func New(workers, queueDepth int) *Dispatcher {
 		go func() {
 			defer d.wg.Done()
 			for job := range d.queue {
-				job(d.ctx)
+				d.run(job)
 			}
 		}()
 	}
 	return d
+}
+
+// run executes one job and does not let its panic out.
+//
+// The worker goroutine is not a request goroutine, so nothing recovered a
+// panic on it: one nil map in a mail template or an alert webhook ended the
+// whole process, for work an unauthenticated caller can queue. The job is
+// lost, which is counted, and the worker goes back for the next one, so the
+// sends queued behind it still go out.
+func (d *Dispatcher) run(job Job) {
+	defer func() {
+		if r := recover(); r != nil {
+			// Logged before it is counted, so a reader of the counter never
+			// sees a panic the log does not have yet.
+			log.Printf("PANIC: deferwork: job panicked, worker continues: %v\n%s", r, debug.Stack())
+			metrics.RecordBackgroundPanic()
+			d.panicked.Add(1)
+		}
+	}()
+	job(d.ctx)
+}
+
+// Panicked reports jobs that panicked and were recovered.
+func (d *Dispatcher) Panicked() uint64 {
+	if d == nil {
+		return 0
+	}
+	return d.panicked.Load()
 }
 
 // Enqueue hands off a job and returns immediately.
@@ -185,6 +217,9 @@ func Close(ctx context.Context) error { return defaultDispatcher.Close(ctx) }
 
 // Dropped reports drops on the process-wide pool.
 func Dropped() uint64 { return defaultDispatcher.Dropped() }
+
+// Panicked reports recovered job panics on the process-wide pool.
+func Panicked() uint64 { return defaultDispatcher.Panicked() }
 
 // QueueDepth reports the process-wide pool's queued jobs.
 func QueueDepth() int { return defaultDispatcher.QueueDepth() }

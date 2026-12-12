@@ -58,9 +58,12 @@ var chainAdminSource = filepath.Join("internal", "adminapi", "router.go")
 const (
 	roleAuth        = "authentication"           // middleware.Auth / AuthDynamic — access tokens only
 	roleChallenge   = "challenge-authentication" // middleware.AuthChallenge* — also accepts 2fa_challenge
+	roleClient      = "client-authentication"    // middleware.AuthClient* — client-credentials tokens only
 	roleFingerprint = "fingerprint"              // middleware.Fingerprint — device binding
 	roleConfirm     = "confirmation"             // middleware.Confirmed — recent password re-entry
 	roleDPoP        = "dpop"                     // middleware.DPoP — sender constraint
+	roleAccount     = "account-state"            // middleware.ActiveAccount — the subject is an account still allowed to use the token
+	roleClientState = "client-state"             // middleware.ActiveClient — the client is still active
 )
 
 // chainRoles maps each role to the middleware constructor the deployment must
@@ -70,9 +73,12 @@ const (
 var chainRoles = map[string]func(string) bool{
 	roleAuth:        func(n string) bool { return n == "Auth" || n == "AuthDynamic" },
 	roleChallenge:   func(n string) bool { return n == "AuthChallenge" || n == "AuthChallengeDynamic" },
+	roleClient:      func(n string) bool { return n == "AuthClient" || n == "AuthClientDynamic" },
 	roleFingerprint: func(n string) bool { return n == "Fingerprint" },
 	roleConfirm:     func(n string) bool { return n == "Confirmed" },
 	roleDPoP:        func(n string) bool { return n == "DPoP" },
+	roleAccount:     func(n string) bool { return n == "ActiveAccount" },
+	roleClientState: func(n string) bool { return n == "ActiveClient" },
 }
 
 // chainExpectation is one route registration: the guards it is entitled to, the
@@ -100,10 +106,21 @@ type chainExpectation struct {
 //	                 minted after the first factor and before the second, so a
 //	                 route that accepts it is a route reachable with the password
 //	                 alone.
+//
+// All three carry roleAccount, and chainMachine carries roleClientState. A signature
+// says who a token was issued to; it does not say they may still use it. Before
+// those two roles existed a banned user's token, a signed-out one, a challenge
+// minted under a password since changed and a revoked client's token were all
+// honored until they expired, and a client-credentials token was admitted to
+// every user route as a user nobody had created.
+//
+//	chainMachine   — a client-credentials token, sender-constrained, whose client
+//	                 is still active. No fingerprint: a service has no device.
 var (
-	chainAuthed    = []string{roleAuth, roleFingerprint, roleDPoP}
-	chainConfirmed = []string{roleAuth, roleFingerprint, roleConfirm, roleDPoP}
-	chainChallenge = []string{roleChallenge, roleFingerprint, roleDPoP}
+	chainAuthed    = []string{roleAuth, roleFingerprint, roleDPoP, roleAccount}
+	chainConfirmed = []string{roleAuth, roleFingerprint, roleConfirm, roleDPoP, roleAccount}
+	chainChallenge = []string{roleChallenge, roleFingerprint, roleDPoP, roleAccount}
+	chainMachine   = []string{roleClient, roleDPoP, roleClientState}
 	chainPublic    []string
 )
 
@@ -132,6 +149,7 @@ var chainRouteGuards = map[string][]chainExpectation{
 	"GET /.well-known/openid-configuration": {{guards: chainPublic}},
 	"GET /auth/oauth2/authorize":            {{guards: chainPublic, limiter: "authorizeRL"}},
 	"GET /auth/oauth2/callback/{provider}":  {{guards: chainPublic, limiter: "oauthCallbackRL"}},
+	"GET /auth/oauth2/link/confirm":         {{guards: chainPublic, limiter: "oauthCallbackRL"}},
 	"POST /auth/oauth2/exchange":            {{guards: chainPublic, limiter: "oauthExchangeRL"}},
 	"/":                                     {{guards: chainPublic}},
 
@@ -146,7 +164,7 @@ var chainRouteGuards = map[string][]chainExpectation{
 	"GET /user/devices":          {{guards: chainAuthed}},
 	"PATCH /user/devices/{id}":   {{guards: chainAuthed}},
 	"DELETE /user/devices/{id}":  {{guards: chainAuthed}},
-	"DELETE /user/account":       {{guards: chainAuthed, limiter: "accountDeleteRL"}},
+	"DELETE /user/account":       {{guards: chainConfirmed, limiter: "accountDeleteRL"}},
 	"POST /user/password":        {{guards: chainAuthed, limiter: "confirmRL"}},
 
 	// Second factor. The split between chainAuthed, chainConfirmed and
@@ -190,12 +208,12 @@ var chainRouteGuards = map[string][]chainExpectation{
 	// literal is the entire authorization on all six, so it is pinned by value.
 	// Widening kms:unwrap to read opens the key-release oracle to every user
 	// token, because all four user issuance sites hardcode read and write.
-	"PUT /service/documents/{subject}/{key}":    {{guards: []string{roleAuth, roleDPoP}, limiter: "svcDocWriteRL", scope: `"svcdoc:write"`}},
-	"GET /service/documents/{subject}/{key}":    {{guards: []string{roleAuth, roleDPoP}, limiter: "svcDocReadRL", scope: `"svcdoc:read"`}},
-	"DELETE /service/documents/{subject}/{key}": {{guards: []string{roleAuth, roleDPoP}, limiter: "svcDocWriteRL", scope: `"svcdoc:write"`}},
-	"GET /service/documents/{subject}":          {{guards: []string{roleAuth, roleDPoP}, limiter: "svcDocReadRL", scope: `"svcdoc:read"`}},
-	"POST /kms/unwrap":                          {{guards: []string{roleAuth, roleDPoP}, limiter: "kmsUnwrapRL", scope: `"kms:unwrap"`}},
-	"POST /mint":                                {{guards: []string{roleAuth, roleDPoP}, limiter: "mintRL", scope: "handler.MintScope"}},
+	"PUT /service/documents/{subject}/{key}":    {{guards: chainMachine, limiter: "svcDocWriteRL", scope: `"svcdoc:write"`}},
+	"GET /service/documents/{subject}/{key}":    {{guards: chainMachine, limiter: "svcDocReadRL", scope: `"svcdoc:read"`}},
+	"DELETE /service/documents/{subject}/{key}": {{guards: chainMachine, limiter: "svcDocWriteRL", scope: `"svcdoc:write"`}},
+	"GET /service/documents/{subject}":          {{guards: chainMachine, limiter: "svcDocReadRL", scope: `"svcdoc:read"`}},
+	"POST /kms/unwrap":                          {{guards: chainMachine, limiter: "kmsUnwrapRL", scope: `"kms:unwrap"`}},
+	"POST /mint":                                {{guards: chainMachine, limiter: "mintRL", scope: "handler.MintScope"}},
 }
 
 // The floors. A classifier that recognizes nothing reports no violations, which
@@ -263,7 +281,7 @@ func TestEveryRouteIsMountedBehindTheGuardsItIsEntitledTo(t *testing.T) {
 			authed++
 		case chainHasRole(exp.guards, roleChallenge):
 			challenged++
-		case chainHasRole(exp.guards, roleAuth):
+		case chainHasRole(exp.guards, roleAuth), chainHasRole(exp.guards, roleClient):
 			authed++
 		}
 	}
@@ -299,6 +317,12 @@ func chainWhyItMatters(want, got []string) string {
 		return "This route now accepts the 2fa_challenge token, which is minted after the password " +
 			"succeeds and before the second factor. No handler reads TokenType, so the route is " +
 			"reachable with the victim's password alone."
+	case chainHasRole(want, roleAuth) && chainHasRole(got, roleClient),
+		chainHasRole(want, roleClient) && chainHasRole(got, roleAuth):
+		return "User routes take a user's access token and service routes take a client-credentials " +
+			"token, and neither takes the other's. A service credential on a user route acts as " +
+			"whichever user shares its subject; a user token on a service route can name any " +
+			"client_id it was issued with."
 	case chainHasRole(want, roleConfirm) && !chainHasRole(got, roleConfirm):
 		return "This route no longer requires a recent password re-entry. A stolen access token is " +
 			"now enough to enroll an authenticator or remove one, and post-change revocation only " +
@@ -306,6 +330,13 @@ func chainWhyItMatters(want, got []string) string {
 	case chainHasRole(want, roleFingerprint) && !chainHasRole(got, roleFingerprint):
 		return "This route no longer binds the token to the device that obtained it, so a stolen " +
 			"token replays from any address."
+	case chainHasRole(want, roleAccount) && !chainHasRole(got, roleAccount):
+		return "This route no longer asks whether the token's subject may still use it. A banned or " +
+			"signed-out account's token, and a client-credentials token posing as a user, are " +
+			"honored here until they expire."
+	case chainHasRole(want, roleClientState) && !chainHasRole(got, roleClientState):
+		return "This route no longer asks whether the client is still active, so revoking a client " +
+			"does not stop the token it already holds."
 	case chainHasRole(want, roleAuth) && !chainHasRole(got, roleAuth) && !chainHasRole(got, roleChallenge):
 		return "This route now establishes no caller identity at the chain at all."
 	}
@@ -510,6 +541,8 @@ var chainPinnedArgs = []struct {
 	{"middleware.AuthDynamic", "d.KeyStore.KeyProvider(), cfg.Origin, cfg.Origin, dpopScheme", "the keystore branch takes the same issuer and audience as the static branch, or rotation quietly relaxes verification"},
 	{"middleware.AuthChallenge", "d.Keys, cfg.Origin, cfg.Origin, dpopScheme", "same audience as the access-token middleware; the challenge token is a credential too"},
 	{"middleware.AuthChallengeDynamic", "d.KeyStore.KeyProvider(), cfg.Origin, cfg.Origin, dpopScheme", "same as the static challenge branch"},
+	{"middleware.AuthClient", "d.Keys, cfg.Origin, cfg.Origin, dpopScheme", "same issuer and audience as the access-token middleware; a client token is in vault42's own audience"},
+	{"middleware.AuthClientDynamic", "d.KeyStore.KeyProvider(), cfg.Origin, cfg.Origin, dpopScheme", "same as the static client branch"},
 	{"middleware.MaxBodyWithExemptions", `8 * 1024, []string{"/user/blobs", "/service/documents"}`, "the exemption list is the whole of the body cap's escape hatch; widening it to / exempts everything"},
 	{"handler.NewPasswordHandler", "d.Users, d.PwHistory, d.Tokens, d.EmailSender, d.AuditLog, d.Cache, cfg.Origin, cfg.AppName, d.Pepper, cfg.PasswordMinLength, d.HIBP, d.HIBPEnabled", "the last argument is breach checking; a literal false disables it while five compliance rows stay Met on evidence that never reads it"},
 }
@@ -567,10 +600,12 @@ func TestDeploymentArgumentsArePinned(t *testing.T) {
 // inside the five-minute challenge window, and raising its limit is invisible
 // everywhere else in the tree.
 var chainLimiterBudgets = map[string]struct{ limit, window string }{
-	"loginRL":                {"5", "15 * time.Minute"},
-	"registerRL":             {"3", "time.Hour"},
-	"refreshRL":              {"30", "time.Minute"},
-	"passwordResetRL":        {"3", "time.Hour"},
+	"loginRL":         {"5", "15 * time.Minute"},
+	"registerRL":      {"3", "time.Hour"},
+	"refreshRL":       {"30", "time.Minute"},
+	"passwordResetRL": {"3", "time.Hour"},
+	// Confirming a reset has its own budget: sharing the request route's let
+	// three requests from an address shut that address out of confirming.
 	"passwordResetConfirmRL": {"10", "time.Hour"},
 	"totpRL":                 {"5", "5 * time.Minute"},
 	// The subject-keyed half of the same guessing bound. Same numbers as the
@@ -844,6 +879,7 @@ var chainAdminRoutePerms = map[string]string{ // #nosec G101 -- route to RBAC pe
 	"POST /admin/users/{id}/clear-password-reset":   "rbac.UsersReset",
 	"POST /admin/users/{id}/ban":                    "rbac.UsersBan",
 	"POST /admin/users/{id}/unban":                  "rbac.UsersBan",
+	"POST /admin/users/{id}/reset-mfa":              "rbac.UsersUnenroll",
 	"PUT /admin/users/{id}/roles":                   "rbac.UsersRoles",
 	"DELETE /admin/users/{id}":                      "rbac.UsersDelete",
 	"GET /admin/sessions":                           "rbac.AdminsManage",
@@ -873,6 +909,7 @@ var chainAdminRoutePerms = map[string]string{ // #nosec G101 -- route to RBAC pe
 	"GET /admin/admins":                             "rbac.AdminsManage",
 	"POST /admin/admins":                            "rbac.AdminsCreate",
 	"POST /admin/admins/{id}/revoke":                "rbac.AdminsRevoke",
+	"POST /admin/admins/{id}/unlock":                "rbac.AdminsCreate",
 }
 
 // chainAdminUnguarded are the registrations that carry no session gate: the

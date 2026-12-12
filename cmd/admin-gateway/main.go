@@ -130,12 +130,15 @@ func main() {
 	auditLogger := audit.NewLogger(auditRepo, 0)
 	defer auditLogger.Close(ctx)
 
-	// First boot: create super_admin if none exist
-	if err := adminapi.EnsureFirstAdmin(ctx, adminUserRepo, adminConfigRepo, cfg.Pepper); err != nil {
-		log.Printf("admin-gateway: first admin creation error: %v", err)
-	}
-
-	// Seed admin users from JSON file (idempotent — skips existing)
+	// Seed admin users from JSON file (idempotent — skips existing).
+	//
+	// Before EnsureFirstAdmin, not after. In the other order a deployment that
+	// declares its admins in VAULT_SEED_FILE still got the bootstrap account
+	// first: a super_admin named "admin" that nobody asked for, protected by a
+	// password alone until somebody enrolls TOTP on it, and with no route that
+	// can change that password. With the seed applied first the table is not
+	// empty, so EnsureFirstAdmin records the bootstrap marker and creates
+	// nothing.
 	if cfg.File != "" {
 		sf, err := seed.Load(cfg.File)
 		if err != nil {
@@ -145,6 +148,11 @@ func main() {
 				log.Printf("admin-gateway: seed error: %v", err)
 			}
 		}
+	}
+
+	// First boot: create super_admin if none exist
+	if err := adminapi.EnsureFirstAdmin(ctx, adminUserRepo, adminConfigRepo, cfg.Pepper); err != nil {
+		log.Printf("admin-gateway: first admin creation error: %v", err)
 	}
 
 	// Working copies of the key material, taken BEFORE anything consumes it.
@@ -190,6 +198,10 @@ func main() {
 		ks, auditLogger, masterKey, cfg.Pepper,
 	)
 	apiHandler.SetAppRoleRepo(postgres.NewAppRoleRepo(db))
+	// The second-factor stores, for POST /admin/users/{id}/reset-mfa and for
+	// the second-factor lock POST /admin/users/{id}/unlock clears.
+	apiHandler.SetMFARepos(totpRepo, webauthnRepo, backupCodeRepo, postgres.NewMFALockoutRepo(db))
+	apiHandler.SetConfigKeyAllowlist(cfg.ConfigKeyAllowlist)
 	apiHandler.SetEmailRepos(
 		postgres.NewEmailBrandingRepo(db),
 		postgres.NewEmailTemplateRepo(db),
@@ -248,6 +260,7 @@ func main() {
 		// reaches the table through auth.erase_login_countries() (migration 030),
 		// which both planes may execute.
 		erasureSvc.SetLoginCountries(postgres.NewLoginCountryRepo(db))
+		erasureSvc.SetMFALockouts(postgres.NewMFALockoutRepo(db))
 		apiHandler.SetErasureService(erasureSvc)
 		// Same master key + HMAC secret as vault42 itself, so the pseudonym and
 		// the profile ciphertext an import writes are readable by the main server.
@@ -285,9 +298,12 @@ func main() {
 	// Peer identity pinning and revocation (AR-9). ClientCAs above answers only
 	// "did our CA sign this"; without the policy below, every certificate that CA
 	// ever issued reaches POST /admin/login.
-	if policy := newClientIdentityPolicy(ctx, auditLogger, cfg, clientCA); policy.enabled() {
-		tlsCfg.VerifyConnection = policy.verifyConnection
-	}
+	//
+	// Installed unconditionally: the extended-key-usage check applies whether or
+	// not an allowlist or a CRL is configured, because the unpinned gateway is
+	// the one where its own server certificate was an accepted client
+	// certificate.
+	tlsCfg.VerifyConnection = newClientIdentityPolicy(ctx, auditLogger, cfg, clientCA).verifyConnection
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,

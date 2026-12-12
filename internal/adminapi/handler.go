@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -11,12 +12,14 @@ import (
 	"time"
 
 	"github.com/42-v/vault42/internal/audit"
+	"github.com/42-v/vault42/internal/config"
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/httputil"
 	"github.com/42-v/vault42/internal/keystore"
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/rbac"
 	"github.com/42-v/vault42/internal/repository"
+	"github.com/42-v/vault42/internal/seed"
 	"github.com/42-v/vault42/internal/service"
 )
 
@@ -40,6 +43,17 @@ type Handler struct {
 	emailBranding   repository.EmailBrandingRepository
 	emailTemplates  repository.EmailTemplateRepository
 	maxTemplateSize int
+
+	// The second-factor stores behind POST /admin/users/{id}/reset-mfa, and
+	// the lockout row POST /admin/users/{id}/unlock also clears. See
+	// SetMFARepos.
+	totp        repository.TOTPRepository
+	webauthn    repository.WebAuthnRepository
+	backupCodes repository.BackupCodeRepository
+	mfaLockouts repository.MFALockoutRepository
+	// configKeys is the operator-settable allowlist for PUT/DELETE
+	// /admin/config/{key}. nil means defaultConfigKeyAllowlist.
+	configKeys []string
 }
 
 // uuidPattern is the 8-4-4-4-12 hex shape of a user id. Compiled once at
@@ -56,6 +70,18 @@ func (h *Handler) SetEmailRepos(branding repository.EmailBrandingRepository, tem
 	h.emailBranding = branding
 	h.emailTemplates = templates
 	h.maxTemplateSize = maxTemplateSize
+}
+
+// SetConfigKeyAllowlist replaces the set of auth.admin_config keys the config
+// write routes accept (ADMIN_GW_CONFIG_KEY_ALLOWLIST). Each entry is an exact
+// key or a prefix ending in "*". An empty list keeps defaultConfigKeyAllowlist.
+// Nothing here can make an internal key writable: see internalConfigKeys.
+func (h *Handler) SetConfigKeyAllowlist(entries []string) {
+	if len(entries) == 0 {
+		h.configKeys = nil
+		return
+	}
+	h.configKeys = append([]string(nil), entries...)
 }
 
 // SetAppRoleRepo wires the custom-roles catalog repository, enabling the
@@ -403,6 +429,10 @@ func (h *Handler) LockUser(w http.ResponseWriter, r *http.Request) {
 	} else if err := h.tokens.RevokeAllForUser(r.Context(), id); err != nil {
 		revoked = false
 	}
+	// And the access tokens those families already produced; see BanUser.
+	if _, err := h.users.InvalidateSessions(r.Context(), id); err != nil {
+		revoked = false
+	}
 
 	admin := GetAdmin(r.Context())
 	_ = h.auditLog.Log(r.Context(), audit.AdminUserLock, admin.ID, "", r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{
@@ -437,9 +467,26 @@ func (h *Handler) UnlockUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The durable second-factor lock is a lock too, and this is the operator
+	// action that clears it once the account holder has used up what a reset
+	// link may lift (service/mfa_lockout.go). The factors themselves are left
+	// alone: removing those is POST .../reset-mfa and a tier higher.
+	//
+	// A failure is reported, not swallowed: the operator asked for the account
+	// to be unlocked and would otherwise be told it was while its owner still
+	// could not pass a second factor.
+	mfaLockCleared := h.mfaLockouts != nil
+	if h.mfaLockouts != nil {
+		if err := h.mfaLockouts.Clear(r.Context(), id); err != nil {
+			httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+			return
+		}
+	}
+
 	admin := GetAdmin(r.Context())
 	_ = h.auditLog.Log(r.Context(), audit.AdminUserUnlock, admin.ID, "", r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{
-		"target_user": id,
+		"target_user":      id,
+		"mfa_lock_cleared": mfaLockCleared,
 	})
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "unlocked"})
@@ -607,18 +654,49 @@ func (h *Handler) RevokeAllSessions(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusServiceUnavailable, "token_repository_not_configured")
 		return
 	}
-	if err := h.tokens.RevokeAll(r.Context()); err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+	// "All sessions" has to include the access tokens already issued, or the
+	// control ends every session's future and none of its present: each token
+	// kept working for the rest of its lifetime. That is one row now (migration
+	// 051), so it goes first: it cannot time out, and once it is written every
+	// access token is refused whatever happens to the refresh revocation.
+	// Each half's outcome is reported as it is, never as success it did not
+	// deliver, for the reason the nil check above gives (R5-AUTH-5).
+	//
+	// The refresh revocation runs whatever happened to the stamp. It does not
+	// depend on it, and it alone ends every session within one access-token
+	// lifetime. v2 skipped it when the stamp failed, so anything that broke
+	// only the new table (051 not yet applied, a missing grant, one failed
+	// statement) turned the kill switch into a no-op (R6 V2-5).
+	admin := GetAdmin(r.Context())
+	accessErr := h.users.InvalidateAllSessions(r.Context())
+	if accessErr != nil {
+		log.Printf("admin-gateway: revoke-all: access tokens NOT ended (global session epoch): %v", accessErr)
+	}
+	refreshErr := h.tokens.RevokeAll(r.Context())
+	if refreshErr != nil {
+		log.Printf("admin-gateway: revoke-all: refresh tokens NOT revoked: %v", refreshErr)
+	}
+	accessEnded, refreshRevoked := accessErr == nil, refreshErr == nil
+	_ = h.auditLog.Log(r.Context(), audit.AdminSessionRevoke, admin.ID, "", r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{
+		"scope":                "all",
+		"target":               "user_refresh_tokens",
+		"access_tokens_ended":  accessEnded,
+		"refresh_tokens_ended": refreshRevoked,
+	})
+	if !accessEnded || !refreshRevoked {
+		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]any{
+			"error":                "revoke_all_incomplete",
+			"access_tokens_ended":  accessEnded,
+			"refresh_tokens_ended": refreshRevoked,
+		})
 		return
 	}
 
-	admin := GetAdmin(r.Context())
-	_ = h.auditLog.Log(r.Context(), audit.AdminSessionRevoke, admin.ID, "", r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{
-		"scope":  "all",
-		"target": "user_refresh_tokens",
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"status":               "all_sessions_revoked",
+		"access_tokens_ended":  true,
+		"refresh_tokens_ended": true,
 	})
-
-	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "all_sessions_revoked"})
 }
 
 // ========== Audit Log ==========
@@ -862,6 +940,15 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "missing_role")
 		return
 	}
+	// The role is signed into the roles claim of every token the client is
+	// issued, and this route accepted any string for it, super_admin included.
+	// It is the admin plane, which may grant capability scopes, but a role name
+	// outside the client vocabulary is not a capability: it is a claim relying
+	// parties authorize on and nothing here defines.
+	if !seed.IsValidClientRole(req.Role) {
+		httputil.WriteError(w, http.StatusBadRequest, "invalid_role")
+		return
+	}
 
 	id, err := vaultcrypto.RandomUUID()
 	if err != nil {
@@ -992,16 +1079,6 @@ var redactedConfigKeys = map[string]bool{
 	"admin_token_hash": true,
 }
 
-// reservedConfigKeys are the server's own bookkeeping in auth.admin_config, written
-// by the process and never by an operator. Setting admin_token_hash replaces the CLI
-// credential, and deleting first_admin_bootstrapped_at reopens first boot, so these
-// are out of reach of the API even for a super_admin.
-var reservedConfigKeys = map[string]bool{
-	"admin_token_hash":            true,
-	"hmac_secret_fingerprint":     true,
-	"first_admin_bootstrapped_at": true,
-}
-
 // GetConfig handles GET /admin/config. entries is a key/value object, not a
 // list, so it carries no list envelope; an empty store is an empty object
 // rather than null. Credential-bearing keys (see redactedConfigKeys) are
@@ -1021,6 +1098,82 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"entries": entries})
 }
 
+// internalConfigKeys are the auth.admin_config rows vault42 keeps for itself.
+// They share a table with operator-facing entries for historical reasons and
+// are not configuration: each one is read at boot by a control that trusts it.
+//
+//   - admin_token_hash: the Argon2id hash of the CLI admin token
+//     (internal/cli). Writing it hands CLI authority to whoever chose the hash.
+//   - hmac_secret_fingerprint: the cross-plane HMAC agreement record
+//     (internal/config/crossplane.go). Overwriting it makes the vault and the
+//     gateway both refuse to start, with a message that blames a re-keyed
+//     secret; deleting it disarms the check.
+//   - first_admin_bootstrapped_at: the once-only bootstrap marker
+//     (EnsureFirstAdmin). Deleting it is half of reopening first boot.
+//
+// PUT and DELETE /admin/config/{key} used to accept any key that matched a
+// shape (PUT) or any string at all (DELETE), so a config:write session could do
+// all three. They are refused here before the allowlist is consulted, so an
+// operator-supplied allowlist cannot name them back in. Migration 050 holds the
+// same line against a direct write by vault_app.
+var internalConfigKeys = map[string]bool{
+	"admin_token_hash":        true,
+	config.HMACFingerprintKey: true,
+	firstAdminMarkerKey:       true,
+}
+
+// defaultConfigKeyAllowlist is what the config write routes accept when
+// ADMIN_GW_CONFIG_KEY_ALLOWLIST is unset: the "ops." namespace. No vault42
+// component reads behavior from auth.admin_config, so an entry here is an
+// operator's own note or flag; a namespace keeps those apart from any key a
+// later release starts keeping for itself.
+var defaultConfigKeyAllowlist = []string{"ops.*"}
+
+// configKeyWritable reports whether key may be written or deleted through the
+// API: well-formed, not internal, and on the allowlist.
+func (h *Handler) configKeyWritable(key string) (reason string, ok bool) {
+	if !configKeyPattern.MatchString(key) {
+		return "invalid_key_format", false
+	}
+	if internalConfigKeys[key] {
+		return "reserved_key", false
+	}
+	allowed := h.configKeys
+	if allowed == nil {
+		allowed = defaultConfigKeyAllowlist
+	}
+	for _, entry := range allowed {
+		if prefix, isPrefix := strings.CutSuffix(entry, "*"); isPrefix {
+			if prefix != "" && strings.HasPrefix(key, prefix) {
+				return "", true
+			}
+			continue
+		}
+		if entry == key {
+			return "", true
+		}
+	}
+	return "key_not_allowed", false
+}
+
+// refuseConfigKey answers a config write the key policy refused, and records
+// it. A refused attempt on an internal key is the event worth having: it is
+// somebody with config:write reaching for a boot-critical row.
+func (h *Handler) refuseConfigKey(w http.ResponseWriter, r *http.Request, key, reason, action string) {
+	if reason == "invalid_key_format" {
+		httputil.WriteError(w, http.StatusBadRequest, reason)
+		return
+	}
+	if admin := GetAdmin(r.Context()); admin != nil {
+		_ = h.auditLog.Log(r.Context(), audit.AdminConfigChange, admin.ID, "", r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{
+			"config_key": key,
+			"action":     action,
+			"refused":    reason,
+		})
+	}
+	httputil.WriteError(w, http.StatusForbidden, reason)
+}
+
 // UpdateConfig handles PUT /admin/config/{key}.
 func (h *Handler) UpdateConfig(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("key")
@@ -1029,13 +1182,9 @@ func (h *Handler) UpdateConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate config key name — alphanumeric, underscores, dots only
-	if !configKeyPattern.MatchString(key) {
-		httputil.WriteError(w, http.StatusBadRequest, "invalid_key_format")
-		return
-	}
-	if reservedConfigKeys[key] {
-		httputil.WriteError(w, http.StatusForbidden, "reserved_key")
+	// Shape, then the internal keys, then the operator allowlist.
+	if reason, ok := h.configKeyWritable(key); !ok {
+		h.refuseConfigKey(w, r, key, reason, "set")
 		return
 	}
 
@@ -1068,8 +1217,11 @@ func (h *Handler) DeleteConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if reservedConfigKeys[key] {
-		httputil.WriteError(w, http.StatusForbidden, "reserved_key")
+	// The same policy as PUT. This route had no key validation of any kind, so
+	// it deleted hmac_secret_fingerprint and first_admin_bootstrapped_at, and
+	// answered 200 "deleted" for strings that could never have been keys.
+	if reason, ok := h.configKeyWritable(key); !ok {
+		h.refuseConfigKey(w, r, key, reason, "delete")
 		return
 	}
 
@@ -1226,6 +1378,48 @@ func (h *Handler) CreateAdmin(w http.ResponseWriter, r *http.Request) {
 		"username": req.Username,
 		"role":     req.Role,
 	})
+}
+
+// UnlockAdmin handles POST /admin/admins/{id}/unlock. It clears the
+// failed-login counter and the lock it set.
+//
+// The lock is written by AuthHandler.handleFailedLogin and nothing in the API
+// could lift it: a locked admin cannot log in to reset their own counter, so an
+// account somebody kept locked from another client certificate stayed locked
+// until its window ran out or an operator reached for SQL. The lock is still
+// the per-account brake AR-8 leans on; this is the way out of it that does not
+// need the database.
+//
+// An unknown id is 404 rather than a 200 that audits an unlock of nobody.
+func (h *Handler) UnlockAdmin(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" {
+		httputil.WriteError(w, http.StatusBadRequest, "missing_id")
+		return
+	}
+
+	target, err := h.admins.GetByID(r.Context(), id)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	if target == nil {
+		httputil.WriteError(w, http.StatusNotFound, "admin_not_found")
+		return
+	}
+
+	if err := h.admins.ResetFailedLogin(r.Context(), id); err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+
+	actor := GetAdmin(r.Context())
+	_ = h.auditLog.Log(r.Context(), audit.AdminAccountUnlock, actor.ID, "", r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{
+		"unlocked_admin_id":       id,
+		"unlocked_admin_username": target.Username,
+	})
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "unlocked", "id": id})
 }
 
 // RevokeAdmin handles POST /admin/admins/{id}/revoke.

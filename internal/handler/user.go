@@ -6,9 +6,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/42-v/vault42/internal/audit"
+	"github.com/42-v/vault42/internal/cache"
 	"github.com/42-v/vault42/internal/middleware"
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/repository"
+	"github.com/42-v/vault42/internal/revocation"
 	"github.com/42-v/vault42/internal/sanitize"
 	"github.com/42-v/vault42/internal/service"
 )
@@ -20,6 +22,7 @@ type UserHandler struct {
 	tokens   repository.RefreshTokenRepository
 	mfaSvc   *service.MFAService
 	auditLog *audit.Logger
+	cache    cache.Cache
 }
 
 // NewUserHandler creates a new user handler.
@@ -32,6 +35,17 @@ func NewUserHandler(users repository.UserRepository, devices repository.DeviceRe
 func (h *UserHandler) SetAuditLog(l *audit.Logger) {
 	if l != nil {
 		h.auditLog = l
+	}
+}
+
+// SetCache attaches the cache sign-out-everywhere clears the account's cached
+// state and step-up window from. Called once at wiring time. Without one the
+// revocation is still written to the row, which is what decides; other
+// replicas' cached answers then expire on their own within
+// revocation.CacheTTL instead of being removed at once.
+func (h *UserHandler) SetCache(c cache.Cache) {
+	if c != nil {
+		h.cache = c
 	}
 }
 
@@ -311,11 +325,22 @@ func (h *UserHandler) RevokeAllSessions(w http.ResponseWriter, r *http.Request) 
 		WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
+	// "Everywhere" includes the access tokens already issued, this one among
+	// them, and the step-up window any of them opened. The refresh rows above
+	// are only the part of a session the database holds.
+	if err := revocation.EndSessions(r.Context(), h.users, h.cache, claims.Subject); err != nil {
+		WriteError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
 	// Also remove all devices so sessions list is cleared
 	if err := h.devices.DeleteAllForUser(r.Context(), claims.Subject); err != nil {
 		WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
+	// Sign-out-everywhere is the containment a user reaches for when someone
+	// else may have been in the account, so a TOTP setup that was started and
+	// never confirmed is discarded with the sessions.
+	h.mfaSvc.DiscardPendingTOTP(r.Context(), claims.Subject)
 	h.logSessionRevoke(r, claims.Subject, "", "all")
 	WriteJSON(w, http.StatusOK, StatusResponse{Status: "all_sessions_revoked"})
 }
@@ -402,7 +427,7 @@ func (h *UserHandler) RenameDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	name = sanitize.String(name, 100)
 
-	if err := h.devices.UpdateFriendlyName(r.Context(), deviceID, name); err != nil {
+	if err := h.devices.UpdateFriendlyName(r.Context(), deviceID, claims.Subject, name); err != nil {
 		WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}

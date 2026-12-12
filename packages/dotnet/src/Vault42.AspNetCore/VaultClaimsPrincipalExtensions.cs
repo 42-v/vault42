@@ -52,21 +52,57 @@ public static class VaultClaimsPrincipalExtensions
     /// none.
     /// </returns>
     /// <remarks>
-    /// <para><strong>Not an authenticated identity, and must not be used as one.</strong> On the
-    /// password path the value is whatever the caller put in the <c>client_id</c> field of the
-    /// <c>POST /auth/login</c> request body, copied unverified into the claim; the server says so
-    /// itself at <c>internal/service/auth.go:695</c> -- "ClientID above is self-asserted body text
-    /// and proves nothing". Anyone able to log in can present any client id they like, including
-    /// one belonging to a registered confidential client. An authorization rule written against
-    /// this, such as trusting a first-party client id more than a third-party one, is defeated by
-    /// editing a JSON field.</para>
-    /// <para>The value is proven only for a token from <c>POST /client/token</c>, where the client
-    /// authenticated with HTTP Basic against a stored secret before anything was issued. Nothing in
-    /// the claim distinguishes the two cases, so where the distinction matters, gate on a scope
-    /// only the client-credentials path can grant instead.</para>
+    /// <para><strong>Who the claim names depends on the kind of token.</strong> On a
+    /// client-credentials token (<see cref="IsClientCredentials"/>) it is the caller: the client
+    /// that authenticated against a stored secret at <c>POST /client/token</c>. On a user token it
+    /// is the application the user signed in through, and the caller is still the user.</para>
+    /// <para>Server releases up to 1.1.3 copied the <c>client_id</c> field of the
+    /// <c>POST /auth/login</c> body into a user token unverified, so against those servers the
+    /// value on a user token is whatever the caller typed. Later servers sign it only when the
+    /// login request authenticated as that client. Either way, do not read it as "a service is
+    /// calling" without checking <see cref="IsClientCredentials"/> first.</para>
     /// </remarks>
     public static string? GetClientId(this ClaimsPrincipal principal) =>
         principal.FindFirst(VaultClaimTypes.ClientId)?.Value;
+
+    /// <summary>Get the token_type claim.</summary>
+    /// <param name="principal">The authenticated principal.</param>
+    /// <returns>
+    /// One of the <see cref="VaultTokenTypes"/> values, or <see langword="null"/> when the
+    /// principal is unauthenticated.
+    /// </returns>
+    public static string? GetTokenType(this ClaimsPrincipal principal) =>
+        principal.FindFirst(VaultClaimTypes.TokenType)?.Value;
+
+    /// <summary>Check whether the principal is a service client rather than a user.</summary>
+    /// <param name="principal">The authenticated principal.</param>
+    /// <returns>
+    /// <see langword="true"/> when the token is a client-credentials token, in which case
+    /// <see cref="GetUserId"/> returns a client id and no user is behind the request. Only possible
+    /// when <see cref="VaultAuthenticationOptions.AcceptedTokenTypes"/> includes
+    /// <see cref="VaultTokenTypes.Client"/>.
+    /// </returns>
+    public static bool IsClientCredentials(this ClaimsPrincipal principal) =>
+        principal.GetTokenType() == VaultTokenTypes.Client;
+
+    /// <summary>Check whether the principal comes from a minted subject assertion.</summary>
+    /// <param name="principal">The authenticated principal.</param>
+    /// <returns>
+    /// <see langword="true"/> when the token came from <c>POST /mint</c>: its subject, roles and
+    /// scopes are what the minting client asserted, within the server's allow-lists, and the Vault
+    /// authenticated nobody. Only possible when
+    /// <see cref="VaultAuthenticationOptions.MintAudience"/> is set.
+    /// </returns>
+    public static bool IsMinted(this ClaimsPrincipal principal) =>
+        principal.GetTokenType() == VaultTokenTypes.Mint;
+
+    /// <summary>Get the client that requested a minted token.</summary>
+    /// <param name="principal">The authenticated principal.</param>
+    /// <returns>
+    /// The <c>minted_by</c> claim, or <see langword="null"/> on any token that was not minted.
+    /// </returns>
+    public static string? GetMintedBy(this ClaimsPrincipal principal) =>
+        principal.FindFirst(VaultClaimTypes.MintedBy)?.Value;
 
     /// <summary>Get the fingerprint claim.</summary>
     /// <param name="principal">The authenticated principal.</param>

@@ -2,10 +2,15 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/repository"
@@ -118,25 +123,154 @@ func actorColumns(e *model.AuditEntry) (userID, clientID string, metadata map[st
 	return userID, clientID, out
 }
 
+// auditRow renders an entry as the arguments of the INSERT in Insert and
+// InsertBatch.
+//
+// Every text value goes through pgText and the metadata through pgMetadata, so
+// what reaches the server is something its encoding accepts. Nothing here used
+// to check: the User-Agent and the request path arrive from the network, a
+// value PostgreSQL refuses is a row that does not exist, and an unauthenticated
+// caller could pick one. The repair is here rather than in audit.Logger for the
+// reason actorColumns gives above: the constraint is the column's.
+func auditRow(e *model.AuditEntry) []any {
+	userID, clientID, metadata := actorColumns(e)
+	return []any{
+		e.ID, e.Timestamp, pgText(e.EventType),
+		nullStr(userID), nullStr(clientID),
+		nullStr(pgText(e.IP)), nullStr(clampUserAgent(e.UserAgent)),
+		nullStr(pgText(e.FingerprintHash)), nullStr(pgText(e.DeviceID)),
+		pgMetadata(metadata), e.RiskScore,
+	}
+}
+
+// Keys a degraded row is marked with. Prefixed for the reason rawUserIDKey is.
+const (
+	degradedKey        = "audit_degraded"
+	degradedReasonKey  = "audit_degraded_sqlstate"
+	refusedColumnsKey  = "audit_refused_columns"
+	refusedMetadataKey = "audit_refused_metadata"
+)
+
+// refusedValueLimit bounds each value a degraded row keeps. The values are the
+// caller's, and the row that rescues them must not be one the caller can make
+// arbitrarily large.
+const refusedValueLimit = 512
+
+// quoteRefused renders a value no column would take as printable ASCII, which
+// every column takes: Go-quoted, so the bytes that were sent can be read back
+// off the row, and bounded.
+func quoteRefused(s string) string {
+	if len(s) > refusedValueLimit {
+		s = s[:refusedValueLimit]
+	}
+	return strconv.QuoteToASCII(s)
+}
+
+// isDataException reports whether the server refused a statement because of a
+// value in it: SQLSTATE class 22, which covers an encoding it cannot store
+// (22021, 22P05), a string too long for its column (22001) and text that is
+// not the column's type (22P02). That is the class a caller can cause by what
+// it sends, and the only one a different rendering of the same row can fix.
+// An outage, a permission error or a duplicate key is none of these.
+func isDataException(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22")
+}
+
+// degradedAuditRow renders an entry the server refused as a row it cannot
+// refuse for the same reason.
+//
+// auditRow repairs what is known to be refusable. This is for what is not
+// known: an address longer than VARCHAR(45), a device id that is not a UUID, a
+// value some later column constraint rejects. Losing the optional columns is a
+// worse row; losing the row is no record that the event happened, which is the
+// defect. So the event keeps its id, time, class, score and actors, the
+// optional columns are left NULL, and what they held moves into metadata in a
+// form that is plain ASCII by construction. The metadata is kept as it was
+// when the server would have taken it and as one quoted string when it would
+// not, and the row says it was degraded and by which SQLSTATE.
+func degradedAuditRow(e *model.AuditEntry, cause error) []any {
+	userID, clientID, metadata := actorColumns(e)
+
+	clean := pgMetadata(metadata)
+	// No size hint: len(clean) comes from the request, and arithmetic on it in
+	// an allocation is what a scanner reads as an overflow. The map is small.
+	out := map[string]interface{}{}
+	if raw, err := json.Marshal(clean); err != nil || len(raw) > 4*refusedValueLimit {
+		// Either unencodable or large enough to be the reason itself.
+		out[refusedMetadataKey] = quoteRefused(string(raw))
+	} else {
+		for k, v := range clean {
+			out[k] = v
+		}
+	}
+	refused := map[string]string{}
+	for column, value := range map[string]string{
+		"event_type":       e.EventType,
+		"ip":               e.IP,
+		"user_agent":       e.UserAgent,
+		"fingerprint_hash": e.FingerprintHash,
+		"device_id":        e.DeviceID,
+	} {
+		if value != "" {
+			refused[column] = quoteRefused(value)
+		}
+	}
+	out[refusedColumnsKey] = refused
+	out[degradedKey] = true
+	var pgErr *pgconn.PgError
+	if errors.As(cause, &pgErr) {
+		out[degradedReasonKey] = pgErr.Code
+	}
+
+	// event_type is NOT NULL and VARCHAR(100). Every production value is a
+	// short constant, so the cut only ever applies to a value that was already
+	// wrong.
+	eventType := []rune(pgText(e.EventType))
+	if len(eventType) > 100 {
+		eventType = eventType[:100]
+	}
+	return []any{
+		e.ID, e.Timestamp, string(eventType),
+		nullStr(userID), nullStr(clientID),
+		nil, nil, nil, nil,
+		out, e.RiskScore,
+	}
+}
+
 // Insert writes a single entry to the audit.audit_log table.
+//
+// A row the server refuses for a value in it is offered once more without the
+// optional columns; see degradedAuditRow. The first error is the one reported
+// if the second attempt fails as well.
 func (r *AuditRepo) Insert(ctx context.Context, entry *model.AuditEntry) error {
-	auditUserID, auditClientID, auditMetadata := actorColumns(entry)
-	_, err := r.db.Pool.Exec(ctx, `
+	args := auditRow(entry)
+	var first error
+	for {
+		_, err := r.db.Pool.Exec(ctx, `
 		INSERT INTO audit.audit_log (id, timestamp, event_type, user_id, client_id, ip, user_agent, fingerprint_hash, device_id, metadata, risk_score)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-		entry.ID, entry.Timestamp, entry.EventType,
-		nullStr(auditUserID), nullStr(auditClientID),
-		nullStr(entry.IP), nullStr(clampUserAgent(entry.UserAgent)),
-		nullStr(entry.FingerprintHash), nullStr(entry.DeviceID),
-		auditMetadata, entry.RiskScore,
-	)
-	if err != nil {
-		return fmt.Errorf("insert audit entry: %w", err)
+			args...,
+		)
+		if err == nil {
+			return nil
+		}
+		if first != nil || !isDataException(err) {
+			if first == nil {
+				first = err
+			}
+			return fmt.Errorf("insert audit entry: %w", first)
+		}
+		first = err
+		args = degradedAuditRow(entry, err)
 	}
-	return nil
 }
 
 // InsertBatch writes multiple entries to the audit log within a single transaction.
+//
+// It does not degrade a refused row itself: a failed statement aborts the
+// transaction, so there is nothing to retry inside it. The batch fails, and
+// audit.Logger then offers each entry to Insert on its own, which does.
 func (r *AuditRepo) InsertBatch(ctx context.Context, entries []*model.AuditEntry) error {
 	tx, err := r.db.Pool.Begin(ctx)
 	if err != nil {
@@ -145,15 +279,10 @@ func (r *AuditRepo) InsertBatch(ctx context.Context, entries []*model.AuditEntry
 	defer func() { _ = tx.Rollback(ctx) }() // rollback after commit is a no-op
 
 	for _, e := range entries {
-		batchUserID, batchClientID, batchMetadata := actorColumns(e)
 		_, err := tx.Exec(ctx, `
 			INSERT INTO audit.audit_log (id, timestamp, event_type, user_id, client_id, ip, user_agent, fingerprint_hash, device_id, metadata, risk_score)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-			e.ID, e.Timestamp, e.EventType,
-			nullStr(batchUserID), nullStr(batchClientID),
-			nullStr(e.IP), nullStr(clampUserAgent(e.UserAgent)),
-			nullStr(e.FingerprintHash), nullStr(e.DeviceID),
-			batchMetadata, e.RiskScore,
+			auditRow(e)...,
 		)
 		if err != nil {
 			return fmt.Errorf("insert audit batch entry: %w", err)

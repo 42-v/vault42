@@ -30,7 +30,7 @@ func TestAALForMethods(t *testing.T) {
 		{"none is AAL1", nil, false, AAL1},
 		{"password only is AAL1", []string{MethodPassword}, false, AAL1},
 		{"password + totp is AAL2", []string{MethodPassword, MethodTOTP}, false, AAL2},
-		{"password + email otp is AAL2", []string{MethodPassword, MethodEmailOTP}, false, AAL2},
+		{"password + email otp stays AAL1", []string{MethodPassword, MethodEmailOTP}, false, AAL1},
 		{"password + backup code is AAL2", []string{MethodPassword, MethodBackupCode}, false, AAL2},
 		{"federated + totp is AAL2", []string{MethodFederated, MethodTOTP}, false, AAL2},
 		{"totp without a first factor stays AAL1", []string{MethodTOTP}, false, AAL1},
@@ -61,7 +61,10 @@ func TestAuthContextClaims(t *testing.T) {
 	}{
 		{"password only", []string{MethodPassword}, false, "urn:vault42:aal:1", []string{"pwd"}},
 		{"password + totp", []string{MethodPassword, MethodTOTP}, false, "urn:vault42:aal:2", []string{"pwd", "otp", "mfa"}},
-		{"password + email otp", []string{MethodPassword, MethodEmailOTP}, false, "urn:vault42:aal:2", []string{"pwd", "otp", "mfa"}},
+		// The mailed code goes to the mailbox the reset link goes to, so it is
+		// not a second factor: AAL1, and no "mfa".
+		{"password + email otp", []string{MethodPassword, MethodEmailOTP}, false, "urn:vault42:aal:1", []string{"pwd", "otp"}},
+		{"federated + email otp", []string{MethodFederated, MethodEmailOTP}, false, "urn:vault42:aal:1", []string{"otp"}},
 		{"verified webauthn", []string{MethodWebAuthn}, true, "urn:vault42:aal:2", []string{"hwk", "user", "mfa"}},
 		{"unverified webauthn", []string{MethodWebAuthn}, false, "urn:vault42:aal:1", []string{"hwk"}},
 		{"federated + totp", []string{MethodFederated, MethodTOTP}, false, "urn:vault42:aal:2", []string{"otp", "mfa"}},

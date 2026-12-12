@@ -137,6 +137,30 @@ data:
   {{- if .Values.forceSecureCookies }}
   VAULT_FORCE_SECURE_COOKIES: {{ .Values.forceSecureCookies | quote }}
   {{- end }}
+  {{- /* Read trustedProxies as the binary's envList does: split on commas, trim, drop empty entries. "none," is "none" to the binary, so it is "none" here too (R6 V2-10). */}}
+  {{- $tpEntries := list }}
+  {{- range $e := splitList "," (lower (toString (.Values.trustedProxies | default ""))) }}
+  {{- if trim $e }}{{ $tpEntries = append $tpEntries (trim $e) }}{{ end }}
+  {{- end }}
+  {{- if and (eq .Values.profile "production") (not $tpEntries) }}
+  {{- fail "trustedProxies is empty. In the production profile vault42 refuses to start without it, because behind an ingress, tunnel or load balancer every client would then share one rate-limit bucket and one lockout counter, and five failed logins would lock everyone out. Set trustedProxies to the address or CIDR of the hop in front of vault42 (for example the ingress controller's pod CIDR), or set trustedProxies=none when clients connect to the pod directly. Failing here turns a CrashLoopBackOff into a one-line render error." }}
+  {{- end }}
+  {{- if eq .Values.profile "production" }}
+  {{- $none := and (eq (len $tpEntries) 1) (eq (first $tpEntries) "none") }}
+  {{- if and $none (or .Values.ingress.enabled .Values.bridge.enabled .Values.cloudflared.enabled) }}
+  {{- fail "trustedProxies=none says clients connect to the pod directly, but this release puts a proxy in front of it (ingress.enabled, bridge.enabled or cloudflared.enabled). Every client would then share that proxy's address: one rate-limit bucket and one lockout counter for the whole deployment. Set trustedProxies to the address or CIDR of that hop." }}
+  {{- end }}
+  {{- if not $none }}
+  {{- range $e := $tpEntries }}
+  {{- $problem := include "vault.trustedProxyProblem" $e }}
+  {{- if eq $problem "wide" }}
+  {{- fail (printf "trustedProxies entry %q is wider than an IPv4 /8 or an IPv6 /32 (an IPv4-mapped range is judged as the IPv4 range it maps). Every client inside it could name any address in X-Forwarded-For, and with 0.0.0.0/0 or ::/0 that is every client; vault42 refuses to start on it in production. List the ingress, tunnel or load balancer itself." $e) }}
+  {{- else if $problem }}
+  {{- fail (printf "trustedProxies entry %q is not an IP address or CIDR range vault42 reads (none may only stand alone; a prefix length or IPv4 octet may not have a leading zero); vault42 refuses to start on it." $e) }}
+  {{- end }}
+  {{- end }}
+  {{- end }}
+  {{- end }}
   {{- if .Values.trustedProxies }}
   TRUSTED_PROXIES: {{ .Values.trustedProxies | quote }}
   {{- end }}
@@ -259,6 +283,9 @@ data:
   {{- range .Values.oidcProviders }}
   {{- if not (and .name .issuer .clientID) }}
   {{- fail (printf "oidcProviders entry %q is missing a name, issuer or clientID. loadOIDCProviders skips an incomplete provider without a word, so the login button an operator added would 404 on a provider the server never registered." (.name | default "<unnamed>")) }}
+  {{- end }}
+  {{- if has (lower (trim .name)) (list "google" "github" "facebook") }}
+  {{- fail (printf "oidcProviders entry %q takes the name of a built-in provider. vault42 refuses to start on it: the name decides how far the provider's asserted email addresses are trusted, and a generic OIDC provider may not inherit the built-in one's. Rename it (for example %q), or configure the built-in provider instead." .name (printf "%s-oidc" .name)) }}
   {{- end }}
   {{- $names = append $names .name }}
   {{- end }}
