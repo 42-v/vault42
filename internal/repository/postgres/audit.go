@@ -193,7 +193,9 @@ func degradedAuditRow(e *model.AuditEntry, cause error) []any {
 	userID, clientID, metadata := actorColumns(e)
 
 	clean := pgMetadata(metadata)
-	out := make(map[string]interface{}, len(clean)+3)
+	// No size hint: len(clean) comes from the request, and arithmetic on it in
+	// an allocation is what a scanner reads as an overflow. The map is small.
+	out := map[string]interface{}{}
 	if raw, err := json.Marshal(clean); err != nil || len(raw) > 4*refusedValueLimit {
 		// Either unencodable or large enough to be the reason itself.
 		out[refusedMetadataKey] = quoteRefused(string(raw))
