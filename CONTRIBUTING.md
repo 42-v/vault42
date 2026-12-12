@@ -142,7 +142,7 @@ they appear in the checks list:
 | Frontend | builds `packages/vue` and `web`, then `test:coverage` for both, enforcing the thresholds in each `vite.config.ts`, then `eslint .` over the whole repository, `site/` included, at `--max-warnings 0` |
 | golangci-lint | `.golangci.yml` on the diff as a gate, and a plain whole-tree `golangci-lint run ./...`. Both fail the job. The whole-tree run was a ratchet against a committed baseline while a 109-finding backlog came down; the backlog reached zero, so the baseline went with it |
 | golangci-lint (required) | watches the job above. It is conditional on a Go change, so like the two coverage gates it needs a watcher before it can be required at all |
-| Security | calls `.github/workflows/nightly-security.yml`: govulncheck, gosec, trivy over source, image and frontend base, and the attack suite |
+| Security | calls `.github/workflows/nightly-security.yml`: govulncheck, gosec, trivy over the source, the three product images and the built frontend image, and the attack suite |
 | Helm chart | `helm lint` plus a render of every values file, and a check that a default install resolves a published image tag |
 | Version consistency | `scripts/version-bump.sh --check`: every manifest must agree, including the two version markers in `site/index.html` |
 | Go module hygiene | `go mod verify` and `go mod tidy -diff`. Conditional |
