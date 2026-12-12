@@ -7,7 +7,6 @@ import (
 
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/repository/postgres"
-	"github.com/42-v/vault42/internal/service"
 )
 
 // R5-AUTH-4 against the real row lock, as vault_app: replacing a pending
@@ -15,6 +14,10 @@ import (
 // the earlier password are mutually exclusive. Whichever commits first wins;
 // the other changes nothing. The account never ends up verified with a
 // password the link's recipient did not choose.
+//
+// The link's digest is keyed and checked in Go (service.VerifyEmailForLink),
+// which then hands the repository the hash it checked; the statement is
+// conditional on that hash, so that is what is passed here.
 func TestPendingReplacementAndVerificationAreMutuallyExclusive(t *testing.T) {
 	adminPool, _, cleanup := setupPostgres(t)
 	defer cleanup()
@@ -35,7 +38,7 @@ func TestPendingReplacementAndVerificationAreMutuallyExclusive(t *testing.T) {
 
 	t.Run("verification first", func(t *testing.T) {
 		u := seedAccountStateUser(t, ctx, ownerDB, "race-verify-first@test.com")
-		if ok, err := app.VerifyEmailForPassword(ctx, u.ID, service.PasswordDigest(u.PasswordHash)); err != nil || !ok {
+		if ok, err := app.VerifyEmailForPassword(ctx, u.ID, u.PasswordHash); err != nil || !ok {
 			t.Fatalf("verify with the link's own password: ok=%v err=%v", ok, err)
 		}
 		if ok, err := app.ReplacePendingPassword(ctx, u.ID, second); err != nil || ok {
@@ -51,7 +54,7 @@ func TestPendingReplacementAndVerificationAreMutuallyExclusive(t *testing.T) {
 		if ok, err := app.ReplacePendingPassword(ctx, u.ID, second); err != nil || !ok {
 			t.Fatalf("replace pending: ok=%v err=%v", ok, err)
 		}
-		if ok, err := app.VerifyEmailForPassword(ctx, u.ID, service.PasswordDigest(u.PasswordHash)); err != nil || ok {
+		if ok, err := app.VerifyEmailForPassword(ctx, u.ID, u.PasswordHash); err != nil || ok {
 			t.Fatalf("the earlier link verified the replaced password: ok=%v err=%v", ok, err)
 		}
 		if got := read(t, u.ID); got.EmailVerified {
@@ -68,7 +71,7 @@ func TestPendingReplacementAndVerificationAreMutuallyExclusive(t *testing.T) {
 			go func() { defer wg.Done(); replaced, _ = app.ReplacePendingPassword(ctx, u.ID, second) }()
 			go func() {
 				defer wg.Done()
-				verified, _ = app.VerifyEmailForPassword(ctx, u.ID, service.PasswordDigest(u.PasswordHash))
+				verified, _ = app.VerifyEmailForPassword(ctx, u.ID, u.PasswordHash)
 			}()
 			wg.Wait()
 			got := read(t, u.ID)

@@ -401,13 +401,20 @@ func (r *UserRepo) ReplacePendingPassword(ctx context.Context, id, passwordHash 
 	return tag.RowsAffected() == 1, nil
 }
 
-// VerifyEmailForPassword marks the address verified if the password is still
-// the one whose digest the link carries. See ReplacePendingPassword.
-func (r *UserRepo) VerifyEmailForPassword(ctx context.Context, id, passwordDigest string) (bool, error) {
+// VerifyEmailForPassword marks the address verified if the password hash is
+// still passwordHash, the one the caller checked the link's digest against.
+// See ReplacePendingPassword.
+//
+// The link's digest is keyed with the server's HMAC secret, which the database
+// does not hold, so the digest is checked by the caller and this statement is
+// conditional on the exact hash that check read. A NULL hash (an account with
+// no password) compares as the empty string, which is what GetByID returns for
+// it.
+func (r *UserRepo) VerifyEmailForPassword(ctx context.Context, id, passwordHash string) (bool, error) {
 	tag, err := r.db.Pool.Exec(ctx,
 		`UPDATE auth.users SET email_verified=TRUE, updated_at=NOW()
-		  WHERE id=$1 AND encode(sha256(convert_to(COALESCE(password_hash, ''), 'UTF8')), 'hex') = $2`,
-		id, passwordDigest)
+		  WHERE id=$1 AND COALESCE(password_hash, '') = $2`,
+		id, passwordHash)
 	if err != nil {
 		return false, fmt.Errorf("verify email: %w", err)
 	}

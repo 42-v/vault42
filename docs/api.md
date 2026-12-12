@@ -517,8 +517,10 @@ Verify a user's email address using the token sent during registration.
 | Status | Error | Description |
 |--------|-------|-------------|
 | 400 | `missing_token` | No token query parameter |
-| 400 | `invalid_or_expired_token` | Token not found, expired, or already used |
+| 400 | `invalid_or_expired_token` | Token not found, expired, or already used; superseded by a newer link; or the account's password has changed since the link was minted |
 | 500 | `internal_error` | Server error |
+
+A link is bound to the password in force when it was minted. The server stores an HMAC-SHA-256 of the stored password hash, keyed with the server's HMAC secret (`HMAC_SECRET_FILE`), never the hash or an unkeyed digest of it. Links minted by 1.3.0, which stored an unkeyed SHA-256, answer `invalid_or_expired_token` after the upgrade; registering the address again mails a new link.
 
 **curl example:**
 
