@@ -60,6 +60,12 @@
     },
     {
       "rule": "G101",
+      "file": "internal/adminapi/admin_plane_hardening_test.go",
+      "line_text": "secret := \"JBSWY3DPEHPK3PXP\"",
+      "count": 2
+    },
+    {
+      "rule": "G101",
       "file": "internal/adminapi/adminapi_v076_test.go",
       "line_text": "secret := \"JBSWY3DPEHPK3PXP\"",
       "count": 2
@@ -69,6 +75,12 @@
       "file": "internal/adminapi/adminapi_v076b_test.go",
       "line_text": "secret := \"JBSWY3DPEHPK3PXP\"",
       "count": 5
+    },
+    {
+      "rule": "G101",
+      "file": "internal/adminapi/audit_fail_closed_test.go",
+      "line_text": "const secret = \"JBSWY3DPEHPK3PXP\"",
+      "count": 1
     },
     {
       "rule": "G101",
@@ -138,8 +150,14 @@
     },
     {
       "rule": "G101",
+      "file": "internal/email/template_guard_send_test.go",
+      "line_text": "liveToken = \"0f1e2d3c4b5a69788796a5b4c3d2e1f0\"",
+      "count": 1
+    },
+    {
+      "rule": "G101",
       "file": "internal/handler/argon2_backpressure_test.go",
-      "line_text": "276: call: func(rec *httptest.ResponseRecorder) { 277: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 278: \"token\": \"a-live-reset-token\", \"password\": \"a brand new passphrase\", 279: })) 280: resetHandler.ResetConfirm(rec, req)",
+      "line_text": "284: call: func(rec *httptest.ResponseRecorder) { 285: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 286: \"token\": \"a-live-reset-token\", \"password\": \"a brand new passphrase\", 287: })) 288: resetHandler.ResetConfirm(rec, req)",
       "count": 1
     },
     {
@@ -180,6 +198,18 @@
     },
     {
       "rule": "G101",
+      "file": "internal/handler/coverage_v096_test.go",
+      "line_text": "_ = json.NewEncoder(w).Encode(map[string]any{\"access_token\": \"oidc-access-token\", \"token_type\": \"Bearer\", \"expires_in\": 3600})",
+      "count": 1
+    },
+    {
+      "rule": "G101",
+      "file": "internal/handler/oauth_link_test.go",
+      "line_text": "const token, browser = \"undecodable-link\", \"browser-value\"",
+      "count": 1
+    },
+    {
+      "rule": "G101",
       "file": "internal/handler/oauth_test.go",
       "line_text": "const testOAuthCSRFToken = \"test-csrf-token-fixed\"",
       "count": 1
@@ -211,13 +241,19 @@
     {
       "rule": "G101",
       "file": "internal/handler/password_reset_token_test.go",
-      "line_text": "182: ) 183: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 184: \"token\": \"a-live-reset-token\", \"password\": \"a passphrase for the looked-up account\", 185: })) 186: rec := httptest.NewRecorder()",
+      "line_text": "196: ) 197: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 198: \"token\": \"a-live-reset-token\", \"password\": \"a passphrase for the looked-up account\", 199: })) 200: rec := httptest.NewRecorder()",
       "count": 1
     },
     {
       "rule": "G101",
       "file": "internal/handler/password_reset_token_test.go",
-      "line_text": "32: t.Helper() 33: f := &resetTokenFixture{ 34: cache: cache.NewMemoryCache(), 35: token: \"a-live-reset-token\", 36: userID: \"user-reset-token\", 37: } 38: t.Cleanup(func() { _ = f.cache.Close() })",
+      "line_text": "33: t.Helper() 34: f := &resetTokenFixture{ 35: cache: cache.NewMemoryCache(), 36: token: \"a-live-reset-token\", 37: userID: \"user-reset-token\", 38: } 39: t.Cleanup(func() { _ = f.cache.Close() })",
+      "count": 1
+    },
+    {
+      "rule": "G101",
+      "file": "internal/handler/token_issuance_parity_test.go",
+      "line_text": "const secret = \"issuance-parity-secret\"",
       "count": 1
     },
     {
@@ -349,7 +385,7 @@
     {
       "rule": "G101",
       "file": "tests/integration/postgres_admin_role_privileges_test.go",
-      "line_text": "145: } 146: if err := postgres.NewPasswordHistoryRepo(seed).Create(ctx, &model.PasswordHistory{ 147: ID: randomID(), UserID: user.ID, PasswordHash: \"$argon2id$h\", CreatedAt: now, 148: }); err != nil { 149: t.Fatalf(\"seed password history: %v\", err)",
+      "line_text": "144: } 145: if err := postgres.NewPasswordHistoryRepo(seed).Create(ctx, &model.PasswordHistory{ 146: ID: randomID(), UserID: user.ID, PasswordHash: \"$argon2id$h\", CreatedAt: now, 147: }); err != nil { 148: t.Fatalf(\"seed password history: %v\", err)",
       "count": 1
     },
     {
@@ -427,13 +463,19 @@
     {
       "rule": "G101",
       "file": "tests/integration/postgres_role_privileges_test.go",
-      "line_text": "312: } 313: if err := pwHistory.Create(ctx, &model.PasswordHistory{ 314: ID: randomID(), UserID: user.ID, PasswordHash: \"$argon2id$h\", CreatedAt: now, 315: }); err != nil { 316: t.Fatalf(\"create password history: %v\", err)",
+      "line_text": "311: } 312: if err := pwHistory.Create(ctx, &model.PasswordHistory{ 313: ID: randomID(), UserID: user.ID, PasswordHash: \"$argon2id$h\", CreatedAt: now, 314: }); err != nil { 315: t.Fatalf(\"create password history: %v\", err)",
       "count": 1
     },
     {
       "rule": "G101",
       "file": "tests/integration/postgres_user_test.go",
       "line_text": "28: now := time.Now().UTC().Truncate(time.Microsecond) 29: return &model.User{ 30: ID: randomID(), 31: Email: email, 32: PasswordHash: \"$argon2id$v=19$m=47104,t=1,p=1$dGVzdHNhbHQ$testhash\", 33: Locale: \"en\", 34: CreatedAt: now, 35: UpdatedAt: now, 36: } 37: }",
+      "count": 1
+    },
+    {
+      "rule": "G101",
+      "file": "tests/spec/session_revocation_epoch_test.go",
+      "line_text": "28: // without ending access tokens, keyed \"dir/file.go:Func\". 29: var refreshOnlyRevocations = map[string]string{ 30: // The repository method itself and its service wrapper: callers decide. 31: \"internal/service/auth.go:RevokeAllTokensForUser\": \"a wrapper; its callers are checked\", 32: // A factor change by the account's own holder, behind step-up. It must 33: // leave the caller's access token alive: TOTP setup revokes here and the 34: // same token then confirms the secret on /auth/2fa/totp/verify. It 35: // documents itself as refresh-only. 36: \"internal/handler/mfa_revocation.go:revokeSessionsAfterFactorChange\": \"user's own factor change; setup->verify needs the caller's token\", 37: } 38:",
       "count": 1
     },
     {
@@ -731,6 +773,12 @@
       "count": 1
     },
     {
+      "rule": "G702",
+      "file": "internal/deferwork/panic_test.go",
+      "line_text": "cmd := exec.Command(os.Args[0], \"-test.run=^TestJobPanicDoesNotEndTheProcess$\")",
+      "count": 1
+    },
+    {
       "rule": "G703",
       "file": "tests/integration/migrate_test.go",
       "line_text": "if err := os.WriteFile(filepath.Join(tmpDir, \"001_initial_schema.sql\"), []byte(cleanedSQL), 0o644); err != nil {",
@@ -749,6 +797,6 @@
       "count": 1
     }
   ],
-  "lines": 121,
-  "total": 134
+  "lines": 129,
+  "total": 143
 }
