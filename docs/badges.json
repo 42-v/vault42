@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "version": "1.2.0",
-  "tests": 5482,
-  "passed": "5482 passed",
+  "tests": 5483,
+  "passed": "5483 passed",
   "coverage": "99.66%",
   "coverageNum": 99.66,
   "reachableCoverage": "100.00%",
@@ -13,11 +13,11 @@
   "testFiles": 1071,
   "directDeps": 3,
   "transitiveDeps": 15,
-  "totalTests": 7180,
+  "totalTests": 7181,
   "totalDeps": 130,
   "languages": {
     "go": {
-      "tests": 5482,
+      "tests": 5483,
       "coverage": "100.00% of reachable",
       "coverageNum": 100.00,
       "lines": 57359,
