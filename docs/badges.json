@@ -9,8 +9,8 @@
   "reachableCoverageNum": 100.00,
   "packages": 49,
   "goFiles": 208,
-  "goLines": 57359,
-  "testFiles": 1071,
+  "goLines": 57361,
+  "testFiles": 1072,
   "directDeps": 3,
   "transitiveDeps": 15,
   "totalTests": 7181,
@@ -20,7 +20,7 @@
       "tests": 5483,
       "coverage": "100.00% of reachable",
       "coverageNum": 100.00,
-      "lines": 57359,
+      "lines": 57361,
       "deps": 3,
       "transitiveDeps": 15
     },
@@ -28,7 +28,7 @@
       "tests": 1426,
       "coverage": "99.79%",
       "coverageNum": 99.79,
-      "lines": 7827,
+      "lines": 7834,
       "deps": 3,
       "transitiveDeps": 76
     },
