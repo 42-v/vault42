@@ -75,8 +75,10 @@
 FROM nginxinc/nginx-unprivileged:alpine-slim@sha256:a8cb0f33d51fa107c96fd2bd3a71aaf564ec131e9d2bdf8700944f0ed8b170d7
 
 # The base ends on USER 101, and apk needs root to write its database. The
-# USER 101 below puts the image back on the unprivileged uid.
-USER root
+# USER 101 below puts the image back on the unprivileged uid. Root is written
+# as its uid, like 101: hadolint 2.15.1, which CI runs, reports a user name
+# here as DL3066 and fails on it.
+USER 0
 # DL3017 leaves package upgrades to the parent image's maintainers. That is the
 # gap described above: the fixes exist, the parent has not been rebuilt with
 # them. Pinning each fixed revision with `apk add` instead would go stale the

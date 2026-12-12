@@ -539,7 +539,7 @@ func TestTheFrontendImageUpgradesItsPackages(t *testing.T) {
 	case upgrade > user:
 		t.Error("web/Dockerfile runs `apk upgrade` after its last USER, which is the unprivileged " +
 			"uid the image runs as. apk cannot write its database as that user; the upgrade " +
-			"belongs between a USER root and the final USER 101.")
+			"belongs between a USER 0 and the final USER 101.")
 	}
 }
 
