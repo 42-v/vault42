@@ -114,7 +114,7 @@ Waiting for `initialized` matters. Before `init()` settles, `isAuthenticated` is
 
 | Composable | Covers |
 |---|---|
-| `useAuth` | Session state, login, registration, logout, refresh, all four second factors |
+| `useAuth` | Session state, login, registration, logout, refresh, all four second factors, the providers this server has configured |
 | `getAuthState` | The same session state, readable outside a component (route guards) |
 | `useProfile` | The signed-in user's profile |
 | `useSessions` | Active sessions and known devices, with revocation |
@@ -125,6 +125,7 @@ Waiting for `initialized` matters. Before `init()` settles, `isAuthenticated` is
 | `useConfirm` | Password re-confirmation, the elevation gate before sensitive actions |
 | `useIdentity` | The stored identity record and billing details |
 | `useBlobs` | Encrypted binary storage, anonymous and named |
+| `useAccount` | Profile edits, the data export, linked sign-ins, account erasure |
 
 ### Components
 
@@ -153,7 +154,9 @@ The bundled components inject i18n optionally, so they render with built-in Engl
 
 **Errors surface two different ways.** Some functions record the failure in `error` and rethrow, so a form can `await` them and branch on the throw: `login`, `register`, every `verify2FA*`, `confirmReset`, `changePassword`, `verifyTOTP`, and the `useWebAuthn` actions. The rest never throw; they record the failure in `error` and return a boolean or null. Ignoring their return value silently loses the failure. Each composable's TSDoc says which it is.
 
-**A 401 refreshes and retries once, automatically.** Concurrent calls share a single in-flight refresh instead of each starting one. If the refresh fails, the token is dropped and the call rejects with `session_expired`, so a dead session cannot spin.
+**A 401 refreshes and retries once, automatically.** Concurrent calls share a single in-flight refresh instead of each starting one. If the refresh fails, the token is dropped and the call rejects with `session_expired`, so a dead session cannot spin. A 401 that judges a password or code in the request, such as `invalid_password`, is rethrown as it is: the session is fine and a replay would count the attempt twice.
+
+**DPoP is one option.** `createVaultPlugin({ baseURL, clientOptions: { dpop: true } })` signs a proof (RFC 9449) for every request, so on a server with `VAULT_DPOP_ENABLED` the tokens a password login mints are bound to a key only this browser can use. The private key is non-extractable and kept in IndexedDB, because a refresh token stays bound to the key that opened its family: without IndexedDB the key lasts as long as the page, and a reload ends the session. It stops a stolen token being replayed elsewhere. It does not stop a script already on your page, which can ask the key to sign while it runs. A social sign-in is not bound, because the server's callback and exchange routes take no proof. It needs a secure context, and a request that cannot be signed fails with `dpop_unavailable` rather than going out without its proof.
 
 **The access token lives in memory only.** It does not survive a reload; `init()` restores the session from the HttpOnly refresh cookie. Because that cookie is the credential, every request is sent with `credentials: 'include'`, so a cross-origin deployment needs CORS configured to allow credentials.
 

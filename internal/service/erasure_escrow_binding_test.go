@@ -9,6 +9,7 @@ import (
 
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/internal/repository"
 )
 
 // The escrow write path is where the binding is chosen, and it is the half of
@@ -38,9 +39,10 @@ func escrowOne(t *testing.T, userID string) (*model.AccountRecovery, *rsa.Privat
 		u.Email = userID + "@example.invalid"
 		return u, nil
 	}
+	// The record travels with the scrub; the database inserts it (migration 046).
 	var appended *model.AccountRecovery
-	m.recovery.AppendFn = func(_ context.Context, rec *model.AccountRecovery) error {
-		appended = rec
+	m.users.SoftDeleteScrubFn = func(_ context.Context, _, _ string, rec repository.ErasureRecord) error {
+		appended = rec.Escrow
 		return nil
 	}
 
@@ -74,8 +76,8 @@ func TestDeleteAccount_EscrowPayloadDoesNotOpenUnderAnotherRow(t *testing.T) {
 			return u, nil
 		}
 		var appended *model.AccountRecovery
-		m.recovery.AppendFn = func(_ context.Context, rec *model.AccountRecovery) error {
-			appended = rec
+		m.users.SoftDeleteScrubFn = func(_ context.Context, _, _ string, rec repository.ErasureRecord) error {
+			appended = rec.Escrow
 			return nil
 		}
 		svc := newErasureService(t, &priv.PublicKey, m)

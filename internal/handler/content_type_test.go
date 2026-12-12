@@ -110,3 +110,46 @@ func TestDecodeJSONRefusesTrailingData(t *testing.T) {
 		}
 	}
 }
+
+// Bodies that are not what a JSON route accepts, through the decoder every route shares.
+// These lived in tests/attack against a local copy of the decoder, where nothing vault42
+// shipped could make them fail.
+func TestDecodeJSONRefusesWhatIsNotItsInput(t *testing.T) {
+	deep := strings.Repeat(`{"a":`, 1000) + `1` + strings.Repeat(`}`, 1000)
+
+	for _, tt := range []struct{ name, body string }{
+		{"plain text", "this is not json"},
+		{"XML", "<login><email>test@test.com</email></login>"},
+		{"empty body", ""},
+		{"partial JSON", `{"email": "test@test.com"`},
+		{"HTML", "<html><body>hello</body></html>"},
+		{"binary-like", "\x00\x01\x02\x03"},
+		{"URL encoded", "email=test@test.com&password=secret"},
+		{"an extra role", `{"email":"test@test.com","password":"pass","role":"admin"}`},
+		{"an extra is_admin", `{"email":"test@test.com","password":"pass","is_admin":true}`},
+		{"an extra id", `{"email":"test@test.com","password":"pass","id":"uuid-inject"}`},
+		{"an extra verified", `{"email":"test@test.com","password":"pass","verified":true}`},
+		{"a thousand levels deep", deep},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var input struct {
+				Email    string `json:"email"`
+				Password string `json:"password"`
+			}
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tt.body))
+			if err := decodeJSON(req, &input); err == nil {
+				t.Errorf("accepted %q", tt.body)
+			}
+		})
+	}
+
+	// The same decoder has to take the real thing, or the refusals above prove nothing.
+	var input struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"email":"a@b.test","password":"pw"}`))
+	if err := decodeJSON(req, &input); err != nil || input.Email != "a@b.test" {
+		t.Errorf("refused a valid body: %v (%+v)", err, input)
+	}
+}

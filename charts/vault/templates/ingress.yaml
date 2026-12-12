@@ -34,7 +34,8 @@ spec:
             pathType: {{ .pathType }}
             backend:
               service:
-                name: {{ include "vault.fullname" $ }}
+                {{- /* In bridge mode the bridge is the way in, or it is bypassed entirely. */}}
+                name: {{ include "vault.fullname" $ }}{{ if $.Values.bridge.enabled }}-bridge{{ end }}
                 port:
                   name: http
           {{- end }}

@@ -157,7 +157,7 @@ func TestSendImportClaimLink_ThrottledPerAccount(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the first claim link was never sent")
 	}
-	time.Sleep(200 * time.Millisecond)
+	drainDeferred(t)
 
 	if extra := len(sends); extra != 0 {
 		t.Errorf("%d extra claim mails sent; the endpoint is an unauthenticated mail trigger", extra)
@@ -188,7 +188,7 @@ func TestSendImportClaimLink_FailsClosedWhenReservationErrors(t *testing.T) {
 	}
 
 	svc.sendImportClaimLink("u-imp", "rider@legacy.test", "")
-	time.Sleep(200 * time.Millisecond)
+	drainDeferred(t)
 
 	if len(sends) != 0 {
 		t.Error("a cache failure must not open an unthrottled mail path")

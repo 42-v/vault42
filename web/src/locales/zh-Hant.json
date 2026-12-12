@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- 未指定 --",
   "identity.sexMale": "男",
   "identity.sexFemale": "女",
-  "identity.sexPreferNotToSay": "不願透露",
   "identity.billingAddress": "帳單地址",
   "identity.hideBilling": "隱藏",
   "identity.addBilling": "新增帳單資訊",
@@ -357,5 +356,25 @@
   "error.code_already_used": "此代碼已被使用。請使用新的代碼。",
   "error.password_recently_used": "您最近使用過此密碼。請選擇其他密碼。",
   "error.no_webauthn_credentials": "此帳戶未註冊任何安全金鑰。",
-  "error.password_reset_required": "此帳戶必須重設密碼。我們已透過電子郵件寄給您重設連結。"
+  "error.password_reset_required": "此帳戶必須重設密碼。我們已透過電子郵件寄給您重設連結。",
+
+  "login.twoFactorUnavailable": "此帳戶需要第二重驗證因素，但此處無法使用任何因素。請聯絡您的管理員。",
+  "login.resendFailed": "無法再次傳送驗證碼。請稍後再試。",
+
+  "account.title": "帳戶",
+  "account.profileHeading": "個人資料",
+  "account.displayName": "顯示名稱",
+  "account.profileSaved": "您的個人資料已更新。",
+  "account.exportHeading": "您的資料",
+  "account.exportDesc": "以 JSON 檔案下載我們所持有的您的個人資料副本。",
+  "account.exportButton": "下載我的資料",
+  "account.linkedHeading": "已連結的登入帳戶",
+  "account.linkedEmpty": "沒有已連結的帳戶。",
+  "account.unlink": "取消連結",
+  "account.unlinkConfirm": "要取消連結此帳戶嗎？如果您透過它登入且沒有密碼，將無法再次登入。",
+  "account.deleteHeading": "刪除帳戶",
+  "account.deleteDesc": "這將永久刪除您的帳戶及其儲存的資料，且無法復原。",
+  "account.deletePassword": "輸入您的密碼以確認",
+  "account.deleteButton": "刪除我的帳戶",
+  "account.deleted": "您的帳戶已被刪除。"
 }

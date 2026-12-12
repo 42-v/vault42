@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
 )
 
 // ParseOption configures parse-time behavior.
@@ -143,11 +144,8 @@ func ParseWithClaims(tokenString string, claims Claims, keyFunc Keyfunc, opts ..
 	if err != nil {
 		return nil, fmt.Errorf("%w: bad claims encoding", ErrTokenMalformed)
 	}
-	if err := refuseAmbiguousClaimNames(claimsBytes); err != nil {
+	if err := decodeClaims(claimsBytes, claims); err != nil {
 		return nil, err
-	}
-	if err := json.Unmarshal(claimsBytes, claims); err != nil {
-		return nil, fmt.Errorf("%w: bad claims JSON", ErrTokenMalformed)
 	}
 
 	// Decode signature
@@ -233,11 +231,8 @@ func ParseUnverified(tokenString string, claims Claims) (*Token, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: bad claims encoding", ErrTokenMalformed)
 	}
-	if err := refuseAmbiguousClaimNames(claimsBytes); err != nil {
+	if err := decodeClaims(claimsBytes, claims); err != nil {
 		return nil, err
-	}
-	if err := json.Unmarshal(claimsBytes, claims); err != nil {
-		return nil, fmt.Errorf("%w: bad claims JSON", ErrTokenMalformed)
 	}
 
 	// Decode signature (best-effort, don't fail on bad sig encoding for unverified parse)
@@ -252,8 +247,34 @@ func ParseUnverified(tokenString string, claims Claims) (*Token, error) {
 	}, nil
 }
 
-// refuseAmbiguousClaimNames rejects a payload whose top-level object names the
-// same claim twice under names that differ only by case.
+// decodeClaims unmarshals a claims payload into claims, with a refusal on each
+// side of the unmarshal: before it, of member names encoding/json would fold
+// into one field; after it, of a timestamp a map-backed Claims type accepted
+// but cannot read (see MapClaims.refuseUnreadableTimestamps).
+func decodeClaims(payload []byte, claims Claims) error {
+	if err := refuseAmbiguousClaimNames(payload); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(payload, claims); err != nil {
+		return fmt.Errorf("%w: bad claims JSON", ErrTokenMalformed)
+	}
+	if c, ok := claims.(timestampRefuser); ok {
+		return c.refuseUnreadableTimestamps()
+	}
+	return nil
+}
+
+// timestampRefuser is implemented by a Claims type whose unmarshal accepts a
+// timestamp claim of any JSON type, so a value it cannot read has to be refused
+// after the fact. RegisteredClaims does not need it: NumericDate.UnmarshalJSON
+// already fails the whole unmarshal on such a value.
+type timestampRefuser interface {
+	refuseUnreadableTimestamps() error
+}
+
+// refuseAmbiguousClaimNames rejects a payload in which one object, at any
+// depth, names the same member twice under names that encoding/json folds
+// together.
 //
 // encoding/json matches a struct tag case-insensitively and takes the LAST
 // match, so {"exp":0,"eXP":<future>} unmarshals into RegisteredClaims with the
@@ -272,42 +293,94 @@ func ParseUnverified(tokenString string, claims Claims) (*Token, error) {
 // last-wins in every JSON implementation and agrees with itself; it is the
 // case-insensitive struct match that makes two DIFFERENT names collide into
 // one field.
+//
+// The fold is encoding/json's own (foldClaimName), not strings.ToLower. ToLower
+// leaves "ſ" (U+017F) and the Kelvin sign alone, but encoding/json folds them to
+// S and K, so {"iss":"a","iſs":"b"} passed a ToLower check and then set Issuer
+// to "b".
+//
+// Every object is checked, not only the top level, because typed claims nest:
+// VaultClaims carries cnf.jkt, the DPoP key binding, and
+// {"cnf":{"jkt":"A","JKT":"B"}} reads as B here and as A to a verifier that
+// matches names exactly.
 func refuseAmbiguousClaimNames(payload []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(payload))
-	tok, err := dec.Token()
-	if err != nil {
-		return fmt.Errorf("%w: bad claims JSON", ErrTokenMalformed)
-	}
-	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
-		// Not an object. The unmarshal below will reject it with the message
-		// that fits, and there are no member names to collide.
-		return nil
-	}
 
-	seen := make(map[string]string)
-	for dec.More() {
-		// The type assertion is folded into the error check rather than
-		// standing alone: encoding/json reports a non-string member name as a
-		// syntax error from Token, so the assertion can never be the thing that
-		// fails, and a branch on it by itself is a statement no input reaches.
-		nameTok, nameErr := dec.Token()
-		name, ok := nameTok.(string)
-		if nameErr != nil || !ok {
+	// One frame per open object or array. names is nil for an array; for an
+	// object it maps each folded member name to the spelling first seen, and
+	// wantName says whether the next token is a member name or a value.
+	type frame struct {
+		names    map[string]string
+		wantName bool
+	}
+	var open []frame
+
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			// io.EOF included: the walk returns as soon as the top-level value
+			// ends, so running out of input first means it never did.
 			return fmt.Errorf("%w: bad claims JSON", ErrTokenMalformed)
 		}
-		folded := strings.ToLower(name)
-		if first, dup := seen[folded]; dup {
-			return fmt.Errorf("%w: claims name %q and %q differ only by case, and a JSON decoder "+
-				"matches them to one field", ErrTokenMalformed, first, name)
-		}
-		seen[folded] = name
 
-		// Skip the value, whatever it is. Decoder.Token walks into composites,
-		// so an explicit skip keeps the walk at the top level.
-		var skip json.RawMessage
-		if decErr := dec.Decode(&skip); decErr != nil {
-			return fmt.Errorf("%w: bad claims JSON", ErrTokenMalformed)
+		if n := len(open); n > 0 && open[n-1].names != nil && open[n-1].wantName {
+			if tok != json.Delim('}') {
+				// encoding/json reports a non-string member name as a syntax
+				// error from Token, so tok is a string here; a branch on the
+				// assertion would be a statement no input reaches.
+				name, _ := tok.(string)
+				folded := foldClaimName(name)
+				if first, dup := open[n-1].names[folded]; dup {
+					return fmt.Errorf("%w: claims name %q and %q differ only by case, and a JSON "+
+						"decoder matches them to one field", ErrTokenMalformed, first, name)
+				}
+				open[n-1].names[folded] = name
+				open[n-1].wantName = false
+				continue
+			}
+			open = open[:n-1]
+		} else {
+			switch tok {
+			case json.Delim('{'):
+				open = append(open, frame{names: make(map[string]string), wantName: true})
+				continue
+			case json.Delim('['):
+				open = append(open, frame{})
+				continue
+			case json.Delim(']'):
+				open = open[:len(open)-1]
+			}
+		}
+
+		// A value has just ended: a scalar, or an object or array that closed.
+		// The top-level one ending is the end of the walk; trailing input is
+		// left for the unmarshal, which rejects it.
+		if len(open) == 0 {
+			return nil
+		}
+		if top := &open[len(open)-1]; top.names != nil {
+			top.wantName = true
 		}
 	}
-	return nil
+}
+
+// foldClaimName folds a member name the way encoding/json does when it matches
+// one to a struct field: every rune becomes the smallest rune in its Unicode
+// simple-fold orbit. Two names that fold equal here are names encoding/json
+// sends to the same field.
+func foldClaimName(name string) string {
+	var b strings.Builder
+	b.Grow(len(name))
+	for _, r := range name {
+		for {
+			next := unicode.SimpleFold(r)
+			if next <= r {
+				r = next
+				break
+			}
+			r = next
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }

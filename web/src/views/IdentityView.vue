@@ -4,6 +4,8 @@ import { useIdentity, VaultAuthGuard, useT } from '@vault42/vue'
 import type { IdentityData } from '@vault42/vue'
 import { friendlyError } from '../errorMessages'
 import { useModalFocus } from '../composables/useModalFocus'
+import { useConfirmGate } from '../composables/useConfirmGate'
+import ConfirmPasswordDialog from '../components/ConfirmPasswordDialog.vue'
 
 const { identity, isLoading, isSaving, error, fetchIdentity, saveIdentity, deleteIdentity } = useIdentity()
 const { t } = useT()
@@ -11,6 +13,15 @@ const showDeleteConfirm = ref(false)
 const dialogRef = useTemplateRef('dialog')
 useModalFocus(showDeleteConfirm, () => { showDeleteConfirm.value = false }, dialogRef)
 const saveSuccess = ref(false)
+const {
+  isOpen: showPasswordPrompt,
+  password: confirmPassword,
+  isLoading: confirmLoading,
+  error: confirmError,
+  retryIfRefused,
+  submit: submitPassword,
+  cancel: cancelPasswordPrompt,
+} = useConfirmGate()
 
 const form = reactive<IdentityData>({
   given_name: '',
@@ -53,12 +64,17 @@ onMounted(async () => {
 
 async function handleSave() {
   saveSuccess.value = false
+  // A save replaces the whole record, so the fields this form does not show go back
+  // as they came. Named rather than spread: the server refuses the read-only ones.
   const data: IdentityData = {
     given_name: form.given_name || undefined,
     family_name: form.family_name || undefined,
+    username: identity.value?.username,
     country: form.country || undefined,
+    state: identity.value?.state,
     date_of_birth: form.date_of_birth || undefined,
     sex: form.sex || undefined,
+    dynamic: identity.value?.dynamic,
   }
   if (showBilling.value) {
     data.billing = {
@@ -76,7 +92,17 @@ async function handleSave() {
 
 async function handleDelete() {
   showDeleteConfirm.value = false
-  await deleteIdentity()
+  await retryIfRefused(attemptDelete)
+}
+
+/** Resolves true when the server wants the password first. */
+async function attemptDelete(): Promise<boolean> {
+  if (!(await deleteIdentity())) {
+    if (error.value?.code !== 'requires_confirmation') return false
+    error.value = null
+    return true
+  }
+  saveSuccess.value = false
   form.given_name = ''
   form.family_name = ''
   form.country = ''
@@ -84,6 +110,7 @@ async function handleDelete() {
   form.sex = ''
   Object.assign(billing, { address_line_1: '', address_line_2: '', city: '', postal_code: '', country: '', vat_id: '' })
   showBilling.value = false
+  return false
 }
 </script>
 
@@ -127,7 +154,6 @@ async function handleDelete() {
                     <option value="">{{ t('identity.sexNotSpecified') }}</option>
                     <option value="male">{{ t('identity.sexMale') }}</option>
                     <option value="female">{{ t('identity.sexFemale') }}</option>
-                    <option value="prefer-not-to-say">{{ t('identity.sexPreferNotToSay') }}</option>
                   </select>
                 </div>
               </div>
@@ -192,6 +218,15 @@ async function handleDelete() {
               </div>
             </div>
           </Teleport>
+
+          <ConfirmPasswordDialog
+            v-model:password="confirmPassword"
+            :open="showPasswordPrompt"
+            :loading="confirmLoading"
+            :error="confirmError"
+            @confirm="submitPassword"
+            @cancel="cancelPasswordPrompt"
+          />
         </template>
       </div>
     </template>

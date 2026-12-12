@@ -12,6 +12,7 @@ import (
 
 	"github.com/42-v/vault42/internal/cache"
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
+	vaultemail "github.com/42-v/vault42/internal/email"
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/oauth2"
 	"github.com/42-v/vault42/internal/sanitize"
@@ -107,7 +108,7 @@ func newTestOAuthHandler(t *testing.T, providers map[string]oauth2.Provider, opt
 	auditLog := newTestAuditLogger()
 	authSvc := service.NewAuthService(
 		setup.users, setup.tokens, &mocks.MockDeviceRepo{}, &mocks.MockPasswordHistoryRepo{},
-		tokenSvc, nil, auditLog, nil, setup.cache, nil,
+		tokenSvc, setup.mfaSvc, auditLog, nil, setup.cache, setup.emailSender,
 		"https://vault.test", "TestVault", "", 15, false, nil,
 	)
 
@@ -126,6 +127,13 @@ type oauthSetup struct {
 	social     *mocks.MockSocialAccountRepo
 	tokens     *mocks.MockRefreshTokenRepo
 	mfaSvc     *service.MFAService
+	// emailSender stays an interface so an unset one reaches NewAuthService as a true
+	// nil rather than a typed nil pointer the service would try to call.
+	emailSender vaultemail.Sender
+}
+
+func withEmailSender(sender vaultemail.Sender) func(*oauthSetup) {
+	return func(s *oauthSetup) { s.emailSender = sender }
 }
 
 func withCache(c *mocks.MockCache) func(*oauthSetup) {

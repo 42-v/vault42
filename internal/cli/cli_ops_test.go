@@ -141,8 +141,14 @@ func TestCLI_RotateJWKS(t *testing.T) {
 	t.Run("writes a PEM key to --output", func(t *testing.T) {
 		dir := t.TempDir()
 		out := filepath.Join(dir, "signing-key.pem")
-		if !c.rotateJWKS([]string{"--output", out}) {
+		ok, _, _, _, _ := newTestCLI()
+		if !ok.rotateJWKS([]string{"--output", out}) {
 			t.Error("expected handled=true")
+		}
+		// The key landed and the command said so, then went out through fail for the
+		// closing note, so an init container saw exit 1 from a rotation that worked.
+		if ok.Failed() {
+			t.Error("a rotation that wrote its key reported failure")
 		}
 		data, err := os.ReadFile(out)
 		if err != nil {

@@ -10,6 +10,7 @@ import (
 
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/internal/repository"
 )
 
 // apUUIDStarvedReader serves real entropy for everything except the 16-byte read
@@ -39,13 +40,10 @@ func TestDeleteAccount_RecoveryIDFailureFailsClosed(t *testing.T) {
 	}
 
 	m := newErasureMocks()
-	appended := false
-	m.recovery.AppendFn = func(context.Context, *model.AccountRecovery) error {
-		appended = true
-		return nil
-	}
+	// The scrub writes the escrow too (migration 046), so a scrub that never ran
+	// is also a record with no ID that was never written.
 	scrubbed := false
-	m.users.SoftDeleteScrubFn = func(context.Context, string, string) error {
+	m.users.SoftDeleteScrubFn = func(context.Context, string, string, repository.ErasureRecord) error {
 		scrubbed = true
 		return nil
 	}
@@ -65,9 +63,6 @@ func TestDeleteAccount_RecoveryIDFailureFailsClosed(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "recovery record id") {
 		t.Errorf("err = %v, want it to name the recovery record ID step", err)
-	}
-	if appended {
-		t.Error("a recovery record with no ID was written; the recovery tool addresses rows by it")
 	}
 	if scrubbed {
 		t.Error("the user row was tombstoned despite the escrow failing, so the address is gone and nothing escrowed it")
@@ -94,13 +89,8 @@ func TestDeleteAccount_UnserializableEscrowPayloadFailsClosed(t *testing.T) {
 		u.CreatedAt = time.Date(-1, time.January, 1, 0, 0, 0, 0, time.UTC)
 		return u, nil
 	}
-	appended := false
-	m.recovery.AppendFn = func(context.Context, *model.AccountRecovery) error {
-		appended = true
-		return nil
-	}
 	scrubbed := false
-	m.users.SoftDeleteScrubFn = func(context.Context, string, string) error {
+	m.users.SoftDeleteScrubFn = func(context.Context, string, string, repository.ErasureRecord) error {
 		scrubbed = true
 		return nil
 	}
@@ -113,9 +103,6 @@ func TestDeleteAccount_UnserializableEscrowPayloadFailsClosed(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "marshal recovery payload") {
 		t.Errorf("err = %v, want it to name the payload marshal", err)
-	}
-	if appended {
-		t.Error("an escrow record was written from a payload that never serialized")
 	}
 	if scrubbed {
 		t.Error("the address was scrubbed with nothing escrowed to recover it")

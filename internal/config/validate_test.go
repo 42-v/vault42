@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // prodConfig returns a non-dev Config that satisfies all fail-closed checks.
 func prodConfig() *Config {
@@ -60,6 +63,28 @@ func TestValidate(t *testing.T) {
 		c.Pepper = "tooshort"
 		if err := c.Validate(); err == nil {
 			t.Fatal("sub-32-byte pepper must fail")
+		}
+	})
+
+	// One byte either side of the floor, because anything further out leaves the number
+	// itself free to drift: a floor of 9 passed every other case in this file.
+	t.Run("the 32-byte floors are exact", func(t *testing.T) {
+		for _, tt := range []struct {
+			name string
+			set  func(c *Config, secret string)
+		}{
+			{"HMAC secret", func(c *Config, secret string) { c.HMACSecret = []byte(secret) }},
+			{"pepper", func(c *Config, secret string) { c.Pepper = secret }},
+		} {
+			atFloor, belowFloor := prodConfig(), prodConfig()
+			tt.set(atFloor, strings.Repeat("x", 32))
+			tt.set(belowFloor, strings.Repeat("x", 31))
+			if err := atFloor.Validate(); err != nil {
+				t.Errorf("a 32-byte %s was refused: %v", tt.name, err)
+			}
+			if err := belowFloor.Validate(); err == nil {
+				t.Errorf("a 31-byte %s was accepted", tt.name)
+			}
 		}
 	})
 

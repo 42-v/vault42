@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"fmt"
+
+	"github.com/42-v/vault42/internal/model"
 )
 
 // LoginCountryRepo implements repository.LoginCountryRepository using
@@ -30,10 +32,11 @@ func (r *LoginCountryRepo) UpsertAndWasNew(ctx context.Context, userID, cc strin
 	var wasNew, hadAny bool
 	err := r.db.Pool.QueryRow(ctx, `
 		WITH prior AS (
-			SELECT count(*) AS n FROM auth.login_countries WHERE user_id = $1
+			SELECT count(*) AS n FROM auth.login_countries WHERE user_id = $1::uuid
 		), ins AS (
 			INSERT INTO auth.login_countries (user_id, country_code)
-			VALUES ($1, $2)
+			SELECT $1::uuid, $2::char(2)
+			WHERE EXISTS (SELECT 1 FROM auth.users WHERE id = $1::uuid AND deleted = FALSE)
 			ON CONFLICT (user_id, country_code) DO NOTHING
 			RETURNING 1
 		)
@@ -46,6 +49,30 @@ func (r *LoginCountryRepo) UpsertAndWasNew(ctx context.Context, userID, cc strin
 		return false, false, fmt.Errorf("upsert login country: %w", err)
 	}
 	return wasNew, hadAny, nil
+}
+
+// ListByUser returns every country recorded for a user, oldest first.
+func (r *LoginCountryRepo) ListByUser(ctx context.Context, userID string) ([]*model.LoginCountry, error) {
+	rows, err := r.db.Pool.Query(ctx, `
+		SELECT country_code, first_seen_at FROM auth.login_countries
+		WHERE user_id = $1 ORDER BY first_seen_at, country_code`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list login countries: %w", err)
+	}
+	defer rows.Close()
+
+	var countries []*model.LoginCountry
+	for rows.Next() {
+		c := &model.LoginCountry{}
+		if err := rows.Scan(&c.CountryCode, &c.FirstSeenAt); err != nil {
+			return nil, fmt.Errorf("scan login country: %w", err)
+		}
+		countries = append(countries, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list login countries: %w", err)
+	}
+	return countries, nil
 }
 
 // DeleteAllForUser clears a tombstoned account's recorded countries as part of

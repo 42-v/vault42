@@ -3,6 +3,8 @@ import { onMounted, ref, computed, useTemplateRef } from 'vue'
 import { useBlobs, VaultAuthGuard, useT } from '@vault42/vue'
 import { friendlyError } from '../errorMessages'
 import { useModalFocus } from '../composables/useModalFocus'
+import { useConfirmGate } from '../composables/useConfirmGate'
+import ConfirmPasswordDialog from '../components/ConfirmPasswordDialog.vue'
 
 const { blobs, quota, isLoading, isUploading, error, fetchBlobs, uploadBlob, downloadBlob, deleteBlob } = useBlobs()
 const { t, formatDate } = useT()
@@ -12,6 +14,15 @@ const label = ref('')
 const deleteConfirmId = ref<string | null>(null)
 const dialogRef = useTemplateRef('dialog')
 useModalFocus(deleteConfirmId, () => { deleteConfirmId.value = null }, dialogRef)
+const {
+  isOpen: showPasswordPrompt,
+  password: confirmPassword,
+  isLoading: confirmLoading,
+  error: confirmError,
+  retryIfRefused,
+  submit: submitPassword,
+  cancel: cancelPasswordPrompt,
+} = useConfirmGate()
 
 const quotaPercent = computed(() => {
   if (!quota.value || !quota.value.max_bytes) return 0
@@ -62,7 +73,12 @@ async function handleDownload(id: string, blobLabel?: string) {
 
 async function handleDelete(id: string) {
   deleteConfirmId.value = null
-  await deleteBlob(id)
+  await retryIfRefused(async () => {
+    if (await deleteBlob(id)) return false
+    if (error.value?.code !== 'requires_confirmation') return false
+    error.value = null
+    return true
+  })
 }
 </script>
 
@@ -159,6 +175,15 @@ async function handleDelete(id: string) {
             </div>
           </div>
         </Teleport>
+
+        <ConfirmPasswordDialog
+          v-model:password="confirmPassword"
+          :open="showPasswordPrompt"
+          :loading="confirmLoading"
+          :error="confirmError"
+          @confirm="submitPassword"
+          @cancel="cancelPasswordPrompt"
+        />
       </div>
     </template>
 

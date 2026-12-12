@@ -1,8 +1,10 @@
 package frontend
 
 import (
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -159,15 +161,22 @@ func TestSPAFallbackIsTransparentToWrappingMiddleware(t *testing.T) {
 // are gitignored, so every go install and every release archive served a page
 // that 404ed on its own script and stylesheet: a blank screen with two console
 // errors and nothing explaining why. A placeholder has to be self-contained.
+//
+// It used to skip whenever a real build was embedded, which is also what it saw when a
+// build's index was copied in without its assets, the failure it exists for. So now it
+// asks the question both shapes share: everything the page loads has to be in the binary.
 func TestPlaceholderReferencesNoUnembeddedAssets(t *testing.T) {
 	body := servedIndex(t, Handler(), "/")
-	if !strings.Contains(body, "dashboard is not in this binary") {
-		t.Skip("a real SPA build is embedded; this test guards the placeholder only")
+	sub, err := fs.Sub(Assets, "dist")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, ref := range []string{"/assets/", "src=\"/", "href=\"/assets"} {
-		if strings.Contains(body, ref) {
-			t.Errorf("the placeholder references %q, which is not embedded with it; "+
-				"it must be self-contained", ref)
+	// What the page loads, not what it links to: a link to /healthz is served by something else.
+	loaded := regexp.MustCompile(`<(?:script|img|source)\b[^>]*\ssrc="(/[^"]+)"|<link\b[^>]*\shref="(/[^"]+)"`)
+	for _, match := range loaded.FindAllStringSubmatch(body, -1) {
+		ref := match[1] + match[2]
+		if _, err := fs.Stat(sub, strings.TrimPrefix(ref, "/")); err != nil {
+			t.Errorf("the page loads %s, which is not embedded with it: %v", ref, err)
 		}
 	}
 }

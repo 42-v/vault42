@@ -10,6 +10,7 @@ import (
 
 	"github.com/42-v/vault42/internal/audit"
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/internal/repository"
 	"github.com/42-v/vault42/internal/service"
 	"github.com/42-v/vault42/tests/mocks"
 )
@@ -95,8 +96,8 @@ func TestUpdateConfig_MalformedBodyIsRejected(t *testing.T) {
 	}
 	h := &Handler{adminConfig: repo, auditLog: audit.NewLogger(&mocks.MockAuditRepo{}, 0)}
 
-	req := httptest.NewRequest(http.MethodPut, "/admin/config/admin_token_hash", strings.NewReader("not json"))
-	req.SetPathValue("key", "admin_token_hash")
+	req := httptest.NewRequest(http.MethodPut, "/admin/config/site_name", strings.NewReader("not json"))
+	req.SetPathValue("key", "site_name")
 	rec := adminCtx(req)
 	w := httptest.NewRecorder()
 
@@ -140,7 +141,7 @@ func TestAdminDeleteUser_ErasureFailureIsNotReportedAsDeleted(t *testing.T) {
 		GetByIDFn: func(_ context.Context, id string) (*model.User, error) {
 			return &model.User{ID: id, Email: "user@example.com"}, nil
 		},
-		SoftDeleteScrubFn: func(context.Context, string, string) error {
+		SoftDeleteScrubFn: func(context.Context, string, string, repository.ErasureRecord) error {
 			return errors.New("db down")
 		},
 	}

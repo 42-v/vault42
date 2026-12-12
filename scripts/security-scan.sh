@@ -29,7 +29,7 @@ fi
 section "gosec (Go security linter)"
 if command -v gosec &>/dev/null; then
   # No global exclusions — all suppressions are per-line with #nosec RuleID and justification.
-  GOSEC_OUT=$(gosec -quiet -fmt=text ./... 2>&1) || true
+  GOSEC_OUT=$(gosec -quiet -exclude-dir=tmp -fmt=text ./... 2>&1) || true
   GOSEC_ISSUES=$(echo "$GOSEC_OUT" | grep -c '^\[.*\]' || true)
   if [ "$GOSEC_ISSUES" -eq 0 ]; then
     pass "gosec: 0 findings"

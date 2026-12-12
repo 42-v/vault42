@@ -64,4 +64,4 @@ podDisruptionBudget:
 networkPolicy:
   enabled: true
   postgresSelector:
-    app: vault-postgres
+    app: postgres

@@ -268,9 +268,17 @@ public sealed class VaultAuthService : IAsyncDisposable
     /// so a server that is unreachable still leaves the app signed out. The server call is
     /// best-effort and its failure is swallowed, which means the session may survive server-side
     /// even though this returned successfully.
+    /// <para>The access token lives in memory, so after a reload or an expiry there is nothing to
+    /// authenticate that call with. A refresh is attempted first, because skipping the call would
+    /// leave the refresh token live on the server while the app shows the user as signed out.</para>
     /// </remarks>
     public async Task LogoutAsync()
     {
+        if (!_store.IsAccessTokenValid)
+        {
+            await RefreshAsync();
+        }
+
         var accessToken = _store.AccessToken;
         await _store.ClearAllAsync();
         _authState.NotifyStateChanged();

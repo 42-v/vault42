@@ -510,11 +510,57 @@ and `UserRepo.ClearImportPending` are `vault_app`'s own statements, and
   024 removes is the part password control does not reach: lifting a ban, which the account-state
   gate refuses before any credential is read, and mass denial of service, which no code path can
   perform at all.
+- **Erasure is the one retirement both roles keep, and it cannot be silent.** `vault_app` and
+  `vault_admin` hold `EXECUTE` on `auth.erase_user_identity()`, because that function is how
+  `DELETE /user/account` and the admin gateway's erasure tombstone an account, so anything reaching
+  the database as either role can still retire any account through it. Until migration 046 it
+  wrote only the tombstone: the escrow record and the `account_erased` audit row were separate Go
+  statements, which left the unrecoverable, unaudited destruction 041 revoked as `DELETE` one
+  function call away. 046 moves both writes into the function, in the transaction that scrubs the
+  row, refuses an empty initiator or a partial escrow, and drops the two-argument form. What it
+  cannot do: check the escrow ciphertext, which is sealed to the offline recovery key, so a caller
+  can pass a payload nobody can decrypt (the audit row still names the initiator); and raise the
+  `mass-erasure` alert, which is fed in-process by the erasure service, so a burst of calls that
+  bypasses the service is on disk in `audit.audit_log` but pages nobody.
 - **It is not a boundary against the owner**, for the reasons AR-14 and AR-15 give.
 - **Guarded against regression.** `TestVaultAppCannotFlipThePrivilegedAccountStateColumns`
   connects as the real roles with the real grants and asserts both halves: the refusals, and that
   email confirmation, import claiming, the import path's own ban and the lock/unlock pair all
-  still work.
+  still work. `TestEraseUserIdentityRecordsItself` does the same for erasure under both roles:
+  the tombstone writes its audit row and escrow, and the two-argument form, an empty initiator, a
+  partial escrow, a raw `UPDATE` and a raw `DELETE` are all refused.
+
+### AR-20: The Metrics Port Is Open to Every Pod Until `metrics.networkPolicy.from` Names a Source
+
+`/metrics` is off by default, on a listener of its own and unauthenticated. With `metrics.enabled`
+the chart's NetworkPolicy opens that port to the peers in `metrics.networkPolicy.from`, and an empty
+list, which is the default, renders no `from` at all, so any pod that can route to the vault can read
+the counters.
+
+**What is exposed:** process counters such as Argon2 semaphore use and login and token totals. No
+account, address or token appears in them, but login totals do tell a watcher how an attack is going.
+
+**Why accepted:** there is no selector the chart could default to, because it does not know where a
+deployment's Prometheus runs, and a default that refuses every scrape reads as a broken monitoring
+setup. Set `metrics.networkPolicy.from` to the scraper's namespace or pods wherever other workloads
+share the cluster.
+
+### AR-21: `vault_app` Can Write `auth.admin_config`, and Cannot Withdraw the Claim It Writes
+
+`vault_app` holds `SELECT, INSERT, UPDATE` on `auth.admin_config` (migration 001), because the first
+boot claims `admin_token_hash` from the main binary. So anything reaching the database as that role
+can replace the hash. That buys little: the token gates CLI operations on a process already running
+as `vault_app`, so it is operator convenience and not an authorization boundary.
+
+The role also has no `DELETE`, which is the part that can bite without an attacker. When the first
+boot cannot deliver the token it tries to withdraw the claim, that delete is refused under this role,
+and the critical log line it writes is the only way to find out. The row then has to be removed by
+hand before an admin token can be minted again.
+
+**Why accepted for now:** the failure is loud and recoverable, and it needs a first boot that could
+not deliver its token. A narrow `SECURITY DEFINER` function to release the claim would close it and
+needs a migration, so it is tracked in `docs/TODO.md` rather than bundled into a release that
+otherwise has none.
 
 ---
 

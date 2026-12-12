@@ -126,7 +126,7 @@ var chainRouteGuards = map[string][]chainExpectation{
 	"POST /auth/refresh":                    {{guards: []string{roleDPoP}, limiter: "refreshRL"}},
 	"GET /auth/verify-email":                {{guards: chainPublic, limiter: "verifyEmailRL"}},
 	"POST /auth/password/reset":             {{guards: chainPublic, limiter: "passwordResetRL"}},
-	"POST /auth/password/reset/confirm":     {{guards: chainPublic, limiter: "passwordResetRL"}},
+	"POST /auth/password/reset/confirm":     {{guards: chainPublic, limiter: "passwordResetConfirmRL"}},
 	"POST /client/token":                    {{guards: []string{roleDPoP}, limiter: "clientTokenRL"}},
 	"GET /.well-known/jwks.json":            {{guards: chainPublic}},
 	"GET /.well-known/openid-configuration": {{guards: chainPublic}},
@@ -567,11 +567,12 @@ func TestDeploymentArgumentsArePinned(t *testing.T) {
 // inside the five-minute challenge window, and raising its limit is invisible
 // everywhere else in the tree.
 var chainLimiterBudgets = map[string]struct{ limit, window string }{
-	"loginRL":         {"5", "15 * time.Minute"},
-	"registerRL":      {"3", "time.Hour"},
-	"refreshRL":       {"30", "time.Minute"},
-	"passwordResetRL": {"3", "time.Hour"},
-	"totpRL":          {"5", "5 * time.Minute"},
+	"loginRL":                {"5", "15 * time.Minute"},
+	"registerRL":             {"3", "time.Hour"},
+	"refreshRL":              {"30", "time.Minute"},
+	"passwordResetRL":        {"3", "time.Hour"},
+	"passwordResetConfirmRL": {"10", "time.Hour"},
+	"totpRL":                 {"5", "5 * time.Minute"},
 	// The subject-keyed half of the same guessing bound. Same numbers as the
 	// IP-keyed one deliberately: they measure one surface from two sides, and a
 	// reader comparing them should see one budget rather than two.
@@ -600,9 +601,10 @@ var chainLimiterBudgets = map[string]struct{ limit, window string }{
 // isolation — the same hand-built certification pattern that let MaxBody drift
 // off the deployed chain.
 var chainLimiterWeights = map[string]string{
-	"loginRL":         "vpnScrutiny",
-	"registerRL":      "vpnScrutiny",
-	"passwordResetRL": "vpnScrutiny",
+	"loginRL":                "vpnScrutiny",
+	"registerRL":             "vpnScrutiny",
+	"passwordResetRL":        "vpnScrutiny",
+	"passwordResetConfirmRL": "vpnScrutiny",
 }
 
 // TestEveryRateLimiterBudgetIsPinned fails when a deployed budget changes

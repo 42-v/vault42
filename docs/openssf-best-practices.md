@@ -115,7 +115,7 @@ read on 2026-08-20.
 | `static_analysis_common_vulnerabilities` (SUGGESTED) | Met | gosec and CodeQL both target the common vulnerability classes; Trivy covers dependency and image CVEs. |
 | `static_analysis_fixed` (MUST) | Met | gosec is gated at zero HIGH/CRITICAL in production code, with a frozen per-rule baseline for test files that may only shrink. |
 | `static_analysis_often` (SUGGESTED) | Met | Every pull request, plus a nightly scheduled run. |
-| `dynamic_analysis` (SUGGESTED) | Met | 17 Go fuzz targets over the parsers that see attacker-controlled bytes, plus the attack suite and testcontainers-backed integration tests against a real Postgres. |
+| `dynamic_analysis` (SUGGESTED) | Met | 29 Go fuzz targets over the parsers that see attacker-controlled bytes, each fuzzed nightly by `scripts/fuzz-all.sh`, plus the attack suite and testcontainers-backed integration tests against a real Postgres. |
 | `dynamic_analysis_unsafe` (SUGGESTED) | Met | Go is memory-safe and the tree imports `unsafe` nowhere. The race detector runs in CI over `./internal/...`, the attack suite and the end-to-end suites (`.github/workflows/ci.yml`); the coverage run itself is deliberately not `-race`, because the two instrumentations together make the DB-backed suites time out. |
 | `dynamic_analysis_enable_assertions` (SUGGESTED) | Met | Tests run with assertions live; the compliance suite asserts invariants against a real database rather than a mock. |
 | `dynamic_analysis_fixed` (MUST) | Met | Findings are fixed; the suites are green on every merge. |

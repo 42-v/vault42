@@ -65,6 +65,9 @@ type KeyRecord struct {
 // It receives the new active private key, its kid, and all public keys.
 type OnKeyChangeFunc func(activeKey *rsa.PrivateKey, kid string, allPublicKeys map[string]*rsa.PublicKey)
 
+// ErrKeyNotFound means no key with that kid is left to revoke.
+var ErrKeyNotFound = errors.New("key not found or already revoked")
+
 // KeyStore manages signing keys stored in PostgreSQL with encryption at rest.
 // It supports automatic refresh from the database, key rotation, and
 // notifies subscribers when the active key changes.
@@ -289,9 +292,15 @@ func (ks *KeyStore) Revoke(ctx context.Context, kid string) error {
 		return fmt.Errorf("keystore: revoke: %w", err)
 	}
 	if result.RowsAffected() == 0 {
-		return fmt.Errorf("keystore: key %s not found or already revoked", kid)
+		return fmt.Errorf("keystore: key %s: %w", kid, ErrKeyNotFound)
 	}
-	return ks.Refresh(ctx)
+	// The revocation has committed. A failed reload here cannot undo it, and the
+	// refresh loop picks it up on its next tick, so reporting failure would tell the
+	// operator a revoked key is still live, and leave it out of the audit log.
+	if err := ks.Refresh(ctx); err != nil {
+		log.Printf("keystore: revoked key %s, but the reload failed: %v", kid, err)
+	}
+	return nil
 }
 
 // Refresh loads all non-revoked, non-expired keys from the database and

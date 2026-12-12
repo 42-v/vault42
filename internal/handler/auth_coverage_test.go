@@ -660,3 +660,45 @@ func TestClearRefreshCookie_NotSecure(t *testing.T) {
 		t.Fatal("expected Secure=false")
 	}
 }
+
+// An email verification link works once. A link that stayed live could be redeemed by
+// whoever later reads the mail, against an account whose address has since changed.
+func TestVerifyEmail_TokenIsSingleUse(t *testing.T) {
+	const token = "verify-single-use-token"
+	mc := cache.NewMemoryCache()
+	defer mc.Close()
+	if err := mc.Set(context.Background(), "verify:"+vaultcrypto.SHA256Hex(token), "user-123", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	verified := 0
+	users := &mocks.MockUserRepo{
+		VerifyEmailFn: func(context.Context, string) error {
+			verified++
+			return nil
+		},
+	}
+	tokenSvc, _ := newTestTokenService(t)
+	auditLog := newTestAuditLogger()
+	authSvc := service.NewAuthService(
+		users, &mocks.MockRefreshTokenRepo{}, &mocks.MockDeviceRepo{},
+		&mocks.MockPasswordHistoryRepo{}, tokenSvc, nil, auditLog,
+		nil, mc, nil, "https://vault.test", "TestVault", "", 15, false, nil,
+	)
+	h := NewAuthHandler(authSvc, users, mc, auditLog, "", false, nil)
+
+	visit := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.VerifyEmail(rec, httptest.NewRequest(http.MethodGet, "/auth/verify-email?token="+token, nil))
+		return rec
+	}
+	if first := visit(); first.Code != http.StatusOK {
+		t.Fatalf("the first visit answered %d: %s", first.Code, first.Body.String())
+	}
+	replay := visit()
+	if replay.Code != http.StatusBadRequest || !strings.Contains(replay.Body.String(), "invalid_or_expired_token") {
+		t.Errorf("the replay answered %d: %s", replay.Code, replay.Body.String())
+	}
+	if verified != 1 {
+		t.Errorf("the address was verified %d times, want once", verified)
+	}
+}

@@ -1581,6 +1581,12 @@ func TestResetConfirm_Success(t *testing.T) {
 	}
 
 	mockCache := &mocks.MockCache{
+		GetFn: func(ctx context.Context, key string) (string, error) {
+			if key == cacheKey {
+				return "user-123", nil
+			}
+			return "", cache.ErrNotFound
+		},
 		GetAndDeleteFn: func(ctx context.Context, key string) (string, error) {
 			if key == cacheKey {
 				return "user-123", nil
@@ -1589,9 +1595,6 @@ func TestResetConfirm_Success(t *testing.T) {
 		},
 		SetFn: func(ctx context.Context, key string, value string, ttl time.Duration) error {
 			return nil
-		},
-		GetFn: func(ctx context.Context, key string) (string, error) {
-			return "", cache.ErrNotFound
 		},
 	}
 

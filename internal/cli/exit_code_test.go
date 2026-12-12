@@ -2,9 +2,12 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/42-v/vault42/internal/model"
 )
 
 // A recognized command that failed has to exit non-zero.
@@ -62,5 +65,103 @@ func TestRunSeed_NoFileFlagIsAFailure(t *testing.T) {
 	}
 	if !c.Failed() {
 		t.Error("a usage error exited 0")
+	}
+}
+
+// Run's bool says a command was recognized, and only Failed decides the exit code, so this
+// is what an init container or a cron job actually sees. Most command tests only assert the
+// bool, which a command answers the same whether it worked or not. A fresh CLI per case,
+// because failed is sticky and a shared one pins only the first row.
+func TestCommandsReportFailureThroughTheExitCode(t *testing.T) {
+	ctx := context.Background()
+	boom := errors.New("db down")
+
+	failing := []struct {
+		name string
+		run  func(c *CLI, clients *mockClientRepo, tokens *mockRefreshTokenRepo, admin *mockAdminConfigRepo) bool
+	}{
+		{"list-clients, store down", func(c *CLI, clients *mockClientRepo, _ *mockRefreshTokenRepo, _ *mockAdminConfigRepo) bool {
+			clients.ListFn = func(context.Context) ([]*model.Client, error) { return nil, boom }
+			return c.listClients(ctx)
+		}},
+		{"revoke-client, retired", func(c *CLI, _ *mockClientRepo, _ *mockRefreshTokenRepo, _ *mockAdminConfigRepo) bool {
+			return c.revokeClient(ctx, nil)
+		}},
+		{"rotate-client-secret, retired", func(c *CLI, _ *mockClientRepo, _ *mockRefreshTokenRepo, _ *mockAdminConfigRepo) bool {
+			return c.rotateClientSecret(ctx, nil)
+		}},
+		{"lock-user, retired", func(c *CLI, _ *mockClientRepo, _ *mockRefreshTokenRepo, _ *mockAdminConfigRepo) bool {
+			return c.lockUser(ctx, nil)
+		}},
+		{"unlock-user, retired", func(c *CLI, _ *mockClientRepo, _ *mockRefreshTokenRepo, _ *mockAdminConfigRepo) bool {
+			return c.unlockUser(ctx, nil)
+		}},
+		{"cleanup-audit, retired", func(c *CLI, _ *mockClientRepo, _ *mockRefreshTokenRepo, _ *mockAdminConfigRepo) bool {
+			return c.cleanupAudit(ctx, nil)
+		}},
+		{"revoke-all-sessions, store down", func(c *CLI, _ *mockClientRepo, tokens *mockRefreshTokenRepo, _ *mockAdminConfigRepo) bool {
+			tokens.RevokeAllFn = func(context.Context) error { return boom }
+			return c.revokeAllSessions(ctx)
+		}},
+		{"rotate-admin-token, store down", func(c *CLI, _ *mockClientRepo, _ *mockRefreshTokenRepo, admin *mockAdminConfigRepo) bool {
+			admin.SetFn = func(context.Context, string, string) error { return boom }
+			return c.rotateAdminToken(ctx)
+		}},
+		{"rotate-jwks, no output path", func(c *CLI, _ *mockClientRepo, _ *mockRefreshTokenRepo, _ *mockAdminConfigRepo) bool {
+			return c.rotateJWKS(nil)
+		}},
+		{"rotate-jwks, unwritable path", func(c *CLI, _ *mockClientRepo, _ *mockRefreshTokenRepo, _ *mockAdminConfigRepo) bool {
+			return c.rotateJWKS([]string{"--output", filepath.Join(t.TempDir(), "no-such-dir", "key.pem")})
+		}},
+		{"cleanup-recovery, no retention", func(c *CLI, _ *mockClientRepo, _ *mockRefreshTokenRepo, _ *mockAdminConfigRepo) bool {
+			return c.cleanupRecovery(ctx, nil)
+		}},
+		{"cleanup-recovery, bad retention", func(c *CLI, _ *mockClientRepo, _ *mockRefreshTokenRepo, _ *mockAdminConfigRepo) bool {
+			return c.cleanupRecovery(ctx, []string{"--retention-days", "0"})
+		}},
+		{"export-audit, bad date", func(c *CLI, _ *mockClientRepo, _ *mockRefreshTokenRepo, _ *mockAdminConfigRepo) bool {
+			return c.exportAudit(ctx, []string{"--since", "yesterday"})
+		}},
+		{"export-audit, bad limit", func(c *CLI, _ *mockClientRepo, _ *mockRefreshTokenRepo, _ *mockAdminConfigRepo) bool {
+			return c.exportAudit(ctx, []string{"--limit", "0"})
+		}},
+	}
+	for _, tt := range failing {
+		t.Run(tt.name, func(t *testing.T) {
+			firstBootSink(t)
+			c, clients, _, tokens, admin := newTestCLI()
+			if !tt.run(c, clients, tokens, admin) {
+				t.Fatal("reported the command unrecognized, so cmd/vault would fall through to boot")
+			}
+			if !c.Failed() {
+				t.Error("the command failed and the process would still exit 0")
+			}
+		})
+	}
+
+	// The other direction: a command that worked must not fail the Job that ran it.
+	working := []struct {
+		name string
+		run  func(c *CLI) bool
+	}{
+		{"list-clients", func(c *CLI) bool { return c.listClients(ctx) }},
+		{"revoke-all-sessions", func(c *CLI) bool { return c.revokeAllSessions(ctx) }},
+		{"rotate-admin-token", func(c *CLI) bool { return c.rotateAdminToken(ctx) }},
+		{"rotate-jwks", func(c *CLI) bool {
+			return c.rotateJWKS([]string{"--output", filepath.Join(t.TempDir(), "key.pem")})
+		}},
+		{"export-audit", func(c *CLI) bool { return c.exportAudit(ctx, nil) }},
+	}
+	for _, tt := range working {
+		t.Run(tt.name+" succeeds", func(t *testing.T) {
+			firstBootSink(t)
+			c, _, _, _, _ := newTestCLI()
+			if !tt.run(c) {
+				t.Fatal("reported the command unrecognized")
+			}
+			if c.Failed() {
+				t.Error("the command worked and the process would still exit 1")
+			}
+		})
 	}
 }

@@ -70,6 +70,47 @@ func TestRotationCarriesAuthTimeWhetherOrNotAnAbsoluteBoundIsConfigured(t *testi
 	}
 }
 
+// A federated family is born at the OAuth callback, but the login token is dated
+// to the identity provider's auth_time, which is earlier whenever the provider
+// answered out of an established SSO session. Restating the family origin on
+// rotation moved auth_time forward to the callback instant, so a relying party
+// enforcing max_age accepted a login older than it allows. The family's stored
+// authentication instant is what a rotation has to restate instead; a family
+// opened without one (a password login) keeps its origin, as before.
+func TestRotationKeepsTheFamilysAuthenticationInstant(t *testing.T) {
+	origin := time.Now().Add(-time.Hour).Truncate(time.Second)
+	idpAuthTime := origin.Add(-5 * time.Hour)
+
+	for _, tc := range []struct {
+		name           string
+		familyAuthTime time.Time
+		want           time.Time
+	}{
+		{"federated login dated by the provider", idpAuthTime, idpAuthTime},
+		{"password login, no stored instant", time.Time{}, origin},
+		// A provider may assert an auth_time later than the family's birth. A
+		// rotation never states a fresher authentication than the session it
+		// belongs to, so the origin bounds it.
+		{"stored instant later than the origin", origin.Add(time.Hour), origin},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := refreshFixture(t, 7*24*time.Hour, origin)
+			svc.tokens.(*datedTokenRepo).GetByTokenHashFn = func(_ context.Context, _ string) (*model.RefreshToken, error) {
+				stored := storedToken("raw-refresh-token")
+				stored.FamilyAuthTime = tc.familyAuthTime
+				return stored, nil
+			}
+
+			claims := rotatedClaims(t, svc)
+			if claims.AuthTime != tc.want.Unix() {
+				t.Fatalf("auth_time = %d, want %d; the rotated token restates when the family was "+
+					"born instead of when the user authenticated (%s)",
+					claims.AuthTime, tc.want.Unix(), time.Unix(claims.AuthTime, 0).Sub(tc.want))
+			}
+		})
+	}
+}
+
 // The origin lookup is now unconditional, so its failure has to stay harmless
 // where there is no bound to enforce: a store that cannot date a family, or one
 // that errors, must cost a deployment with no bound its auth_time claim and

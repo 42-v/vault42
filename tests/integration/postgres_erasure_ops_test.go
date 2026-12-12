@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/internal/repository"
 	"github.com/42-v/vault42/internal/repository/postgres"
 )
 
@@ -188,7 +189,7 @@ func TestPostgresBulkDeleteOps(t *testing.T) {
 		}
 
 		tombstone := "deleted-" + user.ID + "@tombstone.invalid"
-		if err := userRepo.SoftDeleteScrub(ctx, user.ID, tombstone); err != nil {
+		if err := userRepo.SoftDeleteScrub(ctx, user.ID, tombstone, repository.ErasureRecord{DeletedBy: "self", Reason: "test"}); err != nil {
 			t.Fatalf("SoftDeleteScrub: %v", err)
 		}
 		scrubbed, err := userRepo.GetByEmail(ctx, tombstone)

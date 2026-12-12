@@ -409,14 +409,59 @@ public class VaultAuthServiceTests
         Assert.Single(h.Navigation.Navigations);
     }
 
+    // The access token lives in memory, so right after a reload or once it has expired the
+    // app holds nothing to authenticate the logout with. Skipping the call then left the
+    // refresh token live on the server while the UI said the user had signed out.
     [Fact]
-    public async Task Logout_WithNoSession_SkipsTheServerCall()
+    public async Task Logout_WithNoLiveToken_RefreshesSoTheServerEndsTheSession()
     {
         var h = new Harness();
+        h.Http.Enqueue(HttpStatusCode.OK, TokenJson("access-fresh", null, 900));
+        h.Http.Enqueue(HttpStatusCode.NoContent);
+
+        await h.Service.LogoutAsync();
+
+        Assert.Equal(
+            new[] { new Uri(Authority + "/auth/refresh"), new Uri(Authority + "/auth/logout") },
+            h.Http.Requests.Select(r => r.Uri));
+        Assert.Equal("Bearer access-fresh", h.Http.Requests[1].Authorization);
+        Assert.Null(h.Service.AccessToken);
+        Assert.Single(h.Navigation.Navigations);
+    }
+
+    // A cookie the SDK cannot read is only found out about by asking.
+    [Fact]
+    public async Task Logout_WithNoSessionBehindTheCookie_StopsAtTheRefresh()
+    {
+        var h = new Harness();
+        h.Http.Enqueue(HttpStatusCode.Unauthorized);
+
+        await h.Service.LogoutAsync();
+
+        Assert.Equal(new Uri(Authority + "/auth/refresh"), Assert.Single(h.Http.Requests).Uri);
+        Assert.Single(h.Navigation.Navigations);
+    }
+
+    [Fact]
+    public async Task Logout_WithNoTokenHeldInAStorageMode_MakesNoCall()
+    {
+        var h = new Harness(RefreshTokenStorage.InMemoryOnly);
 
         await h.Service.LogoutAsync();
 
         Assert.Empty(h.Http.Requests);
+        Assert.Single(h.Navigation.Navigations);
+    }
+
+    [Fact]
+    public async Task Logout_WithAnUnreachableServerAndNoLiveToken_StillSignsOut()
+    {
+        var h = new Harness();
+        h.Http.EnqueueThrow(new HttpRequestException("connection refused"));
+
+        await h.Service.LogoutAsync();
+
+        Assert.Null(h.Service.AccessToken);
         Assert.Single(h.Navigation.Navigations);
     }
 

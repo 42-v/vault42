@@ -1,0 +1,10 @@
+# What the zizmor gate is told to accept, and why. A finding that is not listed
+# here, or ignored inline with its reason beside it, fails "Lint (non-Go)".
+rules:
+  # Replacing softprops/action-gh-release means changing the last step of a
+  # release, which no rehearsal in this repository exercises. It is pinned by SHA.
+  superfluous-actions:
+    disable: true
+  # `./.github/workflows/x.yml` is the documented form and works.
+  self-repository:
+    disable: true

@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Tidak dinyatakan --",
   "identity.sexMale": "Lelaki",
   "identity.sexFemale": "Perempuan",
-  "identity.sexPreferNotToSay": "Lebih suka tidak menyatakan",
   "identity.billingAddress": "Alamat Pengebilan",
   "identity.hideBilling": "Sembunyikan",
   "identity.addBilling": "Tambah maklumat pengebilan",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Kod ini telah digunakan. Sila gunakan kod baharu.",
   "error.password_recently_used": "Anda baru sahaja menggunakan kata laluan ini. Sila pilih yang lain.",
   "error.no_webauthn_credentials": "Tiada kunci keselamatan didaftarkan pada akaun ini.",
-  "error.password_reset_required": "Akaun ini perlu menetapkan semula kata laluannya. Kami telah menghantar pautan tetapan semula melalui e-mel."
+  "error.password_reset_required": "Akaun ini perlu menetapkan semula kata laluannya. Kami telah menghantar pautan tetapan semula melalui e-mel.",
+
+  "login.twoFactorUnavailable": "Akaun ini memerlukan faktor kedua, tetapi tiada yang boleh digunakan di sini. Hubungi pentadbir anda.",
+  "login.resendFailed": "Kod tidak dapat dihantar semula. Cuba lagi sebentar lagi.",
+
+  "account.title": "Akaun",
+  "account.profileHeading": "Profil",
+  "account.displayName": "Nama paparan",
+  "account.profileSaved": "Profil anda telah dikemas kini.",
+  "account.exportHeading": "Data anda",
+  "account.exportDesc": "Muat turun salinan data peribadi yang disimpan tentang anda sebagai fail JSON.",
+  "account.exportButton": "Muat turun data saya",
+  "account.linkedHeading": "Akaun log masuk yang dipautkan",
+  "account.linkedEmpty": "Tiada akaun yang dipautkan.",
+  "account.unlink": "Nyahpaut",
+  "account.unlinkConfirm": "Nyahpaut akaun ini? Jika inilah cara anda log masuk dan anda tiada kata laluan, anda tidak akan dapat log masuk lagi.",
+  "account.deleteHeading": "Padam akaun",
+  "account.deleteDesc": "Ini memadam akaun anda dan data yang disimpan bersamanya secara kekal. Ia tidak boleh dibatalkan.",
+  "account.deletePassword": "Masukkan kata laluan anda untuk mengesahkan",
+  "account.deleteButton": "Padam akaun saya",
+  "account.deleted": "Akaun anda telah dipadam."
 }

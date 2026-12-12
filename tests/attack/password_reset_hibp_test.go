@@ -92,6 +92,12 @@ func TestHIBPBypassViaPasswordReset(t *testing.T) {
 	}
 
 	mc := &mocks.MockCache{
+		GetFn: func(ctx context.Context, key string) (string, error) {
+			if key == cacheKey {
+				return "user-1", nil
+			}
+			return "", cache.ErrNotFound
+		},
 		GetAndDeleteFn: func(ctx context.Context, key string) (string, error) {
 			if key == cacheKey {
 				return "user-1", nil

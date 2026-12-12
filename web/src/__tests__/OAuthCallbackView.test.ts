@@ -8,6 +8,7 @@ import en from '../locales/en.json'
 const mockAccessToken = ref<string | null>(null)
 const mockRequires2FA = ref(false)
 const mockChallengeToken = ref<string | null>(null)
+const mockAvailableMethods = ref<string[]>([])
 
 const mockParseCallback = vi.fn()
 const mockExchangeCode = vi.fn()
@@ -19,6 +20,7 @@ vi.mock('@vault42/vue', () => ({
     accessToken: mockAccessToken,
     requires2FA: mockRequires2FA,
     challengeToken: mockChallengeToken,
+    availableMethods: mockAvailableMethods,
   }),
   useOAuth: () => ({
     parseCallback: mockParseCallback,
@@ -64,6 +66,7 @@ describe('OAuthCallbackView', () => {
     mockAccessToken.value = null
     mockRequires2FA.value = false
     mockChallengeToken.value = null
+    mockAvailableMethods.value = ['stale']
     mockParseCallback.mockReturnValue(null)
     mockExchangeCode.mockResolvedValue({ access_token: 'access-token' })
     mockFetchProfile.mockResolvedValue(undefined)
@@ -205,6 +208,20 @@ describe('OAuthCallbackView', () => {
       expect(mockAccessToken.value).toBeNull()
       expect(mockExchangeCode).not.toHaveBeenCalled()
       expect(mockReplace).toHaveBeenCalledWith('/login')
+    })
+
+    it('hands over the factors the server named, so the form has something to draw', async () => {
+      mockParseCallback.mockReturnValue({ requires_2fa: true, challenge_token: 'c', mfa_methods: ['totp', 'backup_code'] })
+      await mountAt('/oauth/callback#requires_2fa=true&challenge_token=c&mfa_methods=totp,backup_code')
+
+      expect(mockAvailableMethods.value).toEqual(['totp', 'backup_code'])
+    })
+
+    it('hands over no factors when the server named none', async () => {
+      mockParseCallback.mockReturnValue({ requires_2fa: true, challenge_token: 'c' })
+      await mountAt('/oauth/callback#requires_2fa=true&challenge_token=c')
+
+      expect(mockAvailableMethods.value).toEqual([])
     })
 
     it('normalises a missing challenge token to null rather than undefined', async () => {

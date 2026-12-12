@@ -384,7 +384,7 @@ func TestCreateClient_RepoError500(t *testing.T) {
 	}}
 	h := newTestHandler(nil, nil, clients, nil)
 	rec := httptest.NewRecorder()
-	h.CreateClient(rec, withActor(jsonReq(http.MethodPost, "/admin/clients", `{"name":"svc"}`)))
+	h.CreateClient(rec, withActor(jsonReq(http.MethodPost, "/admin/clients", `{"name":"svc","role":"service"}`)))
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", rec.Code)
 	}
@@ -874,23 +874,6 @@ func TestSessionAuth_AdminNotFound401(t *testing.T) {
 	sessionAuthHandler(sessions, newFakeAdminRepo()).ServeHTTP(rec, authedRequest(token))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401 (admin not found)", rec.Code)
-	}
-}
-
-func TestSessionAuth_AdminLocked403(t *testing.T) {
-	sessions := newFakeSessionRepo()
-	admins := newFakeAdminRepo()
-	until := time.Now().Add(time.Hour)
-	admins.users["a1"] = &model.AdminUser{ID: "a1", LockedUntil: &until, TOTPVerified: true}
-	token := "tok-locked"
-	sessions.sessions["s1"] = &model.AdminSession{
-		ID: "s1", AdminID: "a1", TokenHash: hashSessionToken(token),
-		ExpiresAt: time.Now().Add(time.Hour),
-	}
-	rec := httptest.NewRecorder()
-	sessionAuthHandler(sessions, admins).ServeHTTP(rec, authedRequest(token))
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403 (locked)", rec.Code)
 	}
 }
 

@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Nav norādīts --",
   "identity.sexMale": "Vīrietis",
   "identity.sexFemale": "Sieviete",
-  "identity.sexPreferNotToSay": "Izvēlos neatbildēt",
   "identity.billingAddress": "Norēķinu adrese",
   "identity.hideBilling": "Slēpt",
   "identity.addBilling": "Pievienot norēķinu informāciju",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Šis kods jau ir izmantots. Lūdzu, izmantojiet jaunu.",
   "error.password_recently_used": "Jūs nesen izmantojāt šo paroli. Lūdzu, izvēlieties citu.",
   "error.no_webauthn_credentials": "Šim kontam nav reģistrēta neviena drošības atslēga.",
-  "error.password_reset_required": "Šim kontam ir jāatiestata parole. Nosūtījām jums atiestatīšanas saiti pa e-pastu."
+  "error.password_reset_required": "Šim kontam ir jāatiestata parole. Nosūtījām jums atiestatīšanas saiti pa e-pastu.",
+
+  "login.twoFactorUnavailable": "Šim kontam nepieciešams otrais faktors, taču šeit nevienu nevar izmantot. Sazinieties ar savu administratoru.",
+  "login.resendFailed": "Kodu neizdevās nosūtīt vēlreiz. Pēc brīža mēģiniet vēlreiz.",
+
+  "account.title": "Konts",
+  "account.profileHeading": "Profils",
+  "account.displayName": "Attēlotais vārds",
+  "account.profileSaved": "Jūsu profils ir atjaunināts.",
+  "account.exportHeading": "Jūsu dati",
+  "account.exportDesc": "Lejupielādējiet par jums glabāto personas datu kopiju kā JSON failu.",
+  "account.exportButton": "Lejupielādēt manus datus",
+  "account.linkedHeading": "Saistītie pierakstīšanās konti",
+  "account.linkedEmpty": "Nav saistītu kontu.",
+  "account.unlink": "Atsaistīt",
+  "account.unlinkConfirm": "Vai atsaistīt šo kontu? Ja tā ir jūsu pierakstīšanās metode un jums nav paroles, jūs vairs nevarēsit pierakstīties.",
+  "account.deleteHeading": "Dzēst kontu",
+  "account.deleteDesc": "Tas neatgriezeniski dzēš jūsu kontu un kopā ar to glabātos datus. To nevar atsaukt.",
+  "account.deletePassword": "Apstiprināšanai ievadiet savu paroli",
+  "account.deleteButton": "Dzēst manu kontu",
+  "account.deleted": "Jūsu konts ir izdzēsts."
 }

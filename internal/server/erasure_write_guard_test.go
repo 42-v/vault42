@@ -47,6 +47,40 @@ var guardedWriteRoutes = []struct {
 	{"TOTP enrollment", http.MethodPost, "/auth/2fa/totp/setup", true},
 	{"backup-code generation", http.MethodPost, "/auth/2fa/backup-codes", true},
 	{"WebAuthn enrollment", http.MethodPost, "/auth/2fa/webauthn/register/begin", true},
+	{"WebAuthn enrollment finish", http.MethodPost, "/auth/2fa/webauthn/register/finish", true},
+}
+
+// challengeRoutes accept a bearer token as well as a challenge token, so the
+// argument that "login refuses an erased account before a challenge token exists"
+// never covered them: an access token minted before the erasure reached all six,
+// and email-otp/resend put a code in the cache and sent mail for a tombstone.
+//
+// These answer 401 for reasons of their own on a live account, a bad code being
+// one, so this looks at which 401 it was rather than the status.
+var challengeRoutes = []string{
+	"/auth/2fa/totp/verify",
+	"/auth/2fa/webauthn/verify/begin",
+	"/auth/2fa/webauthn/verify/finish",
+	"/auth/2fa/backup-code/verify",
+	"/auth/2fa/email-otp/verify",
+	"/auth/2fa/email-otp/resend",
+}
+
+func TestAnErasedSubjectIsRefusedAtEveryChallengeRoute(t *testing.T) {
+	const guardRefusal = `"unauthorized"`
+	for _, path := range challengeRoutes {
+		t.Run(path+"/erased is refused", func(t *testing.T) {
+			status, body := driveGuardedRoute(t, http.MethodPost, path, false, true)
+			if status != http.StatusUnauthorized || !strings.Contains(body, guardRefusal) {
+				t.Errorf("%s for an erased subject = %d (%s), want the guard's 401", path, status, strings.TrimSpace(body))
+			}
+		})
+		t.Run(path+"/live is admitted", func(t *testing.T) {
+			if _, body := driveGuardedRoute(t, http.MethodPost, path, false, false); strings.Contains(body, guardRefusal) {
+				t.Errorf("%s refused a LIVE subject (%s), so the case above proves nothing", path, strings.TrimSpace(body))
+			}
+		})
+	}
 }
 
 func TestAnErasedSubjectIsRefusedAtEveryGuardedWrite(t *testing.T) {

@@ -73,9 +73,9 @@ func CompileOverride(ov TemplateOverride) (*CompiledOverride, error) {
 	if err := validateTemplate([]byte(ov.Subject)); err != nil {
 		return nil, err
 	}
-	st, err := template.New("subject").Funcs(safeFuncMap()).Parse(ov.Subject)
+	st, err := guardSubject(ov.Subject)
 	if err != nil {
-		return nil, fmt.Errorf("email: template does not compile: %w", err)
+		return nil, err
 	}
 	ht, err := template.New("html").Funcs(safeFuncMap()).Parse(ov.HTMLContent)
 	if err != nil {

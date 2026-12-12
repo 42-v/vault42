@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Nespecificat --",
   "identity.sexMale": "Masculin",
   "identity.sexFemale": "Feminin",
-  "identity.sexPreferNotToSay": "Prefer să nu spun",
   "identity.billingAddress": "Adresă de facturare",
   "identity.hideBilling": "Ascundere",
   "identity.addBilling": "Adăugare informații de facturare",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Acest cod a fost deja folosit. Vă rugăm să folosiți unul nou.",
   "error.password_recently_used": "Ați folosit recent această parolă. Vă rugăm să alegeți alta.",
   "error.no_webauthn_credentials": "Nu există chei de securitate înregistrate pentru acest cont.",
-  "error.password_reset_required": "Acest cont trebuie să își reseteze parola. Ți-am trimis prin e-mail un link de resetare."
+  "error.password_reset_required": "Acest cont trebuie să își reseteze parola. Ți-am trimis prin e-mail un link de resetare.",
+
+  "login.twoFactorUnavailable": "Acest cont necesită un al doilea factor, dar niciunul nu poate fi folosit aici. Contactați administratorul.",
+  "login.resendFailed": "Codul nu a putut fi retrimis. Încercați din nou în scurt timp.",
+
+  "account.title": "Cont",
+  "account.profileHeading": "Profil",
+  "account.displayName": "Nume afișat",
+  "account.profileSaved": "Profilul dvs. a fost actualizat.",
+  "account.exportHeading": "Datele dvs.",
+  "account.exportDesc": "Descărcați o copie a datelor personale păstrate despre dvs., ca fișier JSON.",
+  "account.exportButton": "Descarcă datele mele",
+  "account.linkedHeading": "Conturi de autentificare asociate",
+  "account.linkedEmpty": "Niciun cont nu este asociat.",
+  "account.unlink": "Disociază",
+  "account.unlinkConfirm": "Disociați acest cont? Dacă este modul în care vă autentificați și nu aveți parolă, nu vă veți mai putea autentifica.",
+  "account.deleteHeading": "Ștergere cont",
+  "account.deleteDesc": "Aceasta șterge definitiv contul dvs. și datele stocate împreună cu el. Nu poate fi anulată.",
+  "account.deletePassword": "Introduceți parola pentru confirmare",
+  "account.deleteButton": "Șterge contul meu",
+  "account.deleted": "Contul dvs. a fost șters."
 }

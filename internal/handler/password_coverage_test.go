@@ -201,6 +201,12 @@ func TestResetConfirm_PasswordHistoryReject(t *testing.T) {
 	}
 
 	mockCache := &mocks.MockCache{
+		GetFn: func(ctx context.Context, key string) (string, error) {
+			if key == cacheKey {
+				return "user-hist", nil
+			}
+			return "", cache.ErrNotFound
+		},
 		GetAndDeleteFn: func(ctx context.Context, key string) (string, error) {
 			if key == cacheKey {
 				return "user-hist", nil
@@ -259,6 +265,12 @@ func TestResetConfirm_UpdatePasswordError(t *testing.T) {
 	}
 
 	mockCache := &mocks.MockCache{
+		GetFn: func(ctx context.Context, key string) (string, error) {
+			if key == cacheKey {
+				return "user-update-err", nil
+			}
+			return "", cache.ErrNotFound
+		},
 		GetAndDeleteFn: func(ctx context.Context, key string) (string, error) {
 			if key == cacheKey {
 				return "user-update-err", nil

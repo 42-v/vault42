@@ -8,6 +8,7 @@ import en from '../locales/en.json'
 const mockFetchIdentity = vi.fn()
 const mockSaveIdentity = vi.fn()
 const mockDeleteIdentity = vi.fn()
+const mockConfirm = vi.fn()
 
 const mockIdentity = ref<Record<string, unknown> | null>(null)
 const mockIsLoading = ref(false)
@@ -15,8 +16,15 @@ const mockIsSaving = ref(false)
 const mockError = ref<{ code: string } | null>(null)
 // Drives the VaultAuthGuard stub: true = auth session still resolving.
 const mockGuardLoading = ref(false)
+const mockConfirmError = ref<{ code: string } | null>(null)
 
 vi.mock('@vault42/vue', () => ({
+  useConfirm: () => ({
+    isConfirmed: () => false,
+    isLoading: ref(false),
+    error: mockConfirmError,
+    confirm: mockConfirm,
+  }),
   useIdentity: () => ({
     identity: mockIdentity,
     isLoading: mockIsLoading,
@@ -66,6 +74,8 @@ describe('IdentityView', () => {
     mockFetchIdentity.mockResolvedValue(undefined)
     mockSaveIdentity.mockResolvedValue(true)
     mockDeleteIdentity.mockResolvedValue(true)
+    mockConfirm.mockResolvedValue(true)
+    mockConfirmError.value = null
   })
 
   it('renders the page title', () => {
@@ -96,7 +106,13 @@ describe('IdentityView', () => {
     const labels = options.map(o => o.text())
     expect(labels).toContain('Male')
     expect(labels).toContain('Female')
-    expect(labels).toContain('Prefer not to say')
+  })
+
+  // The server takes male, female or nothing, so this option turned the whole save into a 400.
+  it('offers only values the server accepts', () => {
+    const wrapper = mountView()
+    const values = wrapper.find('select').findAll('option').map(o => o.attributes('value'))
+    expect(values).toEqual(['', 'male', 'female'])
   })
 
   it('has a Save Identity button', () => {
@@ -445,7 +461,7 @@ describe('IdentityView', () => {
     const wrapper = mountView()
     const select = wrapper.find('select')
     const options = select.findAll('option')
-    expect(options.length).toBe(4) // not specified + 3 options
+    expect(options.length).toBe(3) // not specified + 2 options
     expect(options[0].text()).toBe('-- Not specified --')
   })
 
@@ -665,6 +681,121 @@ describe('IdentityView', () => {
     await flushPromises()
 
     expect(wrapper.find('.vault42-alert-success').exists()).toBe(false)
+  })
+
+  describe('fields the form does not show', () => {
+    const stored = {
+      given_name: 'Jane',
+      username: 'jane42',
+      state: 'Bratislava',
+      dynamic: { forum: { rank: 3 } },
+      marketing_emails: true,
+      marketing_consent: { granted: true, source: 'profile', affirmative: true },
+      updated_at: '2026-01-01T00:00:00Z',
+    }
+
+    // PUT /user/identity is a full replace, so what a save leaves out is erased. Saving
+    // this page used to wipe the username, the state and the app's dynamic data.
+    it('survive a save', async () => {
+      mockIdentity.value = stored
+      mockFetchIdentity.mockResolvedValue(undefined)
+      const wrapper = mountView()
+      await flushPromises()
+
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+
+      expect(mockSaveIdentity).toHaveBeenCalledWith(expect.objectContaining({
+        username: 'jane42',
+        state: 'Bratislava',
+        dynamic: { forum: { rank: 3 } },
+      }))
+    })
+
+    // The server rejects these, so sending the record back whole would fail every save.
+    it('do not include the read-only ones', async () => {
+      mockIdentity.value = stored
+      const wrapper = mountView()
+      await flushPromises()
+
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+
+      const sent = mockSaveIdentity.mock.calls[0][0]
+      expect(sent).not.toHaveProperty('updated_at')
+      expect(sent).not.toHaveProperty('marketing_consent')
+    })
+  })
+
+  describe('deleting behind a password check', () => {
+    async function pressDelete(wrapper: ReturnType<typeof mountView>) {
+      await wrapper.findAll('button[type="button"]').find(b => b.text() === 'Delete')!.trigger('click')
+      const danger = wrapper.findAll('button').filter(b => b.classes().includes('vault42-btn-danger'))
+      await danger[danger.length - 1].trigger('click')
+      await flushPromises()
+    }
+
+    function refuseOnce() {
+      mockDeleteIdentity.mockImplementationOnce(async () => {
+        mockError.value = { code: 'requires_confirmation' }
+        return false
+      })
+    }
+
+    // This route needs a recent password and nothing ever asked for one, so the button
+    // could only fail, after clearing the form as though it had worked.
+    it('asks for the password and tries again', async () => {
+      mockIdentity.value = { given_name: 'Jane' }
+      refuseOnce()
+      const wrapper = mountView()
+      await flushPromises()
+
+      await pressDelete(wrapper)
+
+      expect(wrapper.find('#confirm-password').exists()).toBe(true)
+      expect(wrapper.find('.vault42-alert-error').exists()).toBe(false)
+      expect((wrapper.find('#identity-given-name').element as HTMLInputElement).value).toBe('Jane')
+
+      await wrapper.find('#confirm-password').setValue('correct horse')
+      await wrapper.find('#confirm-password').trigger('keyup.enter')
+      await flushPromises()
+
+      expect(mockConfirm).toHaveBeenCalledWith('correct horse')
+      expect(mockDeleteIdentity).toHaveBeenCalledTimes(2)
+      expect(wrapper.find('#confirm-password').exists()).toBe(false)
+      expect((wrapper.find('#identity-given-name').element as HTMLInputElement).value).toBe('')
+    })
+
+    it('leaves everything alone when the prompt is cancelled', async () => {
+      mockIdentity.value = { given_name: 'Jane' }
+      refuseOnce()
+      const wrapper = mountView()
+      await flushPromises()
+
+      await pressDelete(wrapper)
+      await wrapper.findAll('button').find(b => b.text() === 'Cancel')!.trigger('click')
+      await flushPromises()
+
+      expect(mockDeleteIdentity).toHaveBeenCalledOnce()
+      expect(wrapper.find('#confirm-password').exists()).toBe(false)
+      expect((wrapper.find('#identity-given-name').element as HTMLInputElement).value).toBe('Jane')
+    })
+
+    it('keeps the form when the delete fails for any other reason', async () => {
+      mockIdentity.value = { given_name: 'Jane' }
+      mockDeleteIdentity.mockImplementationOnce(async () => {
+        mockError.value = { code: 'internal_error' }
+        return false
+      })
+      const wrapper = mountView()
+      await flushPromises()
+
+      await pressDelete(wrapper)
+
+      expect(wrapper.find('#confirm-password').exists()).toBe(false)
+      expect(wrapper.find('.vault42-alert-error').exists()).toBe(true)
+      expect((wrapper.find('#identity-given-name').element as HTMLInputElement).value).toBe('Jane')
+    })
   })
 
   it('shows a spinner instead of an empty form while the session is still resolving', () => {

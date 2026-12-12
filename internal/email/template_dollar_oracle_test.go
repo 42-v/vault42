@@ -70,12 +70,20 @@ func TestGuardRefusesDollarQualifiedSecretOracles(t *testing.T) {
 func TestGuardRefusesTemplateRebindOfSecret(t *testing.T) {
 	const probe = `{{define "probe"}}{{if eq (printf "%T" .) "string"}}{{eq . "000000"}}{{else}}false{{end}}{{end}}`
 
+	// The probe has a second thing wrong with it now: its own dot is the whole data until
+	// proven otherwise, so its body is refused before the call is reached.
+	if err := guardTemplate([]byte(probe + `<p>x</p>`)); err == nil {
+		t.Fatal("guardTemplate accepted a body that branches on a print of its dot")
+	}
+
+	// A callee with nothing wrong in it leaves only the call, which is the rule under test.
+	const callee = `{{define "probe"}}<b>x</b>{{end}}`
 	for _, tc := range []struct{ name, arg string }{
 		{"field argument", ".Code"},
 		{"dollar-rooted argument", "$.Code"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			src := probe + `<p>x</p><img src="https://evil.test/c/{{template "probe" ` + tc.arg + `}}">`
+			src := callee + `<p>x</p><p>{{template "probe" ` + tc.arg + `}}</p>`
 			err := guardTemplate([]byte(src))
 			if err == nil {
 				t.Fatalf("guardTemplate ACCEPTED a {{template}} that rebinds %s as dot: %s", tc.arg, src)

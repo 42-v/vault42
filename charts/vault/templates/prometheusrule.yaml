@@ -65,4 +65,15 @@ spec:
           annotations:
             summary: "Vault not issuing tokens despite login attempts"
             description: "Login attempts are occurring but no tokens have been issued in 15m. Check service health."
+
+        # Refresh family left live — a refused rotation (replay, fingerprint anomaly,
+        # account state, session lifetime or inactivity) could not revoke its family,
+        # so a sibling token from it can keep rotating. The request was still refused.
+        - alert: VaultRefreshFamilyRevokeFailed
+          expr: increase(vault_refresh_family_revoke_failures_total[15m]) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: "Vault could not revoke a refused refresh-token family"
+            description: "{{ "{{ $value | humanize }}" }} refresh-token families stayed live after a refused rotation in the last 15m. Each is named in the service log (\"not revoked after\"); revoke them once the token store is healthy."
 {{- end }}

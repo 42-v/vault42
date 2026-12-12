@@ -48,9 +48,9 @@ describe('VaultClient — Core', () => {
 
   describe('register', () => {
     it('registers a user', async () => {
-      mockFetch.mockResolvedValueOnce(jsonResponse({ user_id: 'u1', email: 'a@b.com' }))
+      mockFetch.mockResolvedValueOnce(jsonResponse({ status: 'ok', message: 'Check your email.' }))
       const result = await client.register('a@b.com', 'password123456789')
-      expect(result.user_id).toBe('u1')
+      expect(result.status).toBe('ok')
       const [, init] = mockFetch.mock.calls[0]
       expect(JSON.parse(init.body)).toMatchObject({ email: 'a@b.com', password: 'password123456789' })
     })

@@ -8,6 +8,7 @@ import (
 	"crypto/rsa"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"time"
@@ -93,6 +94,8 @@ func main() {
 	if err := cmp.Or(cfg.Validate(), outbound.ValidateAllowedHosts(cfg.OutboundAllowedHosts)); err != nil {
 		log.Fatalf("Invalid configuration: %v", err)
 	}
+	// The process is committed to running now, so what Load read can be wiped.
+	config.ConsumeLoadedSecrets()
 	log.Printf("Configuration loaded:\n%s", cfg)
 
 	// Run migrations (using vault_mig role)
@@ -336,7 +339,7 @@ func main() {
 
 		// Import file-based key if present, otherwise let keystore generate one
 		var importKey *rsa.PrivateKey
-		if skPEM, skErr := config.LoadSecret("SIGNING_KEY"); skErr == nil {
+		if skPEM, ok := loadSigningKeyFile(); ok {
 			importKey, _, err = vaultcrypto.LoadSigningKeyPEM([]byte(skPEM))
 			if err != nil {
 				log.Fatalf("Failed to load signing key for import: %v", err)
@@ -352,7 +355,7 @@ func main() {
 		log.Printf("DB-backed keystore active (kid=%s, %d keys in JWKS)", kid, len(keys))
 	} else {
 		// File-based signing key (original behavior)
-		if skPEM, skErr := config.LoadSecret("SIGNING_KEY"); skErr == nil {
+		if skPEM, ok := loadSigningKeyFile(); ok {
 			signingKey, kid, err = vaultcrypto.LoadSigningKeyPEM([]byte(skPEM))
 			if err != nil {
 				log.Fatalf("Failed to load signing key: %v", err)
@@ -777,4 +780,26 @@ func main() {
 	if err := srv.Start(); err != nil {
 		log.Fatalf("Server error: %v", err)
 	}
+}
+
+// loadSigningKeyFile reads SIGNING_KEY_FILE. It answers false when no file applies,
+// and exits when one was named and cannot be read: that is a broken mount, and running
+// on through it gave each pod its own ephemeral key, so tokens failed at random under
+// a log line saying no file had been configured.
+//
+// The exception is a file VAULT_SECRET_FILE_CONSUME removed on an earlier boot, whose
+// absence is the expected state.
+func loadSigningKeyFile() (string, bool) {
+	if os.Getenv("SIGNING_KEY_FILE") == "" {
+		return "", false
+	}
+	skPEM, err := config.LoadSecret("SIGNING_KEY")
+	if err == nil {
+		return skPEM, true
+	}
+	if errors.Is(err, fs.ErrNotExist) && config.SecretFilesAreConsumed() {
+		return "", false
+	}
+	log.Fatalf("SIGNING_KEY_FILE is set and cannot be read: %v", err)
+	return "", false
 }

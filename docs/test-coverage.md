@@ -1,6 +1,6 @@
 # Test Coverage Report
 
-Generated: 2026-10-27 | Tests: 5066 | Total: 99.61% statement coverage
+Generated: 2026-12-08 | Tests: 5192 | Total: 99.62% statement coverage
 
 Measured across the full suite (unit + attack + fuzz + integration +
 compliance) against `./internal/...`. Regenerate with `scripts/coverage.sh`.
@@ -32,17 +32,17 @@ compliance) against `./internal/...`. Regenerate with `scripts/coverage.sh`.
 | `internal/cache` | 100.00% |
 | `internal/audit` | 100.00% |
 | `internal/alert` | 100.00% |
-| `internal/repository/postgres` | 99.91% |
+| `internal/repository/postgres` | 99.92% |
 | `internal/adminapi` | 99.84% |
 | `internal/oauth2` | 99.74% |
 | `cmd/admin-gateway` | 99.72% |
-| `internal/handler` | 99.69% |
-| `internal/keystore` | 99.62% |
-| `internal/email` | 99.57% |
-| `cmd/bridge` | 99.57% |
-| `internal/jwt` | 99.30% |
-| `internal/service` | 99.28% |
-| `cmd/vault` | 98.40% |
+| `internal/handler` | 99.70% |
+| `internal/keystore` | 99.63% |
+| `cmd/bridge` | 99.59% |
+| `internal/email` | 99.58% |
+| `internal/jwt` | 99.36% |
+| `internal/service` | 99.30% |
+| `cmd/vault` | 98.45% |
 | `internal/crypto` | 98.39% |
 | `cmd/recover` | 98.15% |
 | `internal/firstboot` | 96.88% |

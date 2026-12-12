@@ -55,6 +55,8 @@ func TestIsLocalhostOrigin(t *testing.T) {
 		{"http://localhost:5173", true},
 		{"https://127.0.0.1", true},
 		{"https://evil.com", false},
+		{"http://localhost.evil.example", false},
+		{"http://127.0.0.1.evil.example", false},
 		{"://not a url", false},
 		{"http://[::1", false}, // unparseable
 	}

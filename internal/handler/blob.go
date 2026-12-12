@@ -362,6 +362,8 @@ func (h *BlobHandler) writeUploadError(w http.ResponseWriter, err error) {
 		WriteError(w, http.StatusRequestEntityTooLarge, "blob_too_large")
 	case errors.Is(err, service.ErrQuotaExceeded):
 		WriteError(w, http.StatusConflict, "quota_exceeded")
+	case errors.Is(err, service.ErrAccountErased):
+		WriteError(w, http.StatusUnauthorized, "unauthorized")
 	default:
 		WriteError(w, http.StatusInternalServerError, "internal_error")
 	}

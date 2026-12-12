@@ -113,7 +113,7 @@ func TestNotifyNewCountry_NewCountryNotifiesWithCountryNotIP(t *testing.T) {
 	svc, ch := newNotifyService(t, lc, testIPIntel(t))
 
 	const ip = "192.0.2.50" // FR
-	svc.notifyNewCountry("user-1", "user@example.com", ip, "")
+	svc.notifyNewCountry(context.Background(), "user-1", "user@example.com", ip, "")
 
 	e := expectEmail(t, ch)
 	if e.to != "user@example.com" {
@@ -135,7 +135,7 @@ func TestNotifyNewCountry_SameCountryNoNotice(t *testing.T) {
 		},
 	}
 	svc, ch := newNotifyService(t, lc, testIPIntel(t))
-	svc.notifyNewCountry("user-1", "user@example.com", "203.0.113.9", "")
+	svc.notifyNewCountry(context.Background(), "user-1", "user@example.com", "203.0.113.9", "")
 	expectNoEmail(t, ch)
 }
 
@@ -146,7 +146,7 @@ func TestNotifyNewCountry_FirstEverSeedsSilently(t *testing.T) {
 		},
 	}
 	svc, ch := newNotifyService(t, lc, testIPIntel(t))
-	svc.notifyNewCountry("user-1", "user@example.com", "203.0.113.9", "")
+	svc.notifyNewCountry(context.Background(), "user-1", "user@example.com", "203.0.113.9", "")
 	expectNoEmail(t, ch)
 }
 
@@ -159,7 +159,7 @@ func TestNotifyNewCountry_IPIntelNilNoop(t *testing.T) {
 	}
 	// ip == nil: SetIPIntel(nil) leaves the feature off.
 	svc, ch := newNotifyService(t, lc, nil)
-	svc.notifyNewCountry("user-1", "user@example.com", "203.0.113.9", "")
+	svc.notifyNewCountry(context.Background(), "user-1", "user@example.com", "203.0.113.9", "")
 	expectNoEmail(t, ch)
 }
 
@@ -172,7 +172,7 @@ func TestNotifyNewCountry_UnknownCountryNoop(t *testing.T) {
 	}
 	svc, ch := newNotifyService(t, lc, testIPIntel(t))
 	// 8.8.8.8 is not in the test table -> fails open to "" -> nothing to compare.
-	svc.notifyNewCountry("user-1", "user@example.com", "8.8.8.8", "")
+	svc.notifyNewCountry(context.Background(), "user-1", "user@example.com", "8.8.8.8", "")
 	expectNoEmail(t, ch)
 }
 
@@ -183,10 +183,10 @@ func TestNotifyNewCountry_ThrottledPerCountry(t *testing.T) {
 		},
 	}
 	svc, ch := newNotifyService(t, lc, testIPIntel(t))
-	svc.notifyNewCountry("user-1", "user@example.com", "192.0.2.50", "") // FR
+	svc.notifyNewCountry(context.Background(), "user-1", "user@example.com", "192.0.2.50", "") // FR
 	_ = expectEmail(t, ch)
 	// Second notice for the same user+country inside the window is throttled.
-	svc.notifyNewCountry("user-1", "user@example.com", "192.0.2.51", "") // FR again
+	svc.notifyNewCountry(context.Background(), "user-1", "user@example.com", "192.0.2.51", "") // FR again
 	expectNoEmail(t, ch)
 }
 

@@ -16,7 +16,8 @@
   The form drives the whole two-step flow itself: on a `requires_2fa` response
   it switches to the factor the server offered, so `success` fires only once the
   user is fully authenticated. Which factors appear is decided by the server's
-  `available_methods`, with WebAuthn additionally gated on browser support.
+  `available_methods`, with WebAuthn additionally gated on browser support. When
+  none of them can be used here the form says so, and it always offers a way back.
 
   Translates through the i18n plugin when one is installed and falls back to
   built-in English copy otherwise, so it renders standalone.
@@ -30,7 +31,6 @@ import { ref, computed, inject } from 'vue'
 
 import { useAuth } from '../composables/useAuth'
 import { useWebAuthn } from '../composables/useWebAuthn'
-import { useVaultClient } from '../plugin'
 import { I18N_KEY } from '../i18n/plugin'
 
 const props = withDefaults(
@@ -72,7 +72,7 @@ const emit = defineEmits<{
   'forgot-password-click': []
 }>()
 
-const { login, verify2FA, verify2FABackupCode, verify2FAEmailOTP, verify2FAWebAuthn, requires2FA, challengeToken, availableMethods, error, isLoading, user } = useAuth()
+const { login, verify2FA, verify2FABackupCode, verify2FAEmailOTP, verify2FAWebAuthn, resend2FAEmailOTP, cancel2FA, requires2FA, challengeToken, availableMethods, error, isLoading, user } = useAuth()
 const { isSupported: webauthnSupported, isLoading: webauthnLoading, verify: webauthnVerify } = useWebAuthn()
 
 const hasWebAuthn = computed(() => availableMethods.value.includes('webauthn') && webauthnSupported.value)
@@ -81,8 +81,8 @@ const hasBackupCode = computed(() => availableMethods.value.includes('backup_cod
 const hasEmailOTP = computed(() => availableMethods.value.includes('email_otp'))
 const showTOTPFallback = ref(false)
 const showBackupCodeFallback = ref(false)
-
-const client = useVaultClient()
+// With nothing else to offer the backup code is the form, not a fallback from one.
+const backupCodeOnly = computed(() => hasBackupCode.value && !hasWebAuthn.value && !hasTOTP.value && !hasEmailOTP.value)
 
 // Generic copy for any code that is not mapped below. The raw code is never
 // rendered: it is server-controlled text and carries no meaning for the user.
@@ -155,6 +155,7 @@ const totpCode = ref('')
 const backupCode = ref('')
 const emailOTPCode = ref('')
 const emailOTPResending = ref(false)
+const resendFailed = ref(false)
 const webauthnError = ref<string | null>(null)
 
 async function handleLogin() {
@@ -201,13 +202,27 @@ async function handleVerifyEmailOTP() {
 
 async function handleResendEmailOTP() {
   emailOTPResending.value = true
+  resendFailed.value = false
   try {
-    await client.resendEmailOTP()
+    await resend2FAEmailOTP()
   } catch {
-    // Resend errors are non-critical
+    // Said out loud: someone is waiting on a mail that is not coming.
+    resendFailed.value = true
   } finally {
     emailOTPResending.value = false
   }
+}
+
+function handleCancel2FA() {
+  password.value = ''
+  totpCode.value = ''
+  backupCode.value = ''
+  emailOTPCode.value = ''
+  webauthnError.value = null
+  resendFailed.value = false
+  showTOTPFallback.value = false
+  showBackupCodeFallback.value = false
+  cancel2FA()
 }
 
 async function handleWebAuthnVerify() {
@@ -242,7 +257,7 @@ async function handleWebAuthnVerify() {
     <!-- 2FA verification step -->
     <div v-if="requires2FA">
       <!-- Backup code form -->
-      <div v-if="showBackupCodeFallback">
+      <div v-if="showBackupCodeFallback || backupCodeOnly">
         <form @submit.prevent="handleVerifyBackupCode">
           <div class="vault42-login-form__field">
             <label for="vault42-backup-code">{{ t('login.2fa.backupCode', 'Backup Code') }}</label>
@@ -259,7 +274,7 @@ async function handleWebAuthnVerify() {
             {{ isLoading ? t('login.2fa.verifying', 'Verifying...') : t('login.2fa.verifyBackupCode', 'Verify Backup Code') }}
           </button>
         </form>
-        <p class="vault42-login-form__2fa-link">
+        <p v-if="!backupCodeOnly" class="vault42-login-form__2fa-link">
           <a href="#" class="vault42-login-form__2fa-action" @click.prevent="showBackupCodeFallback = false">{{ t('login.2fa.backToOtherMethods', 'Back to other methods') }}</a>
         </p>
       </div>
@@ -344,7 +359,24 @@ async function handleWebAuthnVerify() {
             {{ emailOTPResending ? t('login.2fa.sending', 'Sending...') : t('login.2fa.resendCode', 'Resend code') }}
           </a>
         </p>
+        <p v-if="resendFailed" class="vault42-login-form__error" role="alert">
+          {{ t('login.resendFailed', 'The code could not be sent again. Try again in a moment.') }}
+        </p>
       </div>
+
+      <!-- Nothing the server named can be used here -->
+      <p v-else class="vault42-login-form__error" role="alert">
+        {{ t('login.twoFactorUnavailable', 'This account needs a second factor, but none can be used here. Contact your administrator.') }}
+      </p>
+
+      <p class="vault42-login-form__2fa-link">
+        <a
+          href="#"
+          class="vault42-login-form__2fa-action"
+          data-testid="vault42-2fa-cancel"
+          @click.prevent="handleCancel2FA"
+        >{{ t('oauth.backToSignIn', 'Back to Sign In') }}</a>
+      </p>
     </div>
 
     <!-- Login form -->

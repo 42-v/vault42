@@ -118,6 +118,7 @@ if [ "$LIST" -eq 1 ]; then
     "Version consistency:bash" "Go build:go" "Go vet:go" "gofmt:gofmt" \
     "golangci-lint:golangci-lint" "gosec baseline:gosec" "govulncheck:govulncheck" \
     "Trivy source:trivy" "Hadolint:hadolint" "Helm chart:helm" \
+    "actionlint:actionlint" "zizmor:zizmor" \
     "ruff:ruff" "shellcheck:shellcheck" "yamllint:yamllint" "markdownlint:node" \
     "commitlint:node" "GoReleaser config:goreleaser" "Frontend:node" ".NET:dotnet" \
     "Race suite:go" "Coverage gate:go"; do
@@ -170,8 +171,16 @@ if [ "$ATTAG" -eq 1 ]; then
   # only sees committed state cannot catch the defect you are about to commit,
   # which is the entire moment it exists for. So the working tree is copied over
   # the checkout, keeping .git.
-  if ! rsync -a --delete --exclude '.git/' ./ "$WORK/repo/" 2>/dev/null; then
+  #
+  # `/.git` and not `.git/`: in a linked worktree .git is a file, a trailing slash
+  # only matches a directory, and the clone's repository would be replaced by a
+  # pointer to the real one, so the tag below would land in the real repository.
+  if ! rsync -a --delete --exclude '/.git' ./ "$WORK/repo/" 2>/dev/null; then
     echo "${RED}FAIL${OFF}  could not copy the working tree into $WORK"
+    exit 1
+  fi
+  if [ ! -d "$WORK/repo/.git" ]; then
+    echo "${RED}FAIL${OFF}  the scratch clone lost its repository; refusing to tag"
     exit 1
   fi
 
@@ -220,6 +229,8 @@ gate "ruff"                 ruff          ruff check .
 gate "shellcheck"           shellcheck    bash -c 'shellcheck scripts/*.sh'
 gate "yamllint"             yamllint      yamllint -c .yamllint.yml .
 gate "Helm chart"           helm          helm lint charts/vault
+gate "actionlint"           actionlint    actionlint
+gate "zizmor"               zizmor        zizmor --offline --no-progress --min-severity low .github/workflows
 
 # gofmt reports by printing names, so an empty result is the pass condition.
 #
@@ -268,12 +279,12 @@ gate "Trivy source" trivy bash -c '
   trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL \
     --ignorefile .trivyignore.yaml --exit-code 1 --quiet "$tmp"'
 
-# GOTOOLCHAIN=go1.27.1 for the reason GOSEC_GOTOOLCHAIN in release-check.sh gives.
+# -exclude-dir=tmp: gitignored scratch that a fresh clone, and so CI, does not have.
 # shellcheck disable=SC2016 # the child shell expands these, not this one
 gate "gosec baseline" gosec bash -c '
   tmp=$(mktemp -d)
   trap "rm -rf $tmp" EXIT
-  GOTOOLCHAIN=go1.27.1 gosec -tests -fmt json -out "$tmp/g.json" ./... >/dev/null 2>&1
+  gosec -tests -exclude-dir=tmp -fmt json -out "$tmp/g.json" ./... >/dev/null 2>&1
   [ -s "$tmp/g.json" ] || { echo "gosec produced no report; that is a failed scan"; exit 1; }
   python3 scripts/gosec-baseline.py --check "$tmp/g.json"'
 

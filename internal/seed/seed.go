@@ -17,6 +17,7 @@ import (
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/rbac"
 	"github.com/42-v/vault42/internal/repository"
+	"github.com/42-v/vault42/internal/sanitize"
 )
 
 // File is the top-level structure of a seed JSON file.
@@ -208,13 +209,19 @@ func validate(sf *File) error {
 	}
 
 	emails := make(map[string]bool)
-	for i, u := range sf.Users {
-		if u.Email == "" {
+	for i := range sf.Users {
+		if sf.Users[i].Email == "" {
 			return fmt.Errorf("users[%d]: email is required", i)
 		}
-		if !strings.Contains(u.Email, "@") {
-			return fmt.Errorf("users[%d] (%s): invalid email", i, u.Email)
+		// Folded here, where it is stored from. Login folds what it looks up and the
+		// column only ever holds a folded address, so a seeded mixed-case row could
+		// never log in, and seeding the folded spelling beside it made a second account.
+		folded, ok := sanitize.TrustedEmail(sf.Users[i].Email)
+		if !ok {
+			return fmt.Errorf("users[%d] (%s): invalid email", i, sf.Users[i].Email)
 		}
+		sf.Users[i].Email = folded
+		u := sf.Users[i]
 		if u.Password == "" {
 			return fmt.Errorf("users[%d] (%s): password is required", i, u.Email)
 		}
@@ -486,7 +493,7 @@ func seedUser(ctx context.Context, us UserSeed, users repository.UserRepository,
 		return err
 	}
 	if existing != nil {
-		fmt.Printf("seed: user %q already exists (id=%s), skipping\n", us.Email, existing.ID)
+		fmt.Printf("seed: user id=%s already exists, skipping\n", existing.ID)
 		return nil
 	}
 
@@ -526,7 +533,7 @@ func seedUser(ctx context.Context, us UserSeed, users repository.UserRepository,
 		return fmt.Errorf("create: %w", err)
 	}
 
-	fmt.Printf("seed: user %q created (id=%s)\n", us.Email, userID)
+	fmt.Printf("seed: user id=%s created\n", userID)
 	return nil
 }
 

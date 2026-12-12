@@ -142,18 +142,26 @@ func (h *IdentityHandler) Get(w http.ResponseWriter, r *http.Request) {
 		Billing:         data.Billing,
 		Dynamic:         data.Dynamic,
 	}
-	if c := data.MarketingConsent; c != nil {
-		view := &MarketingConsentView{
-			Granted:     c.Granted,
-			Source:      c.Source,
-			Affirmative: c.Affirmative(),
-		}
-		if !c.At.IsZero() {
-			view.At = c.At.Format(time.RFC3339)
-		}
-		resp.MarketingConsent = view
-	}
+	resp.MarketingConsent = marketingConsentView(data.MarketingConsent)
 	WriteJSON(w, http.StatusOK, resp)
+}
+
+// marketingConsentView is the read-only projection of a consent record, nil when none
+// is held. Both the identity read and the data export use it, so the record a person
+// can see and the record they can take away are the same record.
+func marketingConsentView(c *service.ConsentRecord) *MarketingConsentView {
+	if c == nil {
+		return nil
+	}
+	view := &MarketingConsentView{
+		Granted:     c.Granted,
+		Source:      c.Source,
+		Affirmative: c.Affirmative(),
+	}
+	if !c.At.IsZero() {
+		view.At = c.At.Format(time.RFC3339)
+	}
+	return view
 }
 
 // Put handles PUT /user/identity.
@@ -214,6 +222,8 @@ func (h *IdentityHandler) Put(w http.ResponseWriter, r *http.Request) {
 			WriteError(w, http.StatusBadRequest, "invalid_profile")
 		case errors.Is(err, service.ErrConcurrentUpdate):
 			WriteError(w, http.StatusConflict, "concurrent_update")
+		case errors.Is(err, service.ErrAccountErased):
+			WriteError(w, http.StatusUnauthorized, "unauthorized")
 		default:
 			WriteError(w, http.StatusInternalServerError, "internal_error")
 		}
@@ -279,6 +289,10 @@ func (h *IdentityHandler) Unsubscribe(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, service.ErrConcurrentUpdate) {
 			WriteError(w, http.StatusConflict, "concurrent_update")
+			return
+		}
+		if errors.Is(err, service.ErrAccountErased) {
+			WriteError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
 		WriteError(w, http.StatusInternalServerError, "internal_error")

@@ -32,7 +32,7 @@ import (
 // route inherits it from the wrapper it is already required to use.
 //
 // It guards writes only. DELETE /user/account must stay reachable on a
-// tombstoned account: the erasure cascade spans nine stores with no
+// tombstoned account: the erasure cascade spans eleven stores with no
 // transaction, every step is idempotent, and re-running an interrupted erasure
 // is the documented recovery. Gating it here would make a half-finished erasure
 // impossible to finish, which is the opposite of the invariant.

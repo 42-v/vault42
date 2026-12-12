@@ -285,6 +285,15 @@ type RefreshToken struct {
 	// a mismatched binding is reported as invalid_token, not as a binding
 	// leak, so nothing on the caller's side has a use for the value.
 	DPoPJKT string `json:"-"`
+	// FamilyAuthTime is when the user authenticated to open this family, when
+	// that is earlier than the family's birth: a federated login, which is
+	// dated by the identity provider's auth_time rather than by the callback.
+	// The zero value means the family's origin is the authentication instant.
+	// Written on the family's first row and inherited unchanged by every
+	// rotation (migration 045), so a refreshed access token states the same
+	// auth_time as the login one and a relying party's max_age check sees the
+	// real age of the authentication.
+	FamilyAuthTime time.Time `json:"-"`
 	// ExpiresAt is when this refresh token stops being accepted, RFC3339
 	// UTC. A used or revoked token is rejected even before this instant.
 	ExpiresAt time.Time `json:"expires_at"`
@@ -739,4 +748,10 @@ type AdminSession struct {
 	// Revoked is true after POST /admin/auth/logout or an operator
 	// revocation. A revoked session is rejected even before ExpiresAt.
 	Revoked bool `json:"revoked"`
+}
+
+// LoginCountry is one country an account has signed in from, kept to spot a new one.
+type LoginCountry struct {
+	CountryCode string    `json:"country_code"`
+	FirstSeenAt time.Time `json:"first_seen_at"`
 }

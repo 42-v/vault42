@@ -460,6 +460,11 @@ func TestEveryPodTemplateTakesItsSecurityContextFromOneOfTwoPlaces(t *testing.T)
 // TestTheFrontendImageDoesNotRunAsRoot reads the Dockerfile, because the
 // securityContext can only refuse to start a container that was built to need
 // root. Both halves have to hold.
+//
+// The user is read from the LAST USER directive, because that is the one the
+// image runs as. The Dockerfile switches to root to upgrade its packages, so a
+// check that any `USER 101` appears would still pass with the switch back
+// removed or moved above the upgrade, and the image would run nginx as root.
 func TestTheFrontendImageDoesNotRunAsRoot(t *testing.T) {
 	src := commentFreeSource(t, filepath.Join(repoRoot(t), "web", "Dockerfile"))
 
@@ -469,10 +474,255 @@ func TestTheFrontendImageDoesNotRunAsRoot(t *testing.T) {
 			"run under the nonroot securityContext the chart applies: the pod CrashLoops, " +
 			"and the tempting fix is to relax the securityContext.")
 	}
-	if !strings.Contains(src, "USER 101") {
-		t.Error("web/Dockerfile no longer declares USER 101. Without it the image's default " +
-			"user is root, and only the chart stands between that and a root nginx.")
+	user, _, ok := lastDockerInstruction(dockerInstructions(src), "USER")
+	switch {
+	case !ok:
+		t.Error("web/Dockerfile no longer declares USER 101, or any USER. The image then runs " +
+			"as whatever user its base sets, and only the chart stands between a base that " +
+			"changes it and a root nginx.")
+	case user != "101":
+		t.Errorf("the last USER in web/Dockerfile is %q, not 101. The last USER is the one the "+
+			"image runs as, so the image's default user is no longer nginx-unprivileged's uid, "+
+			"and only the chart stands between that and a root nginx.", user)
 	}
+}
+
+// The frontend image is scanned as built, not as its base.
+//
+// web/Dockerfile pins its base by digest and upgrades the base's Alpine
+// packages on top, because Alpine publishes fixes before upstream rebuilds the
+// image. That makes the base and the image two different package sets: a scan
+// of the digest reports findings the image no longer carries and never sees
+// the upgrade layer. The two tests below and the one above hold the three
+// parts together: the Dockerfile upgrades, it ends on the unprivileged uid, and
+// the scan reads the image the Dockerfile builds.
+
+// TestTheFrontendImageUpgradesItsPackages fails when web/Dockerfile stops
+// upgrading the base's packages, or does it where it cannot work.
+//
+// The upgrade has to sit after the last FROM, or it upgrades a stage the image
+// does not ship, and before the last USER, which puts the image back on uid 101
+// and under which apk cannot write its database.
+func TestTheFrontendImageUpgradesItsPackages(t *testing.T) {
+	instrs := dockerInstructions(commentFreeSource(t, filepath.Join(repoRoot(t), "web", "Dockerfile")))
+
+	_, from, ok := lastDockerInstruction(instrs, "FROM")
+	if !ok {
+		t.Fatal("web/Dockerfile has no FROM, so there is no image to check")
+	}
+	_, user, ok := lastDockerInstruction(instrs, "USER")
+	if !ok {
+		t.Fatal("web/Dockerfile has no USER; TestTheFrontendImageDoesNotRunAsRoot says why that fails")
+	}
+
+	upgrade := -1
+	for i, in := range instrs {
+		if in.keyword == "RUN" && strings.Contains(in.args, "apk upgrade") {
+			upgrade = i
+		}
+	}
+	switch {
+	case upgrade < 0:
+		t.Error("web/Dockerfile no longer runs `apk upgrade`. The pinned base then ships every " +
+			"Alpine finding it was built with until upstream rebuilds it, which on 2026-12-12 was " +
+			"10 HIGH with the fixes already published, and the scan of the built image fails on them.")
+	case upgrade < from:
+		t.Error("web/Dockerfile runs `apk upgrade` before its last FROM, so it upgrades a stage " +
+			"the shipped image is not built from.")
+	case upgrade > user:
+		t.Error("web/Dockerfile runs `apk upgrade` after its last USER, which is the unprivileged " +
+			"uid the image runs as. apk cannot write its database as that user; the upgrade " +
+			"belongs between a USER 0 and the final USER 101.")
+	}
+}
+
+// TestTheFrontendScanReadsTheBuiltImage fails when the nightly frontend job
+// scans anything other than the image web/Dockerfile builds.
+//
+// The tag is taken from the build step and the scan has to name that tag, so
+// a job that scans the FROM reference, or builds one thing and scans another,
+// fails here rather than reporting on an image nobody runs.
+func TestTheFrontendScanReadsTheBuiltImage(t *testing.T) {
+	root := repoRoot(t)
+	path := filepath.Join(root, ".github", "workflows", "nightly-security.yml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var wf struct {
+		Jobs map[string]struct {
+			If    string `yaml:"if"`
+			Steps []struct {
+				Uses string         `yaml:"uses"`
+				Run  string         `yaml:"run"`
+				With map[string]any `yaml:"with"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(raw, &wf); err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+
+	const jobID = "trivy-frontend-image"
+	job, ok := wf.Jobs[jobID]
+	if !ok {
+		t.Fatalf("nightly-security.yml has no %s job, so nothing scans the frontend image", jobID)
+	}
+	if images, ok := wf.Jobs["trivy-image"]; !ok || job.If != images.If {
+		t.Errorf("%s runs when %q and the product image scan when %q. The frontend image is "+
+			"deployed by the same chart, so it has to be scanned on every path the others are.",
+			jobID, job.If, images.If)
+	}
+
+	// The image reference on the last FROM, past any --platform style flag.
+	fromRef := ""
+	instrs := dockerInstructions(commentFreeSource(t, filepath.Join(root, "web", "Dockerfile")))
+	if args, _, found := lastDockerInstruction(instrs, "FROM"); found {
+		for _, f := range strings.Fields(args) {
+			if !strings.HasPrefix(f, "--") {
+				fromRef = f
+				break
+			}
+		}
+	}
+	if fromRef == "" {
+		t.Fatal("web/Dockerfile has no FROM with an image reference, so there is no base to tell " +
+			"the built image apart from")
+	}
+
+	pinCheck, standIn, build, scans := -1, -1, -1, 0
+	tag := ""
+	for i, st := range job.Steps {
+		if strings.Contains(st.Run, "web/Dockerfile") && strings.Contains(st.Run, "@sha256:") &&
+			strings.Contains(st.Run, "exit 1") && pinCheck < 0 {
+			pinCheck = i
+		}
+		if strings.Contains(st.Run, "web/dist") && standIn < 0 {
+			standIn = i
+		}
+		fields := strings.Fields(st.Run)
+		for j, f := range fields {
+			if f == "scripts/ci-build-image.sh" && j+3 < len(fields) &&
+				fields[j+2] == "web/Dockerfile" && fields[j+3] == "web" {
+				build, tag = i, fields[j+1]
+			}
+		}
+		if !strings.Contains(st.Uses, "aquasecurity/trivy-action") {
+			continue
+		}
+		scans++
+		ref := fmt.Sprint(st.With["image-ref"])
+		if build < 0 || ref != tag {
+			t.Errorf("%s step %d scans %q, which is not the image a step before it builds from "+
+				"web/Dockerfile with scripts/ci-build-image.sh. web/Dockerfile upgrades its base's "+
+				"packages, so the base and the built image are different package sets and only "+
+				"the built one is what the chart runs.", jobID, i, ref)
+		}
+		if strings.Contains(ref, fromRef) {
+			t.Errorf("%s step %d scans the FROM reference of web/Dockerfile, the base and not the "+
+				"image built on it", jobID, i)
+		}
+		sev := fmt.Sprint(st.With["severity"])
+		if !strings.Contains(sev, "HIGH") || !strings.Contains(sev, "CRITICAL") ||
+			fmt.Sprint(st.With["exit-code"]) != "1" {
+			t.Errorf("%s step %d scans with severity %q and exit-code %v. It has to fail on any "+
+				"HIGH or CRITICAL, as every other image scan does.", jobID, i, sev, st.With["exit-code"])
+		}
+	}
+
+	if build < 0 {
+		t.Errorf("%s no longer builds the image with `scripts/ci-build-image.sh <tag> "+
+			"web/Dockerfile web`, so there is no built image for it to scan", jobID)
+	}
+	if scans == 0 {
+		t.Errorf("%s runs no aquasecurity/trivy-action step, so it scans nothing", jobID)
+	}
+	if pinCheck < 0 {
+		t.Errorf("%s no longer refuses a web/Dockerfile whose FROM carries no digest. The digest "+
+			"is what decides which nginx build the image is; without the check a tag repoint "+
+			"can change it between two builds of the same commit.", jobID)
+	}
+	if build >= 0 && (standIn < 0 || standIn > build) {
+		t.Errorf("%s does not create web/dist before the build. It is the SPA build output and "+
+			"not in the repository, so `COPY dist/` fails and the job goes red without scanning.",
+			jobID)
+	}
+}
+
+// TestTheDockerfileReaderFindsTheUserTheImageRunsAs proves the reader the
+// frontend gates rely on can fail: a USER root left last is reported as root,
+// and a USER 101 that survives only in a comment does not count.
+func TestTheDockerfileReaderFindsTheUserTheImageRunsAs(t *testing.T) {
+	for _, tc := range []struct {
+		name, src, want string
+	}{
+		{"root then 101", "FROM x\nUSER root\nRUN apk upgrade --no-cache\nUSER 101\n", "101"},
+		{"101 then root", "FROM x\nUSER 101\nUSER root\n", "root"},
+		{"101 only in a comment", "FROM x\nUSER root\n# USER 101\n", "root"},
+		{"lower-case keyword", "from x\nuser root\n", "root"},
+		{"continued line", "FROM x\nRUN apk \\\n    upgrade\nUSER \\\n  101\n", "101"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			instrs := dockerInstructions(blankComments(t, "web/Dockerfile", tc.src))
+			got, _, ok := lastDockerInstruction(instrs, "USER")
+			if !ok || got != tc.want {
+				t.Errorf("last USER = %q, %v; want %q, true. Instructions read: %+v", got, ok, tc.want, instrs)
+			}
+		})
+	}
+}
+
+// dockerInstruction is one Dockerfile instruction: the keyword in upper case,
+// and its arguments with continued lines joined.
+type dockerInstruction struct {
+	keyword string
+	args    string
+}
+
+// dockerInstructions splits comment-free Dockerfile source into instructions.
+//
+// A trailing backslash continues an instruction, which is Docker's default
+// escape character. A parser directive that changes it is a comment by the time
+// this runs and is not honored; no Dockerfile in this tree sets one. Blank
+// lines are skipped, inside a continuation too, as Docker skips them.
+func dockerInstructions(src string) []dockerInstruction {
+	var out []dockerInstruction
+	var cur strings.Builder
+	flush := func() {
+		text := strings.TrimSpace(cur.String())
+		cur.Reset()
+		if text == "" {
+			return
+		}
+		keyword, args, _ := strings.Cut(strings.Join(strings.Fields(text), " "), " ")
+		out = append(out, dockerInstruction{keyword: strings.ToUpper(keyword), args: args})
+	}
+	for _, line := range strings.Split(src, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasSuffix(trimmed, `\`) {
+			cur.WriteString(strings.TrimSuffix(trimmed, `\`))
+			cur.WriteString(" ")
+			continue
+		}
+		cur.WriteString(trimmed)
+		flush()
+	}
+	flush()
+	return out
+}
+
+// lastDockerInstruction returns the arguments and index of the last
+// instruction with the given keyword, and whether there is one.
+func lastDockerInstruction(instrs []dockerInstruction, keyword string) (string, int, bool) {
+	for i := len(instrs) - 1; i >= 0; i-- {
+		if instrs[i].keyword == keyword {
+			return instrs[i].args, i, true
+		}
+	}
+	return "", -1, false
 }
 
 // TestTheFrontendKeepsItsWritablePaths pins the mounts a read-only root needs.

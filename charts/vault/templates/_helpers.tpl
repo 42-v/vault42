@@ -256,3 +256,28 @@ values as the human-readable record of which release that digest is.
 {{- printf "%s:%s" $repository $tag -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+The database host. A Postgres this chart deploys is named by the release, so an
+overlay cannot spell it: values-embedded.yaml's documented install names the
+Service vault42-vault-auth-postgres, and its DB_HOST of vault-postgres pointed at
+nothing unless fullnameOverride happened to make the two agree.
+*/}}
+{{- define "vault.dbHost" -}}
+{{- if .Values.postgres.enabled -}}
+{{ include "vault.fullname" . }}-postgres
+{{- else -}}
+{{ .Values.database.host }}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The Redis address, for the same reason as vault.dbHost.
+*/}}
+{{- define "vault.redisAddr" -}}
+{{- if .Values.redis.enabled -}}
+{{ include "vault.fullname" . }}-redis:6379
+{{- else -}}
+{{ .Values.redis.addr }}
+{{- end -}}
+{{- end -}}

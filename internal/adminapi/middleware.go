@@ -191,11 +191,11 @@ func SessionAuth(sessions repository.AdminSessionRepository, admins repository.A
 				return
 			}
 
-			// Check if admin account is locked
-			if admin.LockedUntil != nil && time.Now().Before(*admin.LockedUntil) {
-				httputil.WriteError(w, http.StatusForbidden, "account_locked")
-				return
-			}
+			// locked_until is not checked here. Its only writer is the failed-login
+			// counter, so it says someone guessed at this username, not that the session
+			// is suspect. Enforcing it let anyone with a client certificate throw out a
+			// super_admin mid-incident with five bad passwords. It stops new logins, in
+			// Login; a session is ended by revoking it.
 
 			// Require 2FA to be set up and verified for all admin users
 			if !admin.TOTPVerified {

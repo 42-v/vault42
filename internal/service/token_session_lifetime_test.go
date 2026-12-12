@@ -70,7 +70,7 @@ func TestIssueRotatedPair_ClampsToTheFamilyDeadline(t *testing.T) {
 	svc.SetMaxSessionLifetime(maxLifetime)
 
 	origin := time.Now().Add(-maxLifetime + 5*time.Minute)
-	pair, err := svc.IssueRotatedPair(context.Background(), "u-1", []string{"user"}, []string{"read"}, "", "fp", "fam-1", origin)
+	pair, err := svc.IssueRotatedPair(context.Background(), "u-1", []string{"user"}, []string{"read"}, "", "fp", "fam-1", origin, time.Time{})
 	if err != nil {
 		t.Fatalf("IssueRotatedPair: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestIssueRotatedPair_AZeroOriginDoesNotClamp(t *testing.T) {
 	svc.SetMaxSessionLifetime(7 * 24 * time.Hour)
 
 	before := time.Now()
-	pair, err := svc.IssueRotatedPair(context.Background(), "u-1", []string{"user"}, []string{"read"}, "", "fp", "fam-1", time.Time{})
+	pair, err := svc.IssueRotatedPair(context.Background(), "u-1", []string{"user"}, []string{"read"}, "", "fp", "fam-1", time.Time{}, time.Time{})
 	if err != nil {
 		t.Fatalf("IssueRotatedPair: %v", err)
 	}

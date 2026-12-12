@@ -53,18 +53,24 @@ func (h *AccountHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	valid, verifyErr := vaultcrypto.VerifyPassword(req.Password, user.PasswordHash, h.pepper)
-	if errors.Is(verifyErr, vaultcrypto.ErrArgon2Overloaded) {
-		WriteError(w, http.StatusServiceUnavailable, "server_busy")
-		return
-	}
-	if verifyErr != nil || !valid {
-		if h.auditLog != nil {
-			h.auditLog.Log(r.Context(), audit.LoginFailure, claims.Subject, "", middleware.ClientIP(r), // #nosec G104 -- audit is best-effort
-				r.Header.Get("User-Agent"), "", "", map[string]interface{}{"reason": "account_delete_wrong_password"})
+	// A tombstone has no password left to check: the scrub runs first, so re-issuing
+	// this request, which is how an interrupted erasure is finished, could never
+	// pass. Skipping the check gives nothing away. The account is already dead, and
+	// what remains to be done can only remove the rest of its data.
+	if !user.Deleted {
+		valid, verifyErr := vaultcrypto.VerifyPassword(req.Password, user.PasswordHash, h.pepper)
+		if errors.Is(verifyErr, vaultcrypto.ErrArgon2Overloaded) {
+			WriteError(w, http.StatusServiceUnavailable, "server_busy")
+			return
 		}
-		WriteError(w, http.StatusUnauthorized, "invalid_password")
-		return
+		if verifyErr != nil || !valid {
+			if h.auditLog != nil {
+				h.auditLog.Log(r.Context(), audit.LoginFailure, claims.Subject, "", middleware.ClientIP(r), // #nosec G104 -- audit is best-effort
+					r.Header.Get("User-Agent"), "", "", map[string]interface{}{"reason": "account_delete_wrong_password"})
+			}
+			WriteError(w, http.StatusUnauthorized, "invalid_password")
+			return
+		}
 	}
 
 	if err := h.erasure.DeleteAccount(r.Context(), claims.Subject, "self", "user_request"); err != nil {

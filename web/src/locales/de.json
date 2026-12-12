@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Nicht angegeben --",
   "identity.sexMale": "Männlich",
   "identity.sexFemale": "Weiblich",
-  "identity.sexPreferNotToSay": "Keine Angabe",
   "identity.billingAddress": "Rechnungsadresse",
   "identity.hideBilling": "Ausblenden",
   "identity.addBilling": "Rechnungsdaten hinzufügen",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Dieser Code wurde bereits verwendet. Bitte verwenden Sie einen neuen.",
   "error.password_recently_used": "Sie haben dieses Passwort kürzlich verwendet. Bitte wählen Sie ein anderes.",
   "error.no_webauthn_credentials": "Für dieses Konto sind keine Sicherheitsschlüssel registriert.",
-  "error.password_reset_required": "Dieses Konto muss sein Passwort zurücksetzen. Wir haben Ihnen einen Link per E-Mail geschickt."
+  "error.password_reset_required": "Dieses Konto muss sein Passwort zurücksetzen. Wir haben Ihnen einen Link per E-Mail geschickt.",
+
+  "login.twoFactorUnavailable": "Dieses Konto erfordert einen zweiten Faktor, aber hier kann keiner verwendet werden. Wenden Sie sich an Ihren Administrator.",
+  "login.resendFailed": "Der Code konnte nicht erneut gesendet werden. Versuchen Sie es gleich noch einmal.",
+
+  "account.title": "Konto",
+  "account.profileHeading": "Profil",
+  "account.displayName": "Anzeigename",
+  "account.profileSaved": "Ihr Profil wurde aktualisiert.",
+  "account.exportHeading": "Ihre Daten",
+  "account.exportDesc": "Laden Sie eine Kopie der über Sie gespeicherten personenbezogenen Daten als JSON-Datei herunter.",
+  "account.exportButton": "Meine Daten herunterladen",
+  "account.linkedHeading": "Verknüpfte Anmeldekonten",
+  "account.linkedEmpty": "Es sind keine Konten verknüpft.",
+  "account.unlink": "Trennen",
+  "account.unlinkConfirm": "Dieses Konto trennen? Wenn Sie sich darüber anmelden und kein Passwort haben, können Sie sich nicht mehr anmelden.",
+  "account.deleteHeading": "Konto löschen",
+  "account.deleteDesc": "Dadurch werden Ihr Konto und die damit gespeicherten Daten dauerhaft gelöscht. Dies kann nicht rückgängig gemacht werden.",
+  "account.deletePassword": "Geben Sie zur Bestätigung Ihr Passwort ein",
+  "account.deleteButton": "Mein Konto löschen",
+  "account.deleted": "Ihr Konto wurde gelöscht."
 }

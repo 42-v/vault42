@@ -247,3 +247,87 @@ func TestDataExport_Unauthenticated(t *testing.T) {
 		t.Fatalf("expected 401, got %d; body: %s", rec.Code, rec.Body.String())
 	}
 }
+
+// The access right covers everything held, and this document is what docs/PRIVACY.md
+// says answers it. GET /user/identity has returned the consent record for a while, and
+// the export built the same struct and left it out, while login_countries has a row per
+// country and appeared nowhere a data subject could see it.
+func TestDataExport_IncludesConsentProvenanceAndLoginCountries(t *testing.T) {
+	const userID = "user-123"
+	seen := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	users := &mocks.MockUserRepo{GetByIDFn: func(_ context.Context, id string) (*model.User, error) {
+		return &model.User{ID: id, Email: "a@example.com"}, nil
+	}}
+	var stored *model.IdentityProfile
+	identityRepo := &mocks.MockIdentityRepo{
+		UpsertFn: func(_ context.Context, p *model.IdentityProfile) error { stored = p; return nil },
+		GetByPseudonymFn: func(context.Context, string) (*model.IdentityProfile, error) {
+			return stored, nil
+		},
+	}
+	idSvc := service.NewIdentityService(identityRepo, make([]byte, 32), []byte("test-hmac-secret"))
+	data := &service.IdentityData{}
+	data.StampMarketingConsent(true, service.ConsentSourceProfile, "")
+	if err := idSvc.Upsert(context.Background(), userID, data); err != nil {
+		t.Fatalf("Upsert: %v", err)
+	}
+
+	h := NewDataExportHandler(users, &mocks.MockDeviceRepo{}, &mocks.MockSocialAccountRepo{}, &mocks.MockAuditRepo{},
+		idSvc, nil, nil, newTestAuditLogger())
+	h.SetLoginCountries(&mocks.MockLoginCountryRepo{
+		ListByUserFn: func(_ context.Context, id string) ([]*model.LoginCountry, error) {
+			if id != userID {
+				t.Errorf("listed countries for %q", id)
+			}
+			return []*model.LoginCountry{{CountryCode: "SK", FirstSeenAt: seen}}, nil
+		},
+	})
+
+	req := setAuthContext(httptest.NewRequest(http.MethodGet, "/user/data-export", nil), userID)
+	rec := httptest.NewRecorder()
+	h.Export(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		Identity struct {
+			MarketingConsent *struct {
+				Granted     bool   `json:"granted"`
+				Source      string `json:"source"`
+				Affirmative bool   `json:"affirmative"`
+			} `json:"marketing_consent"`
+		} `json:"identity"`
+		LoginCountries []struct {
+			CountryCode string    `json:"country_code"`
+			FirstSeenAt time.Time `json:"first_seen_at"`
+		} `json:"login_countries"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if c := got.Identity.MarketingConsent; c == nil || !c.Granted || c.Source != service.ConsentSourceProfile || !c.Affirmative {
+		t.Errorf("marketing_consent = %+v, want the provenance GET /user/identity returns", c)
+	}
+	if len(got.LoginCountries) != 1 || got.LoginCountries[0].CountryCode != "SK" || !got.LoginCountries[0].FirstSeenAt.Equal(seen) {
+		t.Errorf("login_countries = %+v, want SK first seen %s", got.LoginCountries, seen)
+	}
+}
+
+func TestDataExport_NeverOmitsLoginCountriesSilently(t *testing.T) {
+	users := &mocks.MockUserRepo{GetByIDFn: func(_ context.Context, id string) (*model.User, error) {
+		return &model.User{ID: id, Email: "a@example.com"}, nil
+	}}
+	h := NewDataExportHandler(users, &mocks.MockDeviceRepo{}, &mocks.MockSocialAccountRepo{}, &mocks.MockAuditRepo{},
+		nil, nil, nil, newTestAuditLogger())
+	h.SetLoginCountries(&mocks.MockLoginCountryRepo{
+		ListByUserFn: func(context.Context, string) ([]*model.LoginCountry, error) {
+			return nil, errors.New("db down")
+		},
+	})
+	req := setAuthContext(httptest.NewRequest(http.MethodGet, "/user/data-export", nil), "user-123")
+	rec := httptest.NewRecorder()
+	h.Export(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500: a partial export claiming to be whole is what Art. 15 forbids", rec.Code)
+	}
+}

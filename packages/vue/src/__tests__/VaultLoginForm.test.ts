@@ -12,6 +12,7 @@ const mockVerify2FAEmailOTP = vi.fn()
 const mockVerify2FAWebAuthn = vi.fn()
 const mockWebAuthnVerify = vi.fn()
 const mockResendEmailOTP = vi.fn()
+const mockCancel2FA = vi.fn()
 
 const user = ref<Record<string, unknown> | null>(null)
 const error = ref<VaultError | null>(null)
@@ -35,6 +36,8 @@ vi.mock('../composables/useAuth', () => ({
     verify2FABackupCode: mockVerify2FABackupCode,
     verify2FAEmailOTP: mockVerify2FAEmailOTP,
     verify2FAWebAuthn: mockVerify2FAWebAuthn,
+    resend2FAEmailOTP: mockResendEmailOTP,
+    cancel2FA: mockCancel2FA,
   }),
 }))
 
@@ -44,10 +47,6 @@ vi.mock('../composables/useWebAuthn', () => ({
     isLoading: webauthnLoading,
     verify: mockWebAuthnVerify,
   }),
-}))
-
-vi.mock('../plugin', () => ({
-  useVaultClient: () => ({ resendEmailOTP: mockResendEmailOTP }),
 }))
 
 type MountOptions = Parameters<typeof mount<typeof VaultLoginForm>>[1]
@@ -249,5 +248,80 @@ describe('VaultLoginForm i18n', () => {
     await nextTick()
 
     expect(wrapper.find('button[type="submit"]').text()).toBe('Anmelden')
+  })
+})
+
+describe('VaultLoginForm second factor with what the server named', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    requires2FA.value = true
+    challengeToken.value = 'challenge-1'
+    webauthnSupported.value = true
+    error.value = null
+    isLoading.value = false
+    mockResendEmailOTP.mockResolvedValue(undefined)
+  })
+
+  // Every branch of the chain demanded another factor beside the backup code, so
+  // someone holding only backup codes reached a form with nothing on it.
+  it('offers the backup code to someone who has nothing else', () => {
+    availableMethods.value = ['backup_code']
+    const wrapper = mountForm()
+    expect(wrapper.find('#vault42-backup-code').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('Back to other methods')
+  })
+
+  it('offers the backup code when the only other factor cannot run in this browser', () => {
+    availableMethods.value = ['webauthn', 'backup_code']
+    webauthnSupported.value = false
+    const wrapper = mountForm()
+    expect(wrapper.find('#vault42-backup-code').exists()).toBe(true)
+  })
+
+  it.each([
+    ['nothing was named', [] as string[], true],
+    ['the only factor cannot run in this browser', ['webauthn'], false],
+  ])('says so when %s', (_name, methods, supported) => {
+    availableMethods.value = methods
+    webauthnSupported.value = supported
+    const wrapper = mountForm()
+    expect(wrapper.find('[role="alert"]').text()).toContain('none can be used here')
+    expect(wrapper.find('input').exists()).toBe(false)
+  })
+
+  it('always has a way back to the password form', async () => {
+    availableMethods.value = []
+    const wrapper = mountForm()
+    await wrapper.find('[data-testid="vault42-2fa-cancel"]').trigger('click')
+    expect(mockCancel2FA).toHaveBeenCalledOnce()
+  })
+
+  it('goes back through the composable from a populated factor form too', async () => {
+    availableMethods.value = ['totp']
+    const wrapper = mountForm()
+    expect(wrapper.find('#vault42-totp-code').exists()).toBe(true)
+    await wrapper.find('[data-testid="vault42-2fa-cancel"]').trigger('click')
+    expect(mockCancel2FA).toHaveBeenCalledOnce()
+  })
+
+  it('says a resend failed rather than leaving the person waiting for mail', async () => {
+    availableMethods.value = ['email_otp']
+    mockResendEmailOTP.mockRejectedValue({ code: 'rate_limited', status: 429 })
+    const wrapper = mountForm()
+    await wrapper.findAll('a').find(a => a.text() === 'Resend code')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').text()).toContain('could not be sent again')
+  })
+
+  it('clears a resend failure once a resend goes through', async () => {
+    availableMethods.value = ['email_otp']
+    mockResendEmailOTP.mockRejectedValueOnce({ code: 'rate_limited', status: 429 })
+    const wrapper = mountForm()
+    const resend = () => wrapper.findAll('a').find(a => a.text() === 'Resend code')!.trigger('click')
+    await resend()
+    await flushPromises()
+    await resend()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('could not be sent again')
   })
 })

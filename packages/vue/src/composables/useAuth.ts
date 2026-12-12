@@ -25,6 +25,7 @@ const challengeToken: Ref<string | null> = ref(null)
 const availableMethods: Ref<string[]> = ref([])
 const initialized: Ref<boolean> = ref(false)
 const registrationEnabled: Ref<boolean> = ref(true)
+const oauthProviders: Ref<string[]> = ref([])
 let initPromise: Promise<void> | null = null
 let _client: VaultClient | null = null
 
@@ -61,6 +62,7 @@ async function runInit(client: VaultClient): Promise<void> {
     // init() returns and would otherwise see the default.
     const capabilities = client.getCapabilities().then(caps => {
       registrationEnabled.value = caps.registration_enabled
+      oauthProviders.value = caps.oauth_providers ?? []
     }).catch(() => { /* leave the default in place */ })
     try {
       const result = await client.refresh()
@@ -153,12 +155,15 @@ export function getAuthState() {
  * - `initialized`: true once `init()` has settled. Route guards must wait for
  *   this, not for `isAuthenticated`, which is false during startup.
  * - `registrationEnabled`: whether the server accepts new registrations.
+ * - `oauthProviders`: the social providers the server has configured, empty until
+ *   `init()` has heard from it and when it could not be asked. Offering a provider
+ *   the server does not have ends in an error page, so absent means not offered.
  * - `decodedToken`, `tokenExpiresIn`, `isTokenExpired`: computed views of the
  *   token payload. `tokenExpiresIn` is evaluated on read and does not tick on
  *   its own; a live countdown needs its own timer.
  * - `login`, `register`, `logout`, `refresh`, `init`: session actions.
  * - `verify2FA`, `verify2FABackupCode`, `verify2FAEmailOTP`,
- *   `verify2FAWebAuthn`, `cancel2FA`: second-factor completion.
+ *   `verify2FAWebAuthn`, `resend2FAEmailOTP`, `cancel2FA`: second-factor completion.
  *
  * @throws Error if called outside a component that can `inject()` the client,
  * i.e. when `createVaultPlugin` was never installed.
@@ -230,7 +235,7 @@ export function useAuth() {
         user.value = null
         requires2FA.value = true
         challengeToken.value = result.challenge_token || null
-        availableMethods.value = result.available_methods || []
+        availableMethods.value = result.mfa_methods ?? result.available_methods ?? []
         return
       }
       accessToken.value = result.access_token
@@ -363,6 +368,25 @@ export function useAuth() {
   }
 
   /**
+   * Mails another code for the challenge in progress. Only a verify arms the challenge
+   * on the client, so the first resend, the one a person actually presses, would go out
+   * anonymous if this did not. The challenge is disarmed again afterwards because
+   * nothing else is meant to travel on it, and a failure rethrows for the form to say so.
+   *
+   * @throws VaultAPIError if the server refused, for instance on a rate limit.
+   */
+  async function resend2FAEmailOTP(): Promise<void> {
+    if (challengeToken.value) {
+      client.accessToken = challengeToken.value
+    }
+    try {
+      await client.resendEmailOTP()
+    } finally {
+      client.accessToken = accessToken.value
+    }
+  }
+
+  /**
    * Explicit exit from a half-finished 2FA login. A failed verify keeps the
    * challenge token on the client so the user can retry, so abandoning the
    * screen has to drop it or it stays armed as the bearer for the rest of the
@@ -393,6 +417,7 @@ export function useAuth() {
     availableMethods,
     initialized,
     registrationEnabled,
+    oauthProviders,
     login,
     register,
     logout,
@@ -401,6 +426,7 @@ export function useAuth() {
     verify2FABackupCode,
     verify2FAEmailOTP,
     verify2FAWebAuthn,
+    resend2FAEmailOTP,
     cancel2FA,
     init,
     decodedToken,

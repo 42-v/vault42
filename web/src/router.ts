@@ -40,6 +40,12 @@ const routes = [
     meta: { title: 'Profile', requiresAuth: true },
   },
   {
+    path: '/account',
+    name: 'account',
+    component: () => import('./views/AccountView.vue'),
+    meta: { title: 'Account', requiresAuth: true },
+  },
+  {
     path: '/sessions',
     name: 'sessions',
     component: () => import('./views/SessionsView.vue'),

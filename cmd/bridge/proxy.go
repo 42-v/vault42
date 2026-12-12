@@ -313,10 +313,9 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Score the request
 	score := 0
 
-	// UA detection
-	uaScore := ScoreAutomationUA(r.UserAgent())
-	if uaScore > 0 {
-		score += uaScore
+	// UA detection, except where automation is the expected caller. See machineRoute.
+	if !machineRoute(r.URL.Path) {
+		score += ScoreAutomationUA(r.UserAgent())
 	}
 
 	// Rate tracking
@@ -336,16 +335,19 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if count > b.cfg.RateThreshold {
 				reason = "auto:rate_exceeded"
 			}
-			b.flags.Flag(ip, reason, total)
-			log.Printf("bridge: auto-flagged %s score=%d reason=%s", obfuscatedIP(ip), total, reason) // #nosec G706 -- masked network, reason is a constant
+			// A refused flag was logged by Flag. Announcing it as well would tell the
+			// operator a source is being routed to the honeypot when it is not.
+			if b.flags.Flag(ip, reason, total) {
+				log.Printf("bridge: auto-flagged %s score=%d reason=%s", obfuscatedIP(ip), total, reason) // #nosec G706 -- masked network, reason is a constant
 
-			if b.webhook != nil {
-				b.webhook.Send(map[string]interface{}{
-					"event":  "auto_flag",
-					"ip":     ip,
-					"score":  total,
-					"reason": reason,
-				})
+				if b.webhook != nil {
+					b.webhook.Send(map[string]interface{}{
+						"event":  "auto_flag",
+						"ip":     ip,
+						"score":  total,
+						"reason": reason,
+					})
+				}
 			}
 
 			b.setProxyHeaders(r, ip)
@@ -403,17 +405,18 @@ func (b *Bridge) inspectLoginResponse(resp *http.Response) error {
 		failScore := count * 20
 		total := b.scores.Add(ip, failScore)
 		if total >= b.cfg.FlagThreshold {
-			b.flags.Flag(ip, "auto:login_failures", total)
-			log.Printf("bridge: auto-flagged %s login_failures=%d score=%d", obfuscatedIP(ip), count, total) // #nosec G706 -- masked network, never a full address
+			if b.flags.Flag(ip, "auto:login_failures", total) {
+				log.Printf("bridge: auto-flagged %s login_failures=%d score=%d", obfuscatedIP(ip), count, total) // #nosec G706 -- masked network, never a full address
 
-			if b.webhook != nil {
-				b.webhook.Send(map[string]interface{}{
-					"event":         "auto_flag",
-					"ip":            ip,
-					"score":         total,
-					"reason":        "login_failures",
-					"failure_count": count,
-				})
+				if b.webhook != nil {
+					b.webhook.Send(map[string]interface{}{
+						"event":         "auto_flag",
+						"ip":            ip,
+						"score":         total,
+						"reason":        "login_failures",
+						"failure_count": count,
+					})
+				}
 			}
 		}
 	}
@@ -432,13 +435,12 @@ func (b *Bridge) inspectLoginResponse(resp *http.Response) error {
 // default rate threshold with no decoy path at all.
 //
 // The signature is all three fetch-metadata headers agreeing that this is a
-// cross-site subresource the page pulled in: Sec-Fetch-Site: cross-site,
-// Sec-Fetch-Mode: no-cors, and a Sec-Fetch-Dest that is a subresource rather
-// than a document. Fetch metadata is set by the browser and cannot be
-// overridden by the page, so a coerced <img> or <script> lands here while a
-// cross-site NAVIGATION — which the visitor sees, and which a scanner following
-// links produces — still flags, as does any client that sends no fetch metadata
-// at all.
+// request the page made it send: another site or a sibling subdomain, for a
+// subresource, a fetch, a beacon or a frame rather than a document. Fetch metadata
+// is set by the browser and cannot be overridden by the page, so a coerced <img>,
+// <script>, fetch() or <iframe> lands here while a top-level NAVIGATION, which the
+// visitor sees and which a scanner following links produces, still flags, as does
+// any client that sends no fetch metadata at all.
 //
 // A caller sending these three headers by hand evades flagging. That is the
 // trade, and it is the right way round: what it costs is deception coverage,
@@ -447,18 +449,45 @@ func (b *Bridge) inspectLoginResponse(resp *http.Response) error {
 // What it buys is that an attacker can no longer aim the honeypot at people who
 // have never visited this service.
 func coercedSubresource(r *http.Request) bool {
-	if !strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
-		return false
-	}
-	if !strings.EqualFold(r.Header.Get("Sec-Fetch-Mode"), "no-cors") {
-		return false
-	}
-	switch strings.ToLower(r.Header.Get("Sec-Fetch-Dest")) {
-	case "image", "script", "style", "font", "audio", "video", "track", "manifest", "object", "embed":
-		return true
+	switch strings.ToLower(r.Header.Get("Sec-Fetch-Site")) {
+	case "cross-site", "same-site":
 	default:
 		return false
 	}
+	dest := strings.ToLower(r.Header.Get("Sec-Fetch-Dest"))
+	switch strings.ToLower(r.Header.Get("Sec-Fetch-Mode")) {
+	case "no-cors", "cors":
+		switch dest {
+		case "empty", "image", "script", "style", "font", "audio", "video", "track", "manifest", "object", "embed":
+			return true
+		}
+	case "navigate":
+		// A frame loads without the visitor doing anything. Top-level navigation is
+		// the case that stays flagged: dest is "document", the visitor sees the page,
+		// and it is what a scanner following links produces.
+		switch dest {
+		case "iframe", "frame", "object", "embed":
+			return true
+		}
+	}
+	return false
+}
+
+// machineRoute reports whether a path is one a backend calls rather than a person.
+//
+// These are where the default User-Agents of Go, Python and Java belong. Scoring
+// them as automation meant a relying party's backend, fetching keys through the
+// bridge, was served the honeypot's JWKS on its fourth request and for a day after:
+// it would reject real tokens and accept honeypot-signed ones. Only the guess from
+// the User-Agent is skipped. Rate is still measured on these routes, and a decoy
+// or a login failure still flags whoever it came from.
+func machineRoute(path string) bool {
+	switch path {
+	case "/.well-known/jwks.json", "/.well-known/openid-configuration", "/client/token", "/mint", "/kms/unwrap":
+		return true
+	}
+	const documents = "/service/documents/"
+	return len(path) > len(documents) && strings.HasPrefix(path, documents) && !strings.Contains(path, "..")
 }
 
 // obfuscatedIP renders a client address for a log line: IPv4 keeps its /24,

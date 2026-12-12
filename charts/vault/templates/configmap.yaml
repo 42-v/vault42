@@ -98,7 +98,7 @@ data:
   VAULT_LOGO_URL: {{ .Values.branding.logoURL | quote }}
   {{- end }}
   VAULT_PRIMARY_COLOR: {{ .Values.branding.primaryColor | quote }}
-  DB_HOST: {{ .Values.database.host | quote }}
+  DB_HOST: {{ include "vault.dbHost" . | quote }}
   DB_PORT: {{ .Values.database.port | quote }}
   DB_NAME: {{ .Values.database.name | quote }}
   DB_SSLMODE: {{ .Values.database.sslmode | quote }}
@@ -113,7 +113,7 @@ data:
   DB_LOCK_TIMEOUT: {{ .Values.database.lockTimeout | quote }}
   VAULT_RATE_LIMIT_ENABLED: {{ .Values.rateLimitEnabled | quote }}
   CACHE_BACKEND: {{ .Values.cache.backend | quote }}
-  REDIS_ADDR: {{ .Values.redis.addr | quote }}
+  REDIS_ADDR: {{ include "vault.redisAddr" . | quote }}
   {{- if and .Values.redis.enabled .Values.redis.tls.enabled }}
   {{- fail "redis.enabled and redis.tls.enabled are both true. The Redis this chart deploys serves plaintext, and its liveness and readiness probes run a bare `redis-cli ping`, which a TLS-only server refuses -- so that pod would CrashLoopBackOff and the vault could not dial it either. The bundled instance is for development; the production topology is an operator-supplied Redis. Point redis.addr at one that terminates TLS and leave redis.enabled false." }}
   {{- end }}

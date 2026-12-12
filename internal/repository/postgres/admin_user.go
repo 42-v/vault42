@@ -175,9 +175,12 @@ func (r *AdminUserRepo) UpdateLastLogin(ctx context.Context, id string) error {
 
 // Revoke deletes an admin user and their sessions (cascaded by FK).
 func (r *AdminUserRepo) Revoke(ctx context.Context, id string) error {
-	_, err := r.db.Pool.Exec(ctx, `DELETE FROM auth.admin_users WHERE id=$1`, id)
+	tag, err := r.db.Pool.Exec(ctx, `DELETE FROM auth.admin_users WHERE id=$1`, id)
 	if err != nil {
 		return fmt.Errorf("revoke admin user: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return repository.ErrAdminNotFound
 	}
 	return nil
 }

@@ -45,6 +45,12 @@ type Collector struct {
 	// traffic. There is no scrape-side way back out of that sum.
 	refreshReplays atomic.Int64
 
+	// refreshFamilyRevokeFailures counts refresh-token families a refused
+	// rotation set out to revoke and could not. The refusal stands either way;
+	// what this measures is families that stayed live after the service decided
+	// they should die, which an ignored error used to make invisible.
+	refreshFamilyRevokeFailures atomic.Int64
+
 	// Mint counters are kept apart from the token counters above on purpose: a
 	// minted token asserts a subject vault42 never authenticated, so folding it
 	// into vault_tokens_issued_total would hide the one number an operator most
@@ -185,6 +191,12 @@ func (c *Collector) RecordTokenRefreshed() { c.tokensRefreshed.Add(1) }
 // monitoring can page on without parsing the audit log.
 func (c *Collector) RecordRefreshTokenReplayed() { c.refreshReplays.Add(1) }
 
+// RecordRefreshFamilyRevokeFailed counts a refresh-token family that a refused
+// rotation (replay, fingerprint anomaly, account state, session lifetime or
+// inactivity) tried to revoke and the store did not. Each one is a family that
+// stays live after the service decided it should not.
+func (c *Collector) RecordRefreshFamilyRevokeFailed() { c.refreshFamilyRevokeFailures.Add(1) }
+
 // RecordMintIssued counts a token signed for a caller-asserted subject.
 func (c *Collector) RecordMintIssued() { c.mintIssued.Add(1) }
 
@@ -288,5 +300,9 @@ func (c *Collector) Handler() http.HandlerFunc {
 		fmt.Fprintf(w, "# HELP vault_refresh_token_replays_total Refresh tokens presented after they were already spent. Each one burned a rotation family, and any non-zero rate is a session credential in more than one pair of hands.\n")
 		fmt.Fprintf(w, "# TYPE vault_refresh_token_replays_total counter\n")
 		fmt.Fprintf(w, "vault_refresh_token_replays_total %d\n", c.refreshReplays.Load())
+
+		fmt.Fprintf(w, "# HELP vault_refresh_family_revoke_failures_total Refresh-token families a refused rotation tried to revoke and the store did not. The request was still refused; each one is a family that stayed live.\n")
+		fmt.Fprintf(w, "# TYPE vault_refresh_family_revoke_failures_total counter\n")
+		fmt.Fprintf(w, "vault_refresh_family_revoke_failures_total %d\n", c.refreshFamilyRevokeFailures.Load())
 	}
 }

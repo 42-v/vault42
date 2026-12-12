@@ -25,7 +25,7 @@
     {
       "rule": "G101",
       "file": "cmd/admin-gateway/main_test.go",
-      "line_text": "1167: }, 1168: { 1169: name: \"the postgresql scheme is matched too\", 1170: in: \"cannot parse `postgresql://vault_admin:hunter2@db:5432/vault`: bad port\", 1171: secret: \"hunter2\", 1172: }, 1173: }",
+      "line_text": "1049: }, 1050: { 1051: name: \"the postgresql scheme is matched too\", 1052: in: \"cannot parse `postgresql://vault_admin:hunter2@db:5432/vault`: bad port\", 1053: secret: \"hunter2\", 1054: }, 1055: }",
       "count": 1
     },
     {
@@ -139,7 +139,7 @@
     {
       "rule": "G101",
       "file": "internal/handler/argon2_backpressure_test.go",
-      "line_text": "268: call: func(rec *httptest.ResponseRecorder) { 269: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 270: \"token\": \"a-live-reset-token\", \"password\": \"a brand new passphrase\", 271: })) 272: resetHandler.ResetConfirm(rec, req)",
+      "line_text": "276: call: func(rec *httptest.ResponseRecorder) { 277: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 278: \"token\": \"a-live-reset-token\", \"password\": \"a brand new passphrase\", 279: })) 280: resetHandler.ResetConfirm(rec, req)",
       "count": 1
     },
     {
@@ -187,19 +187,37 @@
     {
       "rule": "G101",
       "file": "internal/handler/password_breach_test.go",
-      "line_text": "126: 127: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 128: \"token\": \"a-live-reset-token\", \"password\": breached, 129: })) 130: rec := httptest.NewRecorder()",
+      "line_text": "127: 128: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 129: \"token\": \"a-live-reset-token\", \"password\": breached, 130: })) 131: rec := httptest.NewRecorder()",
       "count": 1
     },
     {
       "rule": "G101",
       "file": "internal/handler/password_breach_test.go",
-      "line_text": "203: 204: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 205: \"token\": \"a-live-reset-token\", \"password\": \"a perfectly fine new passphrase\", 206: })) 207: rec := httptest.NewRecorder()",
+      "line_text": "205: 206: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 207: \"token\": \"a-live-reset-token\", \"password\": \"a perfectly fine new passphrase\", 208: })) 209: rec := httptest.NewRecorder()",
       "count": 1
     },
     {
       "rule": "G101",
       "file": "internal/handler/password_claim_test.go",
       "line_text": "const token = \"reset-token-value\"",
+      "count": 1
+    },
+    {
+      "rule": "G101",
+      "file": "internal/handler/password_history_read_test.go",
+      "line_text": "72: 73: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 74: \"token\": \"a-live-reset-token\", \"password\": \"a passphrase whose history was never read\", 75: })) 76: rec := httptest.NewRecorder()",
+      "count": 1
+    },
+    {
+      "rule": "G101",
+      "file": "internal/handler/password_reset_token_test.go",
+      "line_text": "182: ) 183: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 184: \"token\": \"a-live-reset-token\", \"password\": \"a passphrase for the looked-up account\", 185: })) 186: rec := httptest.NewRecorder()",
+      "count": 1
+    },
+    {
+      "rule": "G101",
+      "file": "internal/handler/password_reset_token_test.go",
+      "line_text": "32: t.Helper() 33: f := &resetTokenFixture{ 34: cache: cache.NewMemoryCache(), 35: token: \"a-live-reset-token\", 36: userID: \"user-reset-token\", 37: } 38: t.Cleanup(func() { _ = f.cache.Close() })",
       "count": 1
     },
     {
@@ -283,19 +301,19 @@
     {
       "rule": "G101",
       "file": "tests/compliance/gdpr_erasure_test.go",
-      "line_text": "187: now := time.Now().UTC().Truncate(time.Microsecond) 188: user := &model.User{ 189: ID: userID, 190: Email: email, 191: EmailVerified: true, 192: PasswordHash: \"$argon2id$v=19$m=47104,t=1,p=1$dGVzdHNhbHQ$testhash\", 193: DisplayName: displayName, 194: Locale: \"en\", 195: Roles: []string{\"user\"}, 196: CreatedAt: now, 197: UpdatedAt: now, 198: } 199: if err := users.Create(ctx, user); err != nil {",
+      "line_text": "191: now := time.Now().UTC().Truncate(time.Microsecond) 192: user := &model.User{ 193: ID: userID, 194: Email: email, 195: EmailVerified: true, 196: PasswordHash: \"$argon2id$v=19$m=47104,t=1,p=1$dGVzdHNhbHQ$testhash\", 197: DisplayName: displayName, 198: Locale: \"en\", 199: Roles: []string{\"user\"}, 200: CreatedAt: now, 201: UpdatedAt: now, 202: } 203: if err := users.Create(ctx, user); err != nil {",
       "count": 1
     },
     {
       "rule": "G101",
       "file": "tests/compliance/gdpr_erasure_test.go",
-      "line_text": "243: id, _ := vaultcrypto.RandomUUID() 244: if err := pwHistory.Create(ctx, &model.PasswordHistory{ 245: ID: id, UserID: userID, PasswordHash: \"$argon2id$old-hash\", CreatedAt: now, 246: }); err != nil { 247: t.Fatalf(\"seed password history %d: %v\", i, err)",
+      "line_text": "247: id, _ := vaultcrypto.RandomUUID() 248: if err := pwHistory.Create(ctx, &model.PasswordHistory{ 249: ID: id, UserID: userID, PasswordHash: \"$argon2id$old-hash\", CreatedAt: now, 250: }); err != nil { 251: t.Fatalf(\"seed password history %d: %v\", i, err)",
       "count": 1
     },
     {
       "rule": "G101",
       "file": "tests/compliance/gdpr_erasure_test.go",
-      "line_text": "250: totpID, _ := vaultcrypto.RandomUUID() 251: if err := totp.Create(ctx, &model.TOTPSecret{ 252: ID: totpID, UserID: userID, SecretEnc: \"enc:totp-secret\", CreatedAt: now, 253: }); err != nil { 254: t.Fatalf(\"seed totp secret: %v\", err)",
+      "line_text": "254: totpID, _ := vaultcrypto.RandomUUID() 255: if err := totp.Create(ctx, &model.TOTPSecret{ 256: ID: totpID, UserID: userID, SecretEnc: \"enc:totp-secret\", CreatedAt: now, 257: }); err != nil { 258: t.Fatalf(\"seed totp secret: %v\", err)",
       "count": 1
     },
     {
@@ -331,7 +349,7 @@
     {
       "rule": "G101",
       "file": "tests/integration/postgres_admin_role_privileges_test.go",
-      "line_text": "144: } 145: if err := postgres.NewPasswordHistoryRepo(seed).Create(ctx, &model.PasswordHistory{ 146: ID: randomID(), UserID: user.ID, PasswordHash: \"$argon2id$h\", CreatedAt: now, 147: }); err != nil { 148: t.Fatalf(\"seed password history: %v\", err)",
+      "line_text": "145: } 146: if err := postgres.NewPasswordHistoryRepo(seed).Create(ctx, &model.PasswordHistory{ 147: ID: randomID(), UserID: user.ID, PasswordHash: \"$argon2id$h\", CreatedAt: now, 148: }); err != nil { 149: t.Fatalf(\"seed password history: %v\", err)",
       "count": 1
     },
     {
@@ -409,7 +427,7 @@
     {
       "rule": "G101",
       "file": "tests/integration/postgres_role_privileges_test.go",
-      "line_text": "279: } 280: if err := pwHistory.Create(ctx, &model.PasswordHistory{ 281: ID: randomID(), UserID: user.ID, PasswordHash: \"$argon2id$h\", CreatedAt: now, 282: }); err != nil { 283: t.Fatalf(\"create password history: %v\", err)",
+      "line_text": "312: } 313: if err := pwHistory.Create(ctx, &model.PasswordHistory{ 314: ID: randomID(), UserID: user.ID, PasswordHash: \"$argon2id$h\", CreatedAt: now, 315: }); err != nil { 316: t.Fatalf(\"create password history: %v\", err)",
       "count": 1
     },
     {
@@ -421,13 +439,13 @@
     {
       "rule": "G101",
       "file": "tests/unit/handler_password_test.go",
-      "line_text": "327: 328: body := jsonBody(t, map[string]string{ 329: \"current_password\": currentPassword, 330: \"new_password\": \"a-brand-new-secure-password\", 331: }) 332: req := httptest.NewRequest(http.MethodPost, \"/user/password\", body)",
+      "line_text": "339: 340: body := jsonBody(t, map[string]string{ 341: \"current_password\": currentPassword, 342: \"new_password\": \"a-brand-new-secure-password\", 343: }) 344: req := httptest.NewRequest(http.MethodPost, \"/user/password\", body)",
       "count": 1
     },
     {
       "rule": "G101",
       "file": "tests/unit/handler_password_test.go",
-      "line_text": "370: 371: body := jsonBody(t, map[string]string{ 372: \"current_password\": \"wrong-password-not-correct\", 373: \"new_password\": \"a-brand-new-secure-password\", 374: }) 375: req := httptest.NewRequest(http.MethodPost, \"/user/password\", body)",
+      "line_text": "382: 383: body := jsonBody(t, map[string]string{ 384: \"current_password\": \"wrong-password-not-correct\", 385: \"new_password\": \"a-brand-new-secure-password\", 386: }) 387: req := httptest.NewRequest(http.MethodPost, \"/user/password\", body)",
       "count": 1
     },
     {
@@ -717,8 +735,20 @@
       "file": "tests/integration/migrate_test.go",
       "line_text": "if err := os.WriteFile(filepath.Join(tmpDir, \"001_initial_schema.sql\"), []byte(cleanedSQL), 0o644); err != nil {",
       "count": 2
+    },
+    {
+      "rule": "G703",
+      "file": "tests/spec/local_ci_at_tag_test.go",
+      "line_text": "if err := os.WriteFile(filepath.Join(repo, \"scripts\", \"local-ci.sh\"), script, 0o700); err != nil { // #nosec G306 -- the script has to be executable",
+      "count": 1
+    },
+    {
+      "rule": "G703",
+      "file": "tests/spec/release_drift_test.go",
+      "line_text": "if err := os.WriteFile(script, src, 0o700); err != nil { // #nosec G306 -- the script has to be executable",
+      "count": 1
     }
   ],
-  "lines": 116,
-  "total": 129
+  "lines": 121,
+  "total": 134
 }

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref, onMounted, watch, useTemplateRef } from 'vue'
-import { use2FA, useWebAuthn, useConfirm, VaultAuthGuard, useT } from '@vault42/vue'
+import { ref, onMounted, watch } from 'vue'
+import { use2FA, useWebAuthn, VaultAuthGuard, useT } from '@vault42/vue'
 import { qrDataUrl as renderQR } from '../qr'
 import { friendlyError } from '../errorMessages'
-import { useModalFocus } from '../composables/useModalFocus'
+import { useConfirmGate } from '../composables/useConfirmGate'
+import ConfirmPasswordDialog from '../components/ConfirmPasswordDialog.vue'
 
 const { totpSetup, backupCodes, mfaStatus, isLoading, error, isVerified, setupTOTP, verifyTOTP, disableTOTP, generateBackupCodes, fetchMFAStatus } = use2FA()
 const {
@@ -15,7 +16,15 @@ const {
   listCredentials,
   deleteCredential,
 } = useWebAuthn()
-const { isConfirmed, isLoading: confirmLoading, error: confirmError, confirm } = useConfirm()
+const {
+  isOpen: showConfirmDialog,
+  password: confirmPassword,
+  isLoading: confirmLoading,
+  error: confirmError,
+  withConfirmation,
+  submit: handleConfirm,
+  cancel: cancelConfirm,
+} = useConfirmGate()
 const { t } = useT()
 
 const code = ref('')
@@ -23,9 +32,6 @@ const codesCopied = ref(false)
 const copyFailed = ref(false)
 const backupCodesRef = ref<HTMLElement | null>(null)
 const qrDataUrl = ref('')
-const confirmPassword = ref('')
-const showConfirmDialog = ref(false)
-const pendingAction = ref<(() => Promise<void>) | null>(null)
 
 // Security key management
 const credentialLoading = ref(false)
@@ -65,36 +71,6 @@ onMounted(async () => {
 async function loadCredentials() {
   await listCredentials()
 }
-
-// Wraps a sensitive action with confirmation check
-async function withConfirmation(action: () => Promise<void>) {
-  if (isConfirmed()) {
-    await action()
-    return
-  }
-  pendingAction.value = action
-  confirmPassword.value = ''
-  showConfirmDialog.value = true
-}
-
-async function handleConfirm() {
-  if (!confirmPassword.value) return
-  const ok = await confirm(confirmPassword.value)
-  if (ok && pendingAction.value) {
-    showConfirmDialog.value = false
-    await pendingAction.value()
-    pendingAction.value = null
-  }
-}
-
-function cancelConfirm() {
-  showConfirmDialog.value = false
-  pendingAction.value = null
-  confirmPassword.value = ''
-}
-
-const dialogRef = useTemplateRef('dialog')
-useModalFocus(showConfirmDialog, cancelConfirm, dialogRef)
 
 async function handleVerify() {
   if (code.value.length !== 6) return
@@ -195,44 +171,14 @@ async function copyBackupCodes() {
 
         <div v-if="error" class="vault42-alert-error" role="alert">{{ friendlyError(error.code) }}</div>
 
-        <!-- Confirmation Dialog -->
-        <Teleport to="body">
-          <div v-if="showConfirmDialog" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
-            <div ref="dialog" class="vault42-card w-full max-w-sm space-y-4" role="dialog" aria-modal="true" aria-labelledby="confirm-dialog-title">
-              <h3 id="confirm-dialog-title" class="text-lg font-semibold">{{ t('twoFactor.confirmPassword') }}</h3>
-              <p class="text-sm text-vault42-muted">
-                {{ t('twoFactor.confirmPasswordDesc') }}
-              </p>
-              <div v-if="confirmError" class="vault42-alert-error text-sm" role="alert">
-                {{ friendlyError(confirmError.code) }}
-              </div>
-              <div>
-                <label for="confirm-password" class="vault42-label">{{ t('twoFactor.enterPassword') }}</label>
-                <input
-                  id="confirm-password"
-                  v-model="confirmPassword"
-                  type="password"
-                  autocomplete="current-password"
-                  :aria-invalid="confirmError ? 'true' : undefined"
-                  :placeholder="t('twoFactor.enterPassword')"
-                  class="vault42-input w-full"
-                  @keyup.enter="handleConfirm"
-                />
-              </div>
-              <div class="flex gap-3 justify-end">
-                <button class="vault42-btn-outline vault42-btn-sm" @click="cancelConfirm">{{ t('common.cancel') }}</button>
-                <button
-                  :disabled="confirmLoading || !confirmPassword"
-                  class="vault42-btn vault42-btn-sm"
-                  @click="handleConfirm"
-                >
-                  <span v-if="confirmLoading" class="vault42-spinner mr-2"></span>
-                  {{ confirmLoading ? t('twoFactor.verifying') : t('common.confirm') }}
-                </button>
-              </div>
-            </div>
-          </div>
-        </Teleport>
+        <ConfirmPasswordDialog
+          v-model:password="confirmPassword"
+          :open="showConfirmDialog"
+          :loading="confirmLoading"
+          :error="confirmError"
+          @confirm="handleConfirm"
+          @cancel="cancelConfirm"
+        />
 
         <!-- Security Keys (WebAuthn) -->
         <div class="vault42-card">

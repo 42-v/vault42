@@ -2,6 +2,7 @@ package attack
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -141,16 +142,15 @@ func TestAtk_AdminLockDoesNotStopRefresh(t *testing.T) {
 // second refresh with the token minted by the first still succeeds, so the lock
 // buys the operator nothing at all.
 //
-// It encodes the same secure expectation (a locked account cannot refresh) and
-// FAILS today for the same reason as the test above; it is kept separate because
-// it demonstrates persistence rather than the single-shot bypass.
+// It encodes the same secure expectation (a locked account cannot refresh), and is kept
+// separate from the test above because it shows the chain being cut mid-rotation.
 func TestAtk_LockedAccountRefreshChainSurvives(t *testing.T) {
 	svc, d := atkAuthTokService(t)
 
 	const userID = "victim-2"
-	lockedUntil := time.Now().Add(72 * time.Hour)
+	var lockedUntil *time.Time
 	d.users.GetByIDFn = func(_ context.Context, id string) (*model.User, error) {
-		return &model.User{ID: id, Roles: []string{"user"}, LockedUntil: &lockedUntil}, nil
+		return &model.User{ID: id, Roles: []string{"user"}, LockedUntil: lockedUntil}, nil
 	}
 
 	// The store hands back a fresh live row for whatever hash is presented,
@@ -163,15 +163,28 @@ func TestAtk_LockedAccountRefreshChainSurvives(t *testing.T) {
 			ExpiresAt: time.Now().Add(24 * time.Hour),
 		}, nil
 	}
+	revoked := ""
+	d.tokens.RevokeFamilyFn = func(_ context.Context, family string) error {
+		revoked = family
+		return nil
+	}
 
+	// Before the lock the chain has to work, or a Refresh that refuses everything passes.
 	first, err := svc.Refresh(context.Background(), "held-1", "9.9.9.9", "UA", vaultcrypto.FingerprintInput{})
 	if err != nil {
-		// Secure behavior reached the finish line: nothing to prove here.
-		return
+		t.Fatalf("an unlocked account could not rotate: %v", err)
 	}
-	// Rotate again with the token the locked account just minted.
-	if _, err := svc.Refresh(context.Background(), first.RefreshToken, "9.9.9.9", "UA", vaultcrypto.FingerprintInput{}); err == nil {
-		t.Fatalf("SECURITY: a locked account rotated its refresh family twice in a row; " +
-			"admin lock provides no containment of an active session")
+
+	until := time.Now().Add(72 * time.Hour)
+	lockedUntil = &until
+
+	// Rotate again with the token minted just before the lock landed.
+	_, err = svc.Refresh(context.Background(), first.RefreshToken, "9.9.9.9", "UA", vaultcrypto.FingerprintInput{})
+	if !errors.Is(err, service.ErrAccountLocked) {
+		t.Fatalf("SECURITY: rotating after the lock returned %v, want ErrAccountLocked; "+
+			"admin lock provides no containment of an active session", err)
+	}
+	if revoked != "fam-2" {
+		t.Errorf("the family was not revoked, so it comes back when the lock expires (revoked %q)", revoked)
 	}
 }

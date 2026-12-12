@@ -54,7 +54,7 @@ func TestARotatedPairKeepsTheBinding(t *testing.T) {
 	svc, key := newTestTokenService(t)
 	ctx := dpop.WithThumbprint(context.Background(), testJKT)
 
-	pair, err := svc.IssueRotatedPair(ctx, "user-1", []string{"user"}, []string{"read"}, "", "fp", "family-1", time.Now())
+	pair, err := svc.IssueRotatedPair(ctx, "user-1", []string{"user"}, []string{"read"}, "", "fp", "family-1", time.Now(), time.Time{})
 	if err != nil {
 		t.Fatalf("IssueRotatedPair: %v", err)
 	}

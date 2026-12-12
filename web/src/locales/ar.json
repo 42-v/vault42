@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- غير محدد --",
   "identity.sexMale": "ذكر",
   "identity.sexFemale": "أنثى",
-  "identity.sexPreferNotToSay": "أفضّل عدم الإفصاح",
   "identity.billingAddress": "عنوان الفوترة",
   "identity.hideBilling": "إخفاء",
   "identity.addBilling": "إضافة معلومات الفوترة",
@@ -357,5 +356,25 @@
   "error.code_already_used": "تم استخدام هذا الرمز بالفعل. يرجى استخدام رمز جديد.",
   "error.password_recently_used": "لقد استخدمت كلمة المرور هذه مؤخراً. يرجى اختيار كلمة مرور مختلفة.",
   "error.no_webauthn_credentials": "لا توجد مفاتيح أمان مسجّلة على هذا الحساب.",
-  "error.password_reset_required": "يجب إعادة تعيين كلمة مرور هذا الحساب. لقد أرسلنا إليك رابط إعادة التعيين بالبريد الإلكتروني."
+  "error.password_reset_required": "يجب إعادة تعيين كلمة مرور هذا الحساب. لقد أرسلنا إليك رابط إعادة التعيين بالبريد الإلكتروني.",
+
+  "login.twoFactorUnavailable": "يتطلب هذا الحساب عاملًا ثانيًا، لكن لا يمكن استخدام أي عامل هنا. تواصل مع المسؤول.",
+  "login.resendFailed": "تعذّر إرسال الرمز مرة أخرى. حاول مجددًا بعد قليل.",
+
+  "account.title": "الحساب",
+  "account.profileHeading": "الملف الشخصي",
+  "account.displayName": "الاسم المعروض",
+  "account.profileSaved": "تم تحديث ملفك الشخصي.",
+  "account.exportHeading": "بياناتك",
+  "account.exportDesc": "نزّل نسخة من البيانات الشخصية المحفوظة عنك بصيغة JSON.",
+  "account.exportButton": "تنزيل بياناتي",
+  "account.linkedHeading": "حسابات تسجيل الدخول المرتبطة",
+  "account.linkedEmpty": "لا توجد حسابات مرتبطة.",
+  "account.unlink": "إلغاء الربط",
+  "account.unlinkConfirm": "هل تريد إلغاء ربط هذا الحساب؟ إذا كان هو وسيلتك لتسجيل الدخول وليست لديك كلمة مرور، فلن تتمكن من تسجيل الدخول مرة أخرى.",
+  "account.deleteHeading": "حذف الحساب",
+  "account.deleteDesc": "يؤدي هذا إلى مسح حسابك والبيانات المخزنة معه نهائيًا. لا يمكن التراجع عن ذلك.",
+  "account.deletePassword": "أدخل كلمة المرور للتأكيد",
+  "account.deleteButton": "حذف حسابي",
+  "account.deleted": "تم حذف حسابك."
 }

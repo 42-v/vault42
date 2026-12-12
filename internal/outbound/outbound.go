@@ -124,20 +124,21 @@ func (p *Policy) CheckDerived(issuer, field, endpoint string) error {
 	if err != nil {
 		return fmt.Errorf("%s %q: %w", field, endpoint, err)
 	}
-	if isLoopbackHost(host) {
-		// Not a network destination: there is no segment for anyone to sit on,
-		// and nothing reachable that this process could not reach directly.
-		// internal/oauth2's scheme check makes the same exception for the same
-		// reason, and the two have to agree or a developer's own issuer stops
-		// working on one of them.
-		return nil
-	}
 	if p.allows(host) {
 		return nil
 	}
 	issuerHost, err := hostOf(issuer)
 	if err != nil {
 		return fmt.Errorf("%s %q: issuer %q: %w", field, endpoint, issuer, err)
+	}
+	if isLoopbackHost(host) && isLoopbackHost(issuerHost) {
+		// A developer's own issuer naming its own endpoints: not a network
+		// destination, so no segment for anyone to sit on. internal/oauth2's scheme
+		// check makes the same exception, and the two have to agree or that issuer
+		// stops working on one of them. Only for a loopback issuer, though. A remote
+		// provider's document naming this machine is the provider aiming a request
+		// at whatever listens here, and that is what this check exists to refuse.
+		return nil
 	}
 	if underDomain(host, issuerHost) {
 		return nil

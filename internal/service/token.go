@@ -283,12 +283,16 @@ func (s *TokenService) IssueTokenPairWithAuth(ctx context.Context, userID string
 //
 // ctx sender-constrains the rotated access token exactly as it does a fresh one:
 // a refresh presented with a DPoP proof yields a token bound to that same key.
-func (s *TokenService) IssueRotatedPair(ctx context.Context, userID string, roles, scopes []string, clientID, fingerprint, familyID string, familyOrigin time.Time) (*TokenPair, error) {
-	// A rotation cannot re-run the authentication, so it carries auth_time from
-	// the family origin — which is the instant the user authenticated — and
-	// omits acr and amr rather than restating factors it did not observe.
+//
+// familyAuthTime is the authentication instant the family was opened with when
+// it is earlier than the family's birth (a federated login, dated by the
+// identity provider), and the zero time otherwise.
+func (s *TokenService) IssueRotatedPair(ctx context.Context, userID string, roles, scopes []string, clientID, fingerprint, familyID string, familyOrigin, familyAuthTime time.Time) (*TokenPair, error) {
+	// A rotation cannot re-run the authentication, so it carries auth_time
+	// forward from the family and omits acr and amr rather than restating
+	// factors it did not observe.
 	pair, err := s.IssueTokenPairWithAuth(ctx, userID, roles, scopes, clientID, fingerprint, familyID, false,
-		AuthContext{AuthTime: familyOrigin})
+		AuthContext{AuthTime: rotatedAuthTime(familyOrigin, familyAuthTime)})
 	if err != nil {
 		return nil, err
 	}
@@ -299,6 +303,24 @@ func (s *TokenService) IssueRotatedPair(ctx context.Context, userID string, role
 	// two yields the earlier of the two deadlines.
 	pair.RefreshExpAt = clampExpiry(pair.RefreshExpAt, sessionDeadline(familyOrigin, s.MaxSessionLifetime()))
 	return pair, nil
+}
+
+// rotatedAuthTime is the auth_time a rotation states: the earlier of the
+// family's origin and the authentication instant it was opened with, ignoring
+// whichever is unknown (zero).
+//
+// For a password, passkey or MFA login the origin is the authentication instant.
+// A federated login is the exception: the identity provider authenticated the
+// user, possibly hours before the callback that opened the family, and the login
+// token already says so. Restating the origin moved auth_time forward to the
+// callback, so a relying party's max_age check accepted a staler login than it
+// allows. The earlier of the two also keeps a provider that asserted an instant
+// after the callback from making a rotation look fresher than its own session.
+func rotatedAuthTime(familyOrigin, familyAuthTime time.Time) time.Time {
+	if familyAuthTime.IsZero() || (!familyOrigin.IsZero() && familyOrigin.Before(familyAuthTime)) {
+		return familyOrigin
+	}
+	return familyAuthTime
 }
 
 // IssueChallengeToken creates a short-lived JWT for 2FA challenge.

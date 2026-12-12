@@ -84,7 +84,13 @@ func (ah *AdminHandler) flagIP(w http.ResponseWriter, r *http.Request) {
 		req.Reason = "manual flag"
 	}
 
-	ah.flags.Flag(ip, req.Reason, 100)
+	// An operator told "created" believes the source is being routed to the honeypot.
+	if !ah.flags.Flag(ip, req.Reason, 100) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode(map[string]string{"error": "flag_table_full"}) // #nosec G104 -- HTTP response encoding best-effort
+		return
+	}
 	log.Printf("bridge: admin flagged %s reason=%q", obfuscatedIP(ip), req.Reason)
 
 	w.Header().Set("Content-Type", "application/json")

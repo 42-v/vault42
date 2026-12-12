@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	vjwt "github.com/42-v/vault42/internal/jwt"
@@ -276,6 +277,9 @@ func TestVerifyIDToken_EmptyToken(t *testing.T) {
 	}
 }
 
+// Each of these points verification at key material the token's author chose. The tokens
+// are signed by the key the issuer really publishes, so nothing but the header can be what
+// refuses them, and one refused for the signature would pass for one refused for this.
 func TestVerifyIDToken_EmbeddedKeyHeaderRejected(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -283,14 +287,37 @@ func TestVerifyIDToken_EmbeddedKeyHeaderRejected(t *testing.T) {
 	}
 	srv := idTokenIssuer(t, &key.PublicKey)
 	p := NewOIDCProvider("okta", srv.URL, "client-1", "secret", "https://app/cb", "")
-	// A "jwk" header points verification at attacker-supplied key material.
-	hdr := map[string]any{"alg": "RS256", "typ": "JWT", "kid": "k1", "jwk": map[string]string{"kty": "RSA"}}
+
+	for name, value := range map[string]any{
+		"jku": "https://attacker.test/jwks.json",
+		"x5u": "https://attacker.test/cert.pem",
+		"x5c": []string{"MIIB"},
+		"jwk": map[string]string{"kty": "RSA"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hdr := map[string]any{"alg": "RS256", "typ": "JWT", "kid": "k1", name: value}
+			tok, err := vjwt.SignRS256WithHeader(hdr, baseClaims(srv.URL, "client-1"), key)
+			if err != nil {
+				t.Fatalf("sign: %v", err)
+			}
+			_, err = p.VerifyIDToken(context.Background(), tok, "nonce-xyz")
+			if err == nil {
+				t.Fatalf("a token carrying a %s header was accepted", name)
+			}
+			if !strings.Contains(err.Error(), `rejected header "`+name+`"`) {
+				t.Errorf("refused for the wrong reason: %v", err)
+			}
+		})
+	}
+
+	// The same token with none of them has to pass, or this proves nothing about them.
+	hdr := map[string]any{"alg": "RS256", "typ": "JWT", "kid": "k1"}
 	tok, err := vjwt.SignRS256WithHeader(hdr, baseClaims(srv.URL, "client-1"), key)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
-	if _, err := p.VerifyIDToken(context.Background(), tok, "nonce-xyz"); err == nil {
-		t.Fatal("a token carrying an embedded-key header must be rejected")
+	if _, err := p.VerifyIDToken(context.Background(), tok, "nonce-xyz"); err != nil {
+		t.Errorf("the plain token was refused too: %v", err)
 	}
 }
 

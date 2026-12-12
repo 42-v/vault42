@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Não especificado --",
   "identity.sexMale": "Masculino",
   "identity.sexFemale": "Feminino",
-  "identity.sexPreferNotToSay": "Prefere não dizer",
   "identity.billingAddress": "Morada de faturação",
   "identity.hideBilling": "Ocultar",
   "identity.addBilling": "Adicionar informações de faturação",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Este código já foi utilizado. Utilize um novo.",
   "error.password_recently_used": "Utilizou esta palavra-passe recentemente. Escolha outra.",
   "error.no_webauthn_credentials": "Não existem chaves de segurança registadas nesta conta.",
-  "error.password_reset_required": "Esta conta tem de redefinir a palavra-passe. Enviámos-lhe um link por email."
+  "error.password_reset_required": "Esta conta tem de redefinir a palavra-passe. Enviámos-lhe um link por email.",
+
+  "login.twoFactorUnavailable": "Esta conta requer um segundo fator, mas nenhum pode ser utilizado aqui. Contacte o seu administrador.",
+  "login.resendFailed": "Não foi possível enviar o código novamente. Tente de novo dentro de momentos.",
+
+  "account.title": "Conta",
+  "account.profileHeading": "Perfil",
+  "account.displayName": "Nome a apresentar",
+  "account.profileSaved": "O seu perfil foi atualizado.",
+  "account.exportHeading": "Os seus dados",
+  "account.exportDesc": "Transfira uma cópia dos dados pessoais conservados sobre si, como ficheiro JSON.",
+  "account.exportButton": "Transferir os meus dados",
+  "account.linkedHeading": "Contas de início de sessão associadas",
+  "account.linkedEmpty": "Não existem contas associadas.",
+  "account.unlink": "Desassociar",
+  "account.unlinkConfirm": "Desassociar esta conta? Se for a forma como inicia sessão e não tiver palavra-passe, não poderá voltar a iniciar sessão.",
+  "account.deleteHeading": "Eliminar conta",
+  "account.deleteDesc": "Isto apaga permanentemente a sua conta e os dados guardados com ela. Não pode ser anulado.",
+  "account.deletePassword": "Introduza a sua palavra-passe para confirmar",
+  "account.deleteButton": "Eliminar a minha conta",
+  "account.deleted": "A sua conta foi eliminada."
 }

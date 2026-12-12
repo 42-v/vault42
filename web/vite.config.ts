@@ -80,10 +80,10 @@ export default defineConfig({
       // Entry point and ambient declarations carry no testable logic; locale JSON
       // is data. Everything else that ships to a browser is measured.
       exclude: ['src/main.ts', 'src/env.d.ts', 'src/locales/**'],
-      // Set just under what the suite actually achieves (99.57 / 99.44 / 100 /
-      // 99.88), so an uncovered new branch fails CI rather than quietly eroding
+      // Set just under what the suite actually achieves (99.62 / 99.59 / 100 /
+      // 99.89), so an uncovered new branch fails CI rather than quietly eroding
       // the number. What is left uncovered is defence in depth no input reaches:
-      // safeRedirect's post-parse origin checks and BlobsView's filename fallback.
+      // safeRedirect's decoded-shape guards and its post-parse origin checks.
       thresholds: {
         statements: 99,
         branches: 99,

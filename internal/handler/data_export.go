@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -30,6 +31,13 @@ type DataExportHandler struct {
 	blobSvc     *service.BlobService
 	svcDocSvc   *service.DocumentService
 	auditLog    *audit.Logger
+	countries   repository.LoginCountryRepository
+}
+
+// SetLoginCountries adds the countries an account has signed in from to the export.
+// It is left unset where that table is not kept at all.
+func (h *DataExportHandler) SetLoginCountries(countries repository.LoginCountryRepository) {
+	h.countries = countries
 }
 
 // NewDataExportHandler creates a new data export handler. blobSvc may be nil
@@ -99,31 +107,31 @@ func (h *DataExportHandler) Export(w http.ResponseWriter, r *http.Request) {
 		Devices:          []DataExportDevice{},
 		Blobs:            []DataExportBlob{},
 		SocialAccounts:   []DataExportSocialAccount{},
+		LoginCountries:   []DataExportLoginCountry{},
 		AuditEvents:      []DataExportAuditEvent{},
 		ServiceDocuments: []*service.DocumentExport{},
 	}
 
-	// Identity profile (decrypted PII). Absent profile is not an error.
-	if h.identitySvc != nil {
-		data, updatedAt, idErr := h.identitySvc.Get(r.Context(), userID)
-		if idErr != nil {
+	identity, idErr := h.exportIdentity(r.Context(), userID)
+	if idErr != nil {
+		WriteError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	resp.Identity = identity
+
+	// Countries signed in from. A failed read fails the export rather than returning an
+	// empty list, which would claim nothing is held.
+	if h.countries != nil {
+		countries, ccErr := h.countries.ListByUser(r.Context(), userID)
+		if ccErr != nil {
 			WriteError(w, http.StatusInternalServerError, "internal_error")
 			return
 		}
-		if data != nil {
-			resp.Identity = &IdentityResponse{
-				GivenName:       data.GivenName,
-				FamilyName:      data.FamilyName,
-				Username:        data.Username,
-				Country:         data.Country,
-				State:           data.State,
-				DateOfBirth:     data.DateOfBirth,
-				Sex:             data.Sex,
-				MarketingEmails: data.MarketingEmails,
-				UpdatedAt:       updatedAt.Format(time.RFC3339),
-				Billing:         data.Billing,
-				Dynamic:         data.Dynamic,
-			}
+		for _, c := range countries {
+			resp.LoginCountries = append(resp.LoginCountries, DataExportLoginCountry{
+				CountryCode: c.CountryCode,
+				FirstSeenAt: c.FirstSeenAt,
+			})
 		}
 	}
 
@@ -232,4 +240,33 @@ func (h *DataExportHandler) Export(w http.ResponseWriter, r *http.Request) {
 	}
 
 	WriteJSON(w, http.StatusOK, resp)
+}
+
+// exportIdentity returns the decrypted identity profile for the export, or nil
+// when the identity store is disabled or holds no profile for the user: an
+// absent profile is not an error. A failed read is, and the caller refuses the
+// whole export rather than return one that omits a profile the store may hold.
+func (h *DataExportHandler) exportIdentity(ctx context.Context, userID string) (*IdentityResponse, error) {
+	if h.identitySvc == nil {
+		return nil, nil
+	}
+	data, updatedAt, err := h.identitySvc.Get(ctx, userID)
+	if err != nil || data == nil {
+		return nil, err
+	}
+	return &IdentityResponse{
+		GivenName:       data.GivenName,
+		FamilyName:      data.FamilyName,
+		Username:        data.Username,
+		Country:         data.Country,
+		State:           data.State,
+		DateOfBirth:     data.DateOfBirth,
+		Sex:             data.Sex,
+		MarketingEmails: data.MarketingEmails,
+		UpdatedAt:       updatedAt.Format(time.RFC3339),
+		Billing:         data.Billing,
+		Dynamic:         data.Dynamic,
+
+		MarketingConsent: marketingConsentView(data.MarketingConsent),
+	}, nil
 }

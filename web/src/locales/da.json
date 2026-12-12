@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Ikke angivet --",
   "identity.sexMale": "Mand",
   "identity.sexFemale": "Kvinde",
-  "identity.sexPreferNotToSay": "Foretrækker ikke at oplyse",
   "identity.billingAddress": "Faktureringsadresse",
   "identity.hideBilling": "Skjul",
   "identity.addBilling": "Tilføj faktureringsoplysninger",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Denne kode er allerede brugt. Brug en ny.",
   "error.password_recently_used": "Du har brugt denne adgangskode for nylig. Vælg en anden.",
   "error.no_webauthn_credentials": "Der er ikke registreret nogen sikkerhedsnøgler på denne konto.",
-  "error.password_reset_required": "Denne konto skal nulstille sin adgangskode. Vi har sendt dig et nulstillingslink på mail."
+  "error.password_reset_required": "Denne konto skal nulstille sin adgangskode. Vi har sendt dig et nulstillingslink på mail.",
+
+  "login.twoFactorUnavailable": "Denne konto kræver en anden faktor, men ingen kan bruges her. Kontakt din administrator.",
+  "login.resendFailed": "Koden kunne ikke sendes igen. Prøv igen om et øjeblik.",
+
+  "account.title": "Konto",
+  "account.profileHeading": "Profil",
+  "account.displayName": "Visningsnavn",
+  "account.profileSaved": "Din profil er blevet opdateret.",
+  "account.exportHeading": "Dine data",
+  "account.exportDesc": "Download en kopi af de personoplysninger, der er gemt om dig, som en JSON-fil.",
+  "account.exportButton": "Download mine data",
+  "account.linkedHeading": "Tilknyttede login-konti",
+  "account.linkedEmpty": "Der er ingen tilknyttede konti.",
+  "account.unlink": "Fjern tilknytning",
+  "account.unlinkConfirm": "Vil du fjerne tilknytningen til denne konto? Hvis det er sådan, du logger ind, og du ikke har en adgangskode, kan du ikke logge ind igen.",
+  "account.deleteHeading": "Slet konto",
+  "account.deleteDesc": "Dette sletter din konto og de data, der er gemt sammen med den, permanent. Det kan ikke fortrydes.",
+  "account.deletePassword": "Indtast din adgangskode for at bekræfte",
+  "account.deleteButton": "Slet min konto",
+  "account.deleted": "Din konto er blevet slettet."
 }

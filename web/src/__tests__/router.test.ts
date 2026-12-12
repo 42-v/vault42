@@ -338,6 +338,7 @@ describe('router guard', () => {
       ['/forgot-password', 'forgot-password'],
       ['/reset-password', 'reset-password'],
       ['/profile', 'profile'],
+      ['/account', 'account'],
       ['/sessions', 'sessions'],
       ['/2fa', '2fa'],
       ['/mfa-onboarding', 'mfa-onboarding'],

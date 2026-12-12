@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- ไม่ระบุ --",
   "identity.sexMale": "ชาย",
   "identity.sexFemale": "หญิง",
-  "identity.sexPreferNotToSay": "ไม่ต้องการระบุ",
   "identity.billingAddress": "ที่อยู่สำหรับเรียกเก็บเงิน",
   "identity.hideBilling": "ซ่อน",
   "identity.addBilling": "เพิ่มข้อมูลการเรียกเก็บเงิน",
@@ -357,5 +356,25 @@
   "error.code_already_used": "รหัสนี้ถูกใช้ไปแล้ว กรุณาใช้รหัสใหม่",
   "error.password_recently_used": "ท่านเพิ่งใช้รหัสผ่านนี้ กรุณาเลือกรหัสผ่านอื่น",
   "error.no_webauthn_credentials": "ไม่มีกุญแจความปลอดภัยที่ลงทะเบียนไว้กับบัญชีนี้",
-  "error.password_reset_required": "บัญชีนี้ต้องตั้งรหัสผ่านใหม่ เราได้ส่งลิงก์สำหรับตั้งรหัสผ่านใหม่ไปทางอีเมลแล้ว"
+  "error.password_reset_required": "บัญชีนี้ต้องตั้งรหัสผ่านใหม่ เราได้ส่งลิงก์สำหรับตั้งรหัสผ่านใหม่ไปทางอีเมลแล้ว",
+
+  "login.twoFactorUnavailable": "บัญชีนี้ต้องใช้ปัจจัยที่สอง แต่ไม่สามารถใช้ปัจจัยใดได้ที่นี่ โปรดติดต่อผู้ดูแลระบบ",
+  "login.resendFailed": "ไม่สามารถส่งรหัสอีกครั้งได้ โปรดลองใหม่ในอีกสักครู่",
+
+  "account.title": "บัญชี",
+  "account.profileHeading": "โปรไฟล์",
+  "account.displayName": "ชื่อที่แสดง",
+  "account.profileSaved": "อัปเดตโปรไฟล์ของท่านแล้ว",
+  "account.exportHeading": "ข้อมูลของท่าน",
+  "account.exportDesc": "ดาวน์โหลดสำเนาข้อมูลส่วนบุคคลที่เก็บไว้เกี่ยวกับท่านเป็นไฟล์ JSON",
+  "account.exportButton": "ดาวน์โหลดข้อมูลของฉัน",
+  "account.linkedHeading": "บัญชีเข้าสู่ระบบที่เชื่อมโยง",
+  "account.linkedEmpty": "ไม่มีบัญชีที่เชื่อมโยงไว้",
+  "account.unlink": "ยกเลิกการเชื่อมโยง",
+  "account.unlinkConfirm": "ยกเลิกการเชื่อมโยงบัญชีนี้หรือไม่ หากเป็นวิธีที่ท่านใช้เข้าสู่ระบบและท่านไม่มีรหัสผ่าน ท่านจะไม่สามารถเข้าสู่ระบบได้อีก",
+  "account.deleteHeading": "ลบบัญชี",
+  "account.deleteDesc": "การดำเนินการนี้จะลบบัญชีของท่านและข้อมูลที่จัดเก็บไว้กับบัญชีอย่างถาวร และไม่สามารถยกเลิกได้",
+  "account.deletePassword": "กรอกรหัสผ่านของท่านเพื่อยืนยัน",
+  "account.deleteButton": "ลบบัญชีของฉัน",
+  "account.deleted": "ลบบัญชีของท่านแล้ว"
 }

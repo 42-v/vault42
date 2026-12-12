@@ -86,7 +86,7 @@ func TestSignupVerificationIsSkippedWhenNoMailerIsConfigured(t *testing.T) {
 		}}
 		svc.SendSignupVerification(context.Background(), "user@example.com", "user-123", "")
 
-		time.Sleep(100 * time.Millisecond) // the send is fire-and-forget
+		drainDeferred(t) // the send is fire-and-forget
 		if cached {
 			t.Error("a verification token was stored for a link that can never be sent")
 		}

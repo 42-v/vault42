@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Non specificato --",
   "identity.sexMale": "Maschile",
   "identity.sexFemale": "Femminile",
-  "identity.sexPreferNotToSay": "Preferisco non specificare",
   "identity.billingAddress": "Indirizzo di fatturazione",
   "identity.hideBilling": "Nascondi",
   "identity.addBilling": "Aggiungi dati di fatturazione",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Questo codice è già stato usato. Ne usi uno nuovo.",
   "error.password_recently_used": "Ha usato questa password di recente. Ne scelga una diversa.",
   "error.no_webauthn_credentials": "Non ci sono chiavi di sicurezza registrate su questo account.",
-  "error.password_reset_required": "Questo account deve reimpostare la password. Ti abbiamo inviato un link via email."
+  "error.password_reset_required": "Questo account deve reimpostare la password. Ti abbiamo inviato un link via email.",
+
+  "login.twoFactorUnavailable": "Questo account richiede un secondo fattore, ma qui non è possibile usarne nessuno. Contatta il tuo amministratore.",
+  "login.resendFailed": "Non è stato possibile inviare di nuovo il codice. Riprova tra un momento.",
+
+  "account.title": "Account",
+  "account.profileHeading": "Profilo",
+  "account.displayName": "Nome visualizzato",
+  "account.profileSaved": "Il tuo profilo è stato aggiornato.",
+  "account.exportHeading": "I tuoi dati",
+  "account.exportDesc": "Scarica una copia dei dati personali conservati su di te, come file JSON.",
+  "account.exportButton": "Scarica i miei dati",
+  "account.linkedHeading": "Account di accesso collegati",
+  "account.linkedEmpty": "Nessun account collegato.",
+  "account.unlink": "Scollega",
+  "account.unlinkConfirm": "Scollegare questo account? Se è il modo in cui accedi e non hai una password, non potrai più accedere.",
+  "account.deleteHeading": "Elimina account",
+  "account.deleteDesc": "Questo elimina definitivamente il tuo account e i dati archiviati con esso. Non può essere annullato.",
+  "account.deletePassword": "Inserisci la tua password per confermare",
+  "account.deleteButton": "Elimina il mio account",
+  "account.deleted": "Il tuo account è stato eliminato."
 }

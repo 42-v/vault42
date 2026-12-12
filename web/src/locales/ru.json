@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Не указано --",
   "identity.sexMale": "Мужской",
   "identity.sexFemale": "Женский",
-  "identity.sexPreferNotToSay": "Предпочитаю не указывать",
   "identity.billingAddress": "Платёжный адрес",
   "identity.hideBilling": "Скрыть",
   "identity.addBilling": "Добавить платёжную информацию",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Этот код уже использован. Пожалуйста, используйте новый.",
   "error.password_recently_used": "Вы недавно использовали этот пароль. Пожалуйста, выберите другой.",
   "error.no_webauthn_credentials": "К этой учётной записи не привязано ни одного ключа безопасности.",
-  "error.password_reset_required": "Этому аккаунту нужно сбросить пароль. Мы отправили вам ссылку по электронной почте."
+  "error.password_reset_required": "Этому аккаунту нужно сбросить пароль. Мы отправили вам ссылку по электронной почте.",
+
+  "login.twoFactorUnavailable": "Для этой учётной записи требуется второй фактор, но здесь ни один не может быть использован. Обратитесь к администратору.",
+  "login.resendFailed": "Не удалось отправить код повторно. Повторите попытку через минуту.",
+
+  "account.title": "Учётная запись",
+  "account.profileHeading": "Профиль",
+  "account.displayName": "Отображаемое имя",
+  "account.profileSaved": "Ваш профиль обновлён.",
+  "account.exportHeading": "Ваши данные",
+  "account.exportDesc": "Скачайте копию хранящихся о вас персональных данных в виде файла JSON.",
+  "account.exportButton": "Скачать мои данные",
+  "account.linkedHeading": "Связанные учётные записи для входа",
+  "account.linkedEmpty": "Связанных учётных записей нет.",
+  "account.unlink": "Отвязать",
+  "account.unlinkConfirm": "Отвязать эту учётную запись? Если вы входите с её помощью и у вас нет пароля, вы больше не сможете войти.",
+  "account.deleteHeading": "Удаление учётной записи",
+  "account.deleteDesc": "Ваша учётная запись и сохранённые вместе с ней данные будут удалены навсегда. Это действие нельзя отменить.",
+  "account.deletePassword": "Введите пароль для подтверждения",
+  "account.deleteButton": "Удалить мою учётную запись",
+  "account.deleted": "Ваша учётная запись удалена."
 }

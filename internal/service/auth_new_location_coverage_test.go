@@ -24,7 +24,7 @@ func TestNotifyNewCountry_UpsertErrorNoNotice(t *testing.T) {
 	svc, ch := newNotifyService(t, lc, testIPIntel(t))
 	// 192.0.2.50 resolves to FR in the test table, so the country is non-empty and
 	// the store is actually consulted (and fails).
-	svc.notifyNewCountry("user-1", "user@example.com", "192.0.2.50", "")
+	svc.notifyNewCountry(context.Background(), "user-1", "user@example.com", "192.0.2.50", "")
 	expectNoEmail(t, ch)
 }
 
@@ -40,6 +40,6 @@ func TestNotifyNewCountry_NoCacheNoNotice(t *testing.T) {
 	svc, ch := newNotifyService(t, lc, testIPIntel(t))
 	// Drop the cache the throttle gate needs; the notice must fail open to no-op.
 	svc.cache = nil
-	svc.notifyNewCountry("user-1", "user@example.com", "192.0.2.50", "") // FR
+	svc.notifyNewCountry(context.Background(), "user-1", "user@example.com", "192.0.2.50", "") // FR
 	expectNoEmail(t, ch)
 }

@@ -32,6 +32,7 @@ func TestWriteUploadError_StatusMapping_v089(t *testing.T) {
 		{"too_small", service.ErrBlobTooSmall, http.StatusBadRequest, "blob_too_small"},
 		{"too_large", service.ErrBlobTooLarge, http.StatusRequestEntityTooLarge, "blob_too_large"},
 		{"quota_exceeded", service.ErrQuotaExceeded, http.StatusConflict, "quota_exceeded"},
+		{"account_erased", service.ErrAccountErased, http.StatusUnauthorized, "unauthorized"},
 		{"default_internal", service.ErrBlobNotFound, http.StatusInternalServerError, "internal_error"},
 	}
 	for _, tt := range tests {
@@ -207,7 +208,12 @@ func TestNewPasswordHandler_HIBPNilClientGuard_v089(t *testing.T) {
 			return "", cache.ErrNotFound
 		},
 		SetFn: func(context.Context, string, string, time.Duration) error { return nil },
-		GetFn: func(context.Context, string) (string, error) { return "", cache.ErrNotFound },
+		GetFn: func(_ context.Context, key string) (string, error) {
+			if key == cacheKey {
+				return "user-123", nil
+			}
+			return "", cache.ErrNotFound
+		},
 	}
 
 	// hibpEnabled=true but hibp client is nil: the constructor MUST flip

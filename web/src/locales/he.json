@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- לא צוין --",
   "identity.sexMale": "זכר",
   "identity.sexFemale": "נקבה",
-  "identity.sexPreferNotToSay": "מעדיף/ה שלא לומר",
   "identity.billingAddress": "כתובת חיוב",
   "identity.hideBilling": "הסתרה",
   "identity.addBilling": "הוספת פרטי חיוב",
@@ -357,5 +356,25 @@
   "error.code_already_used": "הקוד הזה כבר נוצל. אנא השתמשו בקוד חדש.",
   "error.password_recently_used": "השתמשתם בסיסמה זו לאחרונה. אנא בחרו סיסמה אחרת.",
   "error.no_webauthn_credentials": "לא רשומים מפתחות אבטחה בחשבון הזה.",
-  "error.password_reset_required": "חשבון זה חייב לאפס את הסיסמה. שלחנו לך קישור לאיפוס בדוא\"ל."
+  "error.password_reset_required": "חשבון זה חייב לאפס את הסיסמה. שלחנו לך קישור לאיפוס בדוא\"ל.",
+
+  "login.twoFactorUnavailable": "חשבון זה דורש גורם שני, אך לא ניתן להשתמש באף אחד כאן. פנה למנהל המערכת.",
+  "login.resendFailed": "לא ניתן היה לשלוח את הקוד שוב. נסה שוב בעוד רגע.",
+
+  "account.title": "חשבון",
+  "account.profileHeading": "פרופיל",
+  "account.displayName": "שם תצוגה",
+  "account.profileSaved": "הפרופיל שלך עודכן.",
+  "account.exportHeading": "הנתונים שלך",
+  "account.exportDesc": "הורד עותק של הנתונים האישיים השמורים עליך, כקובץ JSON.",
+  "account.exportButton": "הורדת הנתונים שלי",
+  "account.linkedHeading": "חשבונות כניסה מקושרים",
+  "account.linkedEmpty": "אין חשבונות מקושרים.",
+  "account.unlink": "ניתוק קישור",
+  "account.unlinkConfirm": "לנתק את הקישור של חשבון זה? אם זו הדרך שבה אתה נכנס ואין לך סיסמה, לא תוכל להיכנס שוב.",
+  "account.deleteHeading": "מחיקת חשבון",
+  "account.deleteDesc": "פעולה זו מוחקת לצמיתות את החשבון שלך ואת הנתונים השמורים איתו. לא ניתן לבטל אותה.",
+  "account.deletePassword": "הזן את הסיסמה שלך לאישור",
+  "account.deleteButton": "מחיקת החשבון שלי",
+  "account.deleted": "החשבון שלך נמחק."
 }

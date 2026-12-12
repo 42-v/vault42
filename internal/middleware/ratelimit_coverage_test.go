@@ -23,7 +23,7 @@ func TestLoginRateLimitKey(t *testing.T) {
 		want       string
 	}{
 		{name: "IPv4 peer with a port", remoteAddr: "192.168.1.100:5000", want: "login:192.168.1.100"},
-		{name: "IPv6 peer with a port", remoteAddr: "[2001:db8::1]:5000", want: "login:2001:db8::1"},
+		{name: "IPv6 peer with a port", remoteAddr: "[2001:db8::1]:5000", want: "login:2001:db8::"},
 		{name: "peer without a port", remoteAddr: "10.0.0.1", want: "login:10.0.0.1"},
 		{
 			name:       "behind a trusted proxy the key is the forwarded client",
@@ -178,7 +178,7 @@ func TestIPRateLimitKey(t *testing.T) {
 		want       string
 	}{
 		{name: "IPv4 peer", remoteAddr: "172.16.0.1:8080", want: "ip:172.16.0.1"},
-		{name: "IPv6 peer", remoteAddr: "[::1]:8080", want: "ip:::1"},
+		{name: "IPv6 peer", remoteAddr: "[::1]:8080", want: "ip:::"},
 		{name: "public IPv4 peer", remoteAddr: "8.8.8.8:53", want: "ip:8.8.8.8"},
 	}
 

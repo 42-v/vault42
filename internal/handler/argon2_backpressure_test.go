@@ -13,6 +13,7 @@ import (
 
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/internal/repository"
 	"github.com/42-v/vault42/internal/service"
 	"github.com/42-v/vault42/tests/mocks"
 )
@@ -36,8 +37,9 @@ func (b *acctBlockingEntropy) Read(p []byte) (int, error) {
 
 // acctHoldArgon2Slots parks n argon2id semaphore slots and returns once every
 // holder is confirmed inside the semaphore. crypto/rand.Reader is restored
-// before returning, so the code under test still gets real entropy.
-func acctHoldArgon2Slots(t *testing.T, n int) {
+// before returning, so the code under test still gets real entropy. The slots
+// are freed at cleanup, or earlier by the returned func; either is idempotent.
+func acctHoldArgon2Slots(t *testing.T, n int) (release func()) {
 	t.Helper()
 
 	holder := &acctBlockingEntropy{
@@ -69,10 +71,15 @@ func acctHoldArgon2Slots(t *testing.T, n int) {
 	}
 	rand.Reader = original
 
-	t.Cleanup(func() {
-		close(holder.release)
-		wg.Wait()
-	})
+	var once sync.Once
+	release = func() {
+		once.Do(func() {
+			close(holder.release)
+			wg.Wait()
+		})
+	}
+	t.Cleanup(release)
+	return release
 }
 
 func acctSaturateArgon2(t *testing.T) {
@@ -172,7 +179,7 @@ func TestPasswordEndpoints_Argon2OverloadFailsClosed(t *testing.T) {
 		GetByIDFn: func(_ context.Context, id string) (*model.User, error) {
 			return &model.User{ID: id, Email: "erase@example.com", PasswordHash: storedHash}, nil
 		},
-		SoftDeleteScrubFn: func(context.Context, string, string) error {
+		SoftDeleteScrubFn: func(context.Context, string, string, repository.ErasureRecord) error {
 			accountScrubbed = true
 			return nil
 		},
@@ -205,6 +212,7 @@ func TestPasswordEndpoints_Argon2OverloadFailsClosed(t *testing.T) {
 		resetUsers, &mocks.MockPasswordHistoryRepo{}, &mocks.MockRefreshTokenRepo{},
 		&mocks.MockEmailSender{}, newTestAuditLogger(),
 		&mocks.MockCache{
+			GetFn:          func(context.Context, string) (string, error) { return "user-reset", nil },
 			GetAndDeleteFn: func(context.Context, string) (string, error) { return "user-reset", nil },
 		},
 		"https://vault.test", "TestVault", "", 15, nil, false,
@@ -385,5 +393,72 @@ func TestChangePassword_Argon2OverloadOnRehashDoesNotStoreEmptyHash(t *testing.T
 	}
 	if written {
 		t.Fatalf("the password was updated to %q even though hashing was rejected", storedNewHash)
+	}
+}
+
+// The history check compares the new password against the last five hashes, one
+// argon2id verification each. Under overload each of those returns (false,
+// ErrArgon2Overloaded), and the loop read only the bool: every comparison became
+// "no match" and a recently used password passed the check. The hash that follows
+// needs a slot too, so the gap only shows when capacity comes back between the
+// two, which is what this test arranges: the pool is full for the history
+// comparison and freed as soon as that comparison has been rejected.
+func TestChangePassword_Argon2OverloadOnHistoryCheckRefusesInsteadOfAccepting(t *testing.T) {
+	const currentPassword = "correct horse battery staple"
+	const reused = "a passphrase this account used last month"
+	storedHash, err := vaultcrypto.HashPassword(currentPassword)
+	if err != nil {
+		t.Fatalf("precompute password hash: %v", err)
+	}
+	reusedHash, err := vaultcrypto.HashPassword(reused)
+	if err != nil {
+		t.Fatalf("precompute history hash: %v", err)
+	}
+
+	written := false
+	users := &mocks.MockUserRepo{
+		GetByIDFn: func(_ context.Context, id string) (*model.User, error) {
+			return &model.User{ID: id, Email: "change@example.com", PasswordHash: storedHash}, nil
+		},
+		UpdatePasswordFn: func(context.Context, string, string) error {
+			written = true
+			return nil
+		},
+	}
+
+	history := &mocks.MockPasswordHistoryRepo{
+		GetRecentByUserFn: func(context.Context, string, int) ([]*model.PasswordHistory, error) {
+			rejectedBefore := vaultcrypto.Argon2RejectedCount()
+			release := acctHoldArgon2Slots(t, vaultcrypto.Argon2MaxConcurrent())
+			go func() {
+				for vaultcrypto.Argon2RejectedCount() == rejectedBefore {
+					time.Sleep(5 * time.Millisecond)
+				}
+				release()
+			}()
+			return []*model.PasswordHistory{{UserID: "user-change", PasswordHash: reusedHash}}, nil
+		},
+	}
+
+	h := newTestPasswordHandler(t, users, history)
+
+	req := httptest.NewRequest(http.MethodPost, "/user/password", jsonBody(t, map[string]string{
+		"current_password": currentPassword,
+		"new_password":     reused,
+	}))
+	req = setAuthContext(req, "user-change")
+	rec := httptest.NewRecorder()
+
+	h.ChangePassword(rec, req)
+
+	if written {
+		t.Fatal("a recently used password was stored because the history comparison was " +
+			"rejected for capacity and read as no match")
+	}
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503; body: %s", rec.Code, rec.Body.String())
+	}
+	if got := acctErrorCode(t, rec); got != "server_busy" {
+		t.Errorf("error = %q, want server_busy", got)
 	}
 }

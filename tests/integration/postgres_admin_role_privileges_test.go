@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/internal/repository"
 	"github.com/42-v/vault42/internal/repository/postgres"
 )
 
@@ -169,7 +170,7 @@ func TestVaultAdminRolePrivileges(t *testing.T) {
 			fn   func() error
 		}{
 			{"users.SoftDeleteScrub", func() error {
-				return postgres.NewUserRepo(db).SoftDeleteScrub(ctx, user.ID, "deleted-"+user.ID+"@deleted.invalid")
+				return postgres.NewUserRepo(db).SoftDeleteScrub(ctx, user.ID, "deleted-"+user.ID+"@deleted.invalid", repository.ErasureRecord{DeletedBy: "self", Reason: "test"})
 			}},
 			{"devices", func() error { return postgres.NewDeviceRepo(db).DeleteAllForUser(ctx, user.ID) }},
 			{"social", func() error { return postgres.NewSocialAccountRepo(db).DeleteAllForUser(ctx, user.ID) }},

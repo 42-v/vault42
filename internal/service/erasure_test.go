@@ -12,6 +12,7 @@ import (
 	"github.com/42-v/vault42/internal/audit"
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/internal/repository"
 	"github.com/42-v/vault42/tests/mocks"
 )
 
@@ -145,7 +146,7 @@ func TestDeleteAccount_MFADeleteFailureAborts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newErasureMocks()
 			scrubbed := false
-			m.users.SoftDeleteScrubFn = func(context.Context, string, string) error {
+			m.users.SoftDeleteScrubFn = func(context.Context, string, string, repository.ErasureRecord) error {
 				scrubbed = true
 				return nil
 			}
@@ -160,7 +161,7 @@ func TestDeleteAccount_MFADeleteFailureAborts(t *testing.T) {
 				t.Errorf("error did not wrap the cause: %v", err)
 			}
 			// The account MUST already be tombstoned when the cascade dies. There is
-			// no transaction spanning the ten stores, so a failure always leaves the
+			// no transaction spanning the eleven stores, so a failure always leaves the
 			// erasure half-done — the only question is which half. Scrubbing first
 			// means the account has already stopped authenticating, and the remaining
 			// deletes are idempotent and can simply be re-run. Scrubbing last would
@@ -189,13 +190,10 @@ func TestDeleteAccount_RetryOnTombstonedAccountSkipsEscrow(t *testing.T) {
 		return u, nil
 	}
 
-	escrowed := false
-	m.recovery.AppendFn = func(context.Context, *model.AccountRecovery) error {
-		escrowed = true
-		return nil
-	}
+	// The escrow is written by the scrub (migration 046), so not re-scrubbing is
+	// what keeps the tombstone email out of a second recovery record.
 	scrubbed := false
-	m.users.SoftDeleteScrubFn = func(context.Context, string, string) error {
+	m.users.SoftDeleteScrubFn = func(context.Context, string, string, repository.ErasureRecord) error {
 		scrubbed = true
 		return nil
 	}
@@ -210,11 +208,8 @@ func TestDeleteAccount_RetryOnTombstonedAccountSkipsEscrow(t *testing.T) {
 		t.Fatalf("re-running erasure on a tombstoned account must succeed: %v", err)
 	}
 
-	if escrowed {
-		t.Error("retry must not re-escrow: it would overwrite the recovery record with the tombstone email")
-	}
 	if scrubbed {
-		t.Error("retry must not re-scrub an already-tombstoned row")
+		t.Error("retry must not re-scrub an already-tombstoned row, nor re-escrow the tombstone email")
 	}
 	if !purged {
 		t.Error("retry must still finish the PII cascade")
@@ -225,14 +220,15 @@ func TestDeleteAccount_EscrowsAndCascades(t *testing.T) {
 	priv, _ := vaultcrypto.GenerateRSAKeyPair()
 	m := newErasureMocks()
 
+	// The escrow travels with the scrub: auth.erase_user_identity() inserts it in
+	// the same transaction as the tombstone (migration 046).
 	var appended *model.AccountRecovery
-	m.recovery.AppendFn = func(_ context.Context, rec *model.AccountRecovery) error {
-		appended = rec
-		return nil
-	}
 	var scrubbedEmail string
-	m.users.SoftDeleteScrubFn = func(_ context.Context, _, tombstone string) error {
+	var record repository.ErasureRecord
+	m.users.SoftDeleteScrubFn = func(_ context.Context, _, tombstone string, rec repository.ErasureRecord) error {
 		scrubbedEmail = tombstone
+		record = rec
+		appended = rec.Escrow
 		return nil
 	}
 	// Erasure hard-deletes the token rows rather than flipping revoked=TRUE: a
@@ -249,7 +245,11 @@ func TestDeleteAccount_EscrowsAndCascades(t *testing.T) {
 	}
 
 	if appended == nil {
-		t.Fatal("expected a recovery record to be appended")
+		t.Fatal("expected the scrub to carry a recovery record")
+	}
+	if record.DeletedBy != "self" || record.Reason != "user_request" {
+		t.Errorf("scrub record = (%q, %q), want (self, user_request): the audit row is written from it",
+			record.DeletedBy, record.Reason)
 	}
 	if !tokensDeleted {
 		t.Error("expected refresh token rows to be deleted, not merely revoked")
@@ -279,15 +279,18 @@ func TestDeleteAccount_EscrowsAndCascades(t *testing.T) {
 	}
 }
 
+// The escrow insert and the scrub are one statement now, so an escrow write the
+// database refuses is a scrub that failed: the erasure must stop there, before
+// the PII cascade, and report it.
 func TestDeleteAccount_EscrowFailureAborts(t *testing.T) {
 	priv, _ := vaultcrypto.GenerateRSAKeyPair()
 	m := newErasureMocks()
-	m.recovery.AppendFn = func(context.Context, *model.AccountRecovery) error {
-		return errors.New("db down")
+	m.users.SoftDeleteScrubFn = func(context.Context, string, string, repository.ErasureRecord) error {
+		return errors.New("insert account recovery: db down")
 	}
-	scrubbed := false
-	m.users.SoftDeleteScrubFn = func(context.Context, string, string) error {
-		scrubbed = true
+	mfaDestroyed := false
+	m.totp.DeleteByUserIDFn = func(context.Context, string) error {
+		mfaDestroyed = true
 		return nil
 	}
 
@@ -296,24 +299,19 @@ func TestDeleteAccount_EscrowFailureAborts(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected DeleteAccount to fail when escrow fails (fail closed)")
 	}
-	if scrubbed {
-		t.Error("user was scrubbed despite escrow failure — must fail closed")
+	if mfaDestroyed {
+		t.Error("the PII cascade ran past a failed escrow — must fail closed")
 	}
 }
 
-// The encrypt step of the escrow fails closed exactly like the Append step: no
-// recovery record, no deletion. An RSA public key too small to wrap the AES key
-// (Go rejects sub-1024-bit keys outright) makes the wrap fail deterministically.
+// The encrypt step of the escrow fails closed: no recovery record, no deletion.
+// An RSA public key too small to wrap the AES key (Go rejects sub-1024-bit keys
+// outright) makes the wrap fail deterministically.
 func TestDeleteAccount_EscrowEncryptFailureAborts(t *testing.T) {
 	m := newErasureMocks()
 	scrubbed := false
-	m.users.SoftDeleteScrubFn = func(context.Context, string, string) error {
+	m.users.SoftDeleteScrubFn = func(context.Context, string, string, repository.ErasureRecord) error {
 		scrubbed = true
-		return nil
-	}
-	appended := false
-	m.recovery.AppendFn = func(context.Context, *model.AccountRecovery) error {
-		appended = true
 		return nil
 	}
 
@@ -326,9 +324,6 @@ func TestDeleteAccount_EscrowEncryptFailureAborts(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "encrypt recovery payload") {
 		t.Errorf("err = %v, want an encrypt recovery payload failure", err)
-	}
-	if appended {
-		t.Error("no recovery record may be appended when its encryption failed")
 	}
 	if scrubbed {
 		t.Error("user was scrubbed despite escrow failure, must fail closed")
@@ -349,14 +344,11 @@ func TestDeleteAccount_NotFound(t *testing.T) {
 
 func TestDeleteAccount_RecoveryDisabledStillDeletes(t *testing.T) {
 	m := newErasureMocks()
-	appendCalled := false
-	m.recovery.AppendFn = func(context.Context, *model.AccountRecovery) error {
-		appendCalled = true
-		return nil
-	}
 	scrubbed := false
-	m.users.SoftDeleteScrubFn = func(context.Context, string, string) error {
+	var record repository.ErasureRecord
+	m.users.SoftDeleteScrubFn = func(_ context.Context, _, _ string, rec repository.ErasureRecord) error {
 		scrubbed = true
+		record = rec
 		return nil
 	}
 
@@ -364,8 +356,11 @@ func TestDeleteAccount_RecoveryDisabledStillDeletes(t *testing.T) {
 	if err := svc.DeleteAccount(context.Background(), "user-1", "admin:a1", "admin_request"); err != nil {
 		t.Fatalf("DeleteAccount: %v", err)
 	}
-	if appendCalled {
-		t.Error("recovery append should not be called when escrow is disabled")
+	if record.Escrow != nil {
+		t.Error("no recovery record may be built when escrow is disabled")
+	}
+	if record.DeletedBy != "admin:a1" || record.Reason != "admin_request" {
+		t.Errorf("scrub record = (%q, %q), want (admin:a1, admin_request)", record.DeletedBy, record.Reason)
 	}
 	if !scrubbed {
 		t.Error("user should still be scrubbed when escrow is disabled")
@@ -406,7 +401,7 @@ func TestDeleteAccount_LoginCountryFailureAborts(t *testing.T) {
 	boom := errors.New("db down")
 	m := newErasureMocks()
 	scrubbed := false
-	m.users.SoftDeleteScrubFn = func(context.Context, string, string) error {
+	m.users.SoftDeleteScrubFn = func(context.Context, string, string, repository.ErasureRecord) error {
 		scrubbed = true
 		return nil
 	}

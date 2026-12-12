@@ -68,9 +68,13 @@ func (r *WebAuthnRepo) ListByUser(ctx context.Context, userID string) ([]*model.
 	return creds, nil
 }
 
-// UpdateSignCount updates the signature counter for authenticator clone detection.
+// UpdateSignCount raises the signature counter for authenticator clone detection.
+//
+// It only ever raises it. The clone check compares and this writes, with no lock
+// between them, so two overlapping assertions can finish out of order, and writing
+// the older count would wind back the value the next check compares against.
 func (r *WebAuthnRepo) UpdateSignCount(ctx context.Context, id string, count int) error {
-	_, err := r.db.Pool.Exec(ctx, `UPDATE auth.webauthn_credentials SET sign_count=$1 WHERE id=$2`, count, id)
+	_, err := r.db.Pool.Exec(ctx, `UPDATE auth.webauthn_credentials SET sign_count=GREATEST(sign_count, $1) WHERE id=$2`, count, id)
 	if err != nil {
 		return fmt.Errorf("update sign count: %w", err)
 	}

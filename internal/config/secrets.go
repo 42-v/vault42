@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // LoadSecret reads a secret from the file path specified in the env var
@@ -21,7 +22,7 @@ func LoadSecret(envKey string) (string, error) {
 		return "", fmt.Errorf("%s_FILE not set", envKey)
 	}
 	path = filepath.Clean(path)
-	data, err := os.ReadFile(path) // #nosec G304 -- path from operator env var (_FILE convention), cleaned with filepath.Clean
+	data, err := os.ReadFile(path) // #nosec G304,G703 -- path from operator env var (_FILE convention), cleaned with filepath.Clean
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", path, err)
 	}
@@ -52,7 +53,7 @@ func LoadSecretBinary(envKey string, wantLen int) ([]byte, error) {
 		return nil, fmt.Errorf("%s_FILE not set", envKey)
 	}
 	path = filepath.Clean(path)
-	data, err := os.ReadFile(path) // #nosec G304 -- path from operator env var (_FILE convention), cleaned with filepath.Clean
+	data, err := os.ReadFile(path) // #nosec G304,G703 -- path from operator env var (_FILE convention), cleaned with filepath.Clean
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -95,13 +96,63 @@ func consumeSecretFile(path string, size int) {
 	if !SecretFilesAreConsumed() {
 		return
 	}
+	consume.mu.Lock()
+	if consume.deferring {
+		consume.pending = append(consume.pending, pendingConsume{path, size})
+		consume.mu.Unlock()
+		return
+	}
+	consume.mu.Unlock()
+	wipeSecretFile(path, size)
+}
+
+// pendingConsume is a secret file read during Load, waiting to be wiped.
+type pendingConsume struct {
+	path string
+	size int
+}
+
+// consume is what Load has read and not yet wiped. deferring is true only inside
+// Load, so a secret read later is consumed on the spot as it always was.
+var consume struct {
+	mu        sync.Mutex
+	deferring bool
+	pending   []pendingConsume
+}
+
+func deferSecretConsumption() (stop func()) {
+	consume.mu.Lock()
+	defer consume.mu.Unlock()
+	consume.deferring = true
+	consume.pending = nil
+	return func() {
+		consume.mu.Lock()
+		defer consume.mu.Unlock()
+		consume.deferring = false
+	}
+}
+
+// ConsumeLoadedSecrets wipes the secret files Load read, under
+// VAULT_SECRET_FILE_CONSUME. Call it once the configuration has passed validation:
+// a process that refuses to start must leave the operator's key material where it was.
+func ConsumeLoadedSecrets() {
+	consume.mu.Lock()
+	pending := consume.pending
+	consume.pending = nil
+	consume.mu.Unlock()
+	for _, p := range pending {
+		wipeSecretFile(p.path, p.size)
+	}
+}
+
+func wipeSecretFile(path string, size int) {
 	// path comes from an operator-controlled env var. Quote it, and the error
 	// text repeating it, so CR/LF cannot forge extra log records (CWE-117).
 	safePath := strconv.Quote(path)
-	if werr := os.WriteFile(path, make([]byte, size), 0o400); werr != nil { // #nosec G104,G306 -- best-effort zeroing; path from operator env var
+	if werr := os.WriteFile(path, make([]byte, size), 0o400); werr != nil { // #nosec G104,G306,G703 -- best-effort zeroing; path from operator env var
 		log.Printf("WARNING: failed to zero secret file %s (defense-in-depth wipe skipped): %s", safePath, strconv.Quote(werr.Error()))
 	}
-	if rerr := os.Remove(path); rerr != nil {
+	if rerr := os.Remove(path); rerr != nil { // #nosec G703 -- the same operator env var path zeroed above
 		log.Printf("WARNING: failed to remove secret file %s (defense-in-depth wipe skipped): %s", safePath, strconv.Quote(rerr.Error()))
 	}
 }

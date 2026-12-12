@@ -127,9 +127,29 @@ func TestRefreshTokenRepo_CreateOnlyTakesADPoPBindingForAFamilysFirstRow(t *test
 			"one; a COALESCE here lets a presented proof bind a family that never had a binding, " +
 			"and lets a rotation re-bind one that did")
 	}
-	if highestPlaceholder(sql) != 10 {
-		t.Errorf("Create binds %d parameters, want 10: the row's nine columns plus the binding a "+
-			"login establishes on the family's first row", highestPlaceholder(sql))
+	if highestPlaceholder(sql) != 11 {
+		t.Errorf("Create binds %d parameters, want 11: the row's nine columns plus the binding and "+
+			"the authentication instant a login establishes on the family's first row", highestPlaceholder(sql))
+	}
+}
+
+// The same shape again for the family's authentication instant (migration 045).
+// A rotation states it as auth_time, so a caller who could move it later would
+// make a session look freshly authenticated to a relying party's max_age check.
+// NULL is meaningful here too (the family's origin is the authentication
+// instant), so the CASE, not a COALESCE, is what keeps a family opened without
+// one from acquiring one on rotation.
+func TestRefreshTokenRepo_CreateOnlyTakesAnAuthTimeForAFamilysFirstRow(t *testing.T) {
+	sql := createStatementSQL(t)
+
+	if !strings.Contains(sql, "family_auth_time") {
+		t.Fatal("Create does not write family_auth_time; a rotation then restates a federated " +
+			"login's auth_time as the callback instant")
+	}
+	if !strings.Contains(sql, "CASE WHEN COUNT(*) = 0 THEN $11::timestamptz ELSE MIN(family_auth_time) END") {
+		t.Error("the family_auth_time expression no longer distinguishes an empty family from one " +
+			"opened without an authentication instant; a rotation can then choose the auth_time " +
+			"its successors state")
 	}
 }
 

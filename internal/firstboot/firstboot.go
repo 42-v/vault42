@@ -212,7 +212,7 @@ func openSink() (io.Writer, string, error) {
 // passes every mode test, while the credential is still readable through their
 // name for it.
 func openCredentialFile(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o600) // #nosec G304 -- the operator names their own credential file
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o600) // #nosec G304,G703 -- the operator names their own credential file
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
 			return nil, fmt.Errorf("%s: %s is a symlink, so the credential would be written to a path its author chose rather than the one configured",

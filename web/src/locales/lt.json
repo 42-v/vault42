@@ -279,7 +279,6 @@
   "identity.sexNotSpecified": "-- Nenurodyta --",
   "identity.sexMale": "Vyras",
   "identity.sexFemale": "Moteris",
-  "identity.sexPreferNotToSay": "Pageidauju neatsakyti",
   "identity.billingAddress": "Atsiskaitymo adresas",
   "identity.hideBilling": "Slėpti",
   "identity.addBilling": "Pridėti atsiskaitymo informaciją",
@@ -357,5 +356,25 @@
   "error.code_already_used": "Šis kodas jau panaudotas. Prašome naudoti naują.",
   "error.password_recently_used": "Neseniai naudojote šį slaptažodį. Prašome pasirinkti kitą.",
   "error.no_webauthn_credentials": "Šioje paskyroje neužregistruota jokių saugos raktų.",
-  "error.password_reset_required": "Ši paskyra turi iš naujo nustatyti slaptažodį. Nusiuntėme jums nuorodą el. paštu."
+  "error.password_reset_required": "Ši paskyra turi iš naujo nustatyti slaptažodį. Nusiuntėme jums nuorodą el. paštu.",
+
+  "login.twoFactorUnavailable": "Šiai paskyrai reikalingas antrasis veiksnys, tačiau čia jokio negalima naudoti. Kreipkitės į administratorių.",
+  "login.resendFailed": "Kodo nepavyko išsiųsti dar kartą. Po akimirkos bandykite iš naujo.",
+
+  "account.title": "Paskyra",
+  "account.profileHeading": "Profilis",
+  "account.displayName": "Rodomas vardas",
+  "account.profileSaved": "Jūsų profilis atnaujintas.",
+  "account.exportHeading": "Jūsų duomenys",
+  "account.exportDesc": "Atsisiųskite apie jus saugomų asmens duomenų kopiją JSON failu.",
+  "account.exportButton": "Atsisiųsti mano duomenis",
+  "account.linkedHeading": "Susietos prisijungimo paskyros",
+  "account.linkedEmpty": "Nėra susietų paskyrų.",
+  "account.unlink": "Atsieti",
+  "account.unlinkConfirm": "Atsieti šią paskyrą? Jei prisijungiate per ją ir neturite slaptažodžio, nebegalėsite prisijungti.",
+  "account.deleteHeading": "Ištrinti paskyrą",
+  "account.deleteDesc": "Taip visam laikui ištrinama jūsų paskyra ir su ja saugomi duomenys. Šio veiksmo atšaukti negalima.",
+  "account.deletePassword": "Patvirtinimui įveskite savo slaptažodį",
+  "account.deleteButton": "Ištrinti mano paskyrą",
+  "account.deleted": "Jūsų paskyra ištrinta."
 }

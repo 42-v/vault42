@@ -442,19 +442,12 @@ func TestMigrationsWithoutAPasswordFileStillUseTheDDLRole(t *testing.T) {
 // pod crash-loop with no way in. The stub database answers every query with
 // "relation does not exist", so this test drives all three of those paths at
 // once and asserts they logged and continued rather than exiting.
-//
-// The absence of the keystore-disabled warning is asserted too, but only
-// as a runtime sanity check that the 32-byte key reached the keystore.
-// Those init-error / ks==nil branches never ran (keystore.New errors only
-// on length, and LoadConfig already refused any other), so a process-level
-// test cannot see them. TestKeystoreInitHasNoDeadBranches is the check
-// that fails if they are put back.
 func TestGatewayStartsAgainstUnmigratedDatabase(t *testing.T) {
 	f := newFixture(t)
-	c := f.start(t)
+	c := f.start(t, "VAULT_KEY_ROTATION_DB=true")
 
 	c.waitForLog(t, "admin-gateway: first admin creation error:")
-	c.waitForLog(t, "admin-gateway: keystore ensure key error:")
+	c.waitForLog(t, "admin-gateway: keystore refresh error:")
 
 	out := c.stderr.String()
 	wantLines := []string{
@@ -466,9 +459,6 @@ func TestGatewayStartsAgainstUnmigratedDatabase(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("stderr does not contain %q:\n%s", want, out)
 		}
-	}
-	if strings.Contains(out, "keystore not initialized") {
-		t.Errorf("the keystore was disabled despite a valid 32-byte master key:\n%s", out)
 	}
 	// The bootstrap's first act is reading the once-only marker out of
 	// auth.admin_config: an empty auth.admin_users is not evidence of a first
@@ -483,162 +473,54 @@ func TestGatewayStartsAgainstUnmigratedDatabase(t *testing.T) {
 	}
 }
 
-// TestKeystoreInitHasNoDeadBranches is the failing-before test for the
-// unreachable keystore.New handling that used to sit in main().
+// TestGatewayNeverCreatesASigningKey pins the reason openKeyStore exists.
 //
-// keystore.New returns a non-nil error only when len(masterKey) != 32, and
-// LoadConfig already refuses any other length, so the previous
-//
-//	ks, err := keystore.New(...)
-//	if err != nil { log.Printf("... keystore init error ...") }
-//	if ks != nil { EnsureKey; StartRefreshLoop } else { log "not initialized" }
-//
-// pair could not run. A child-process test with a valid 32-byte key takes
-// the success path either way, which is why TestGatewayStartsAgainstUnmigratedDatabase
-// stayed green with the dead branches still there. This reads the AST of
-// main() and fails if either branch is restored: the error result of
-// keystore.New must be discarded, ks must not be nil-checked, and the
-// store must still be used so deleting the feature would not pass.
-func TestKeystoreInitHasNoDeadBranches(t *testing.T) {
+// The gateway used to call EnsureKey on every boot. In file mode nothing signs with
+// the database store, so the key routes acted on a key with no bearing on anything.
+// In database mode a gateway starting first generated the key the vault would then
+// find already present, so SIGNING_KEY_FILE was never imported. Creating the first
+// key belongs to the vault, and a process-level test cannot see which of the two got
+// there first, so this reads the source.
+// With no VAULT_KEY_ROTATION_DB the vault signs from a file, so a store here would
+// hold keys nobody signs with. Never opening it is what makes /admin/keys answer 503
+// rather than report the rotation of a key with no bearing on anything.
+func TestFileModeNeverTouchesTheKeyStore(t *testing.T) {
+	f := newFixture(t)
+	c := f.start(t)
+	c.waitForLog(t, "admin-gateway: listening on "+f.addr)
+	if f.pg.sawStatementContaining("signing_keys") {
+		t.Error("the gateway read auth.signing_keys in file mode")
+	}
+	c.signal(t, syscall.SIGTERM)
+	c.waitForExit(t)
+}
+
+func TestGatewayNeverCreatesASigningKey(t *testing.T) {
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("runtime.Caller failed")
 	}
 	srcPath := filepath.Join(filepath.Dir(thisFile), "main.go")
-
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, srcPath, nil, 0)
+	file, err := parser.ParseFile(token.NewFileSet(), srcPath, nil, 0)
 	if err != nil {
 		t.Fatalf("parse %s: %v", srcPath, err)
 	}
-
-	var mainFn *ast.FuncDecl
+	var sawRefresh bool
 	ast.Inspect(file, func(n ast.Node) bool {
-		fn, ok := n.(*ast.FuncDecl)
-		if ok && fn.Name.Name == "main" && fn.Recv == nil {
-			mainFn = fn
-			return false
-		}
-		return true
-	})
-	if mainFn == nil || mainFn.Body == nil {
-		t.Fatal("no func main in main.go")
-	}
-
-	var newAssign *ast.AssignStmt
-	ast.Inspect(mainFn.Body, func(n ast.Node) bool {
-		as, ok := n.(*ast.AssignStmt)
-		if !ok || len(as.Rhs) != 1 {
-			return true
-		}
-		call, ok := as.Rhs[0].(*ast.CallExpr)
+		sel, ok := n.(*ast.SelectorExpr)
 		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "New" {
-			return true
-		}
-		pkg, ok := sel.X.(*ast.Ident)
-		if !ok || pkg.Name != "keystore" {
-			return true
-		}
-		newAssign = as
-		return false
-	})
-	if newAssign == nil {
-		t.Fatal("main() no longer calls keystore.New; rewrite this test rather than treating that as the dead-branch fix")
-	}
-
-	if len(newAssign.Lhs) != 2 {
-		t.Fatalf("keystore.New is assigned to %d result(s), want 2 (store, discarded error)", len(newAssign.Lhs))
-	}
-	errName := astIdentName(newAssign.Lhs[1])
-	// The error is read rather than discarded. Discarding it satisfies coverage
-	// without a single exclusion entry, and costs an errcheck suppression plus a
-	// nil dereference on the line below the day keystore.New grows a second
-	// error path. Reading it and dying loudly is one uncoverable line, which is
-	// what the exclusion register exists for.
-	//
-	// What keeps that line honestly unreachable is not this call site but
-	// keystore.New itself, so that is what gets pinned, below.
-	if errName == "" {
-		t.Fatalf("keystore.New error result at line %d is neither named nor discarded",
-			fset.Position(newAssign.Pos()).Line)
-	}
-
-	ksName := astIdentName(newAssign.Lhs[0])
-	if ksName == "" || ksName == "_" {
-		t.Fatal("keystore.New store result is not a named identifier")
-	}
-
-	var nilGuards []int
-	ast.Inspect(mainFn.Body, func(n ast.Node) bool {
-		ifs, ok := n.(*ast.IfStmt)
-		if !ok {
-			return true
-		}
-		if astComparesToNil(ifs.Cond, ksName) {
-			nilGuards = append(nilGuards, fset.Position(ifs.Pos()).Line)
-		}
-		return true
-	})
-	if len(nilGuards) > 0 {
-		t.Fatalf("main() still nil-checks %s at line(s) %v; that branch is unreachable after LoadConfig", ksName, nilGuards)
-	}
-
-	var sawEnsure, sawRefresh bool
-	ast.Inspect(mainFn.Body, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		recv, ok := sel.X.(*ast.Ident)
-		if !ok || recv.Name != ksName {
 			return true
 		}
 		switch sel.Sel.Name {
 		case "EnsureKey":
-			sawEnsure = true
-		case "StartRefreshLoop":
+			t.Errorf("main.go calls EnsureKey, so the gateway can create the key the vault is meant to import")
+		case "Refresh":
 			sawRefresh = true
 		}
 		return true
 	})
-	if !sawEnsure || !sawRefresh {
-		t.Fatalf("main() does not use the keystore (EnsureKey=%v StartRefreshLoop=%v); the dead branches must be deleted, not the feature", sawEnsure, sawRefresh)
-	}
-}
-
-func astIdentName(e ast.Expr) string {
-	id, ok := e.(*ast.Ident)
-	if !ok {
-		return fmt.Sprintf("%T", e)
-	}
-	return id.Name
-}
-
-func astComparesToNil(expr ast.Expr, name string) bool {
-	switch e := expr.(type) {
-	case *ast.ParenExpr:
-		return astComparesToNil(e.X, name)
-	case *ast.UnaryExpr:
-		return astComparesToNil(e.X, name)
-	case *ast.BinaryExpr:
-		if e.Op == token.LAND || e.Op == token.LOR {
-			return astComparesToNil(e.X, name) || astComparesToNil(e.Y, name)
-		}
-		if e.Op != token.EQL && e.Op != token.NEQ {
-			return false
-		}
-		x, y := astIdentName(e.X), astIdentName(e.Y)
-		return (x == name && y == "nil") || (x == "nil" && y == name)
-	default:
-		return false
+	if !sawRefresh {
+		t.Error("main.go no longer refreshes the store, so this no longer covers how it loads keys")
 	}
 }
 
@@ -676,7 +558,7 @@ func TestListenerEnforcesMutualTLS13(t *testing.T) {
 	t.Run("client pinned to TLS 1.2 is refused", func(t *testing.T) {
 		cfg := f.pki.tlsClientConfig()
 		cfg.MinVersion = tls.VersionTLS12
-		cfg.MaxVersion = tls.VersionTLS12
+		cfg.MaxVersion = tls.VersionTLS12 // #nosec G402 -- refusing this exact version is what the subtest asserts
 
 		client := &http.Client{
 			Timeout:   10 * time.Second,
