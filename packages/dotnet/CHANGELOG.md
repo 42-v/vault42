@@ -1,8 +1,8 @@
 # Vault42 .NET SDK — Changelog
 
-## Unreleased
+## 1.3.0 — 2026-12-12
 
-### Changed -- read before upgrading the Vault server past 1.1.3
+### Changed -- read before upgrading the Vault server past 1.2.0
 
 - **Client-credentials tokens are no longer accepted by default.** The server now issues them
   with `token_type=client` where it used to issue `Bearer`, and `VaultAuthenticationHandler`

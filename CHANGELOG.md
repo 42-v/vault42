@@ -1,12 +1,16 @@
 # Changelog
 
-## [Unreleased]
+## 1.3.0 (2026-12-12)
 
 Fixes from the security review of 1.1.3, carried onto 1.2.0. Six migrations (047 to 052), new
 error codes and admin routes, and several changes a client, relying party or
 operator can see; three of them are breaking (client-credentials tokens have
 their own `token_type`, `DELETE /user/account` requires step-up, and the
 production profile requires `TRUSTED_PROXIES`). See `docs/UPGRADING.md`.
+
+A minor release although those three break: each is the fix for a finding, and
+`SECURITY.md` ("Versioning and compatibility") now says when a security fix may
+change the public surface without a major bump.
 
 ### Fixed -- security
 
@@ -318,7 +322,7 @@ production profile requires `TRUSTED_PROXIES`). See `docs/UPGRADING.md`.
   which is also what resets the password. A relying party that requires
   `aal:2` now refuses users with no enrolled factor.
 
-## 1.2.0 (unreleased)
+## 1.2.0 (2026-12-12)
 
 A minor release: new routes in the SPA and new API in the Vue SDK, and two migrations: 045
 keeps a federated login's `auth_time` on its refresh family, and 046 makes the erasure

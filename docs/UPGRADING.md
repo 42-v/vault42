@@ -26,7 +26,7 @@ executed, it says so.
 
 ---
 
-## 1.2.0 to the next release
+## 1.2.0 to 1.3.0
 
 This release carries the 1.1.3 security review's fixes onto 1.2.0. An upgrade from 1.1.3 reads
 the section after this one first.
