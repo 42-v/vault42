@@ -59,10 +59,10 @@ requires the `clientAuth` extended key usage on client certificates: reissue the
 `scripts/generate-admin-certs.sh`, or set `ADMIN_GW_ALLOW_CLIENT_CERT_WITHOUT_EKU=true` for
 leaves that carry no EKU at all.
 
-**Schema.** v1.1.3 shipped 43 migrations; this release ships 51, so an upgrade applies 8: 045
-and 046 from 1.2.0 (next section) and 047 to 052 below. A deployment already running a 1.2.0
-build has 45 and applies the last 6. Apply them before the new binaries start: both planes
-read `sessions_valid_after` and `auth.global_session_epoch` on every user lookup.
+**Schema.** v1.2.0 shipped 45 migrations; this release ships 51, so an upgrade applies 6: 047
+to 052 below. A deployment still on 1.1.3 has 43 and applies 8, with 045 and 046 from 1.2.0
+(next section) first. Apply them before the new binaries start: both planes read
+`sessions_valid_after` and `auth.global_session_epoch` on every user lookup.
 
 047 adds two triggers and changes no row. On `auth.clients` it refuses an `id` that is a
 user's id and an admin-tier role name from any writer, and a role outside `service` /
