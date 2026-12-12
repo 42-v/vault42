@@ -89,10 +89,11 @@ change the public surface without a major bump.
   state-changing handler runs and refuses the request with the same answer when
   it cannot; an admin login whose `admin_login` row cannot be written is refused
   and its session revoked. See `docs/admin-gateway.md`.
-* **Go 1.27.4.** GO-2026-6859: a standard-library bug reachable in
-  `cmd/bridge`, where unauthenticated requests crashed the process (`concurrent
-  map writes`) when `BRIDGE_MAX_BODY_BYTES` was about 2 MiB or less. go.mod's
-  toolchain, both modules and all three Dockerfiles move together.
+* **Unauthenticated requests could crash `cmd/bridge` (GO-2026-6859).** A
+  standard-library bug, reachable in the bridge: `concurrent map writes` when
+  `BRIDGE_MAX_BODY_BYTES` was about 2 MiB or less. Nothing moves in this
+  release: 1.2.0's toolchain (Go 1.27.5) already carries the fix. Listed here
+  because the review found it reachable on 1.1.3.
 * **A provider's token endpoint could write lines into the server log.** The
   refused response body was formatted into the exchange error verbatim, up to a
   megabyte of it, and the OAuth callback logs that error. The error now carries
