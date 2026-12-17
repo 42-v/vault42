@@ -478,7 +478,7 @@ type MockClientRepo struct {
 	ListFn       func(ctx context.Context) ([]*model.Client, error)
 	UpdateFn     func(ctx context.Context, client *model.Client) error
 	DeactivateFn func(ctx context.Context, id string) error
-	// RotateSecretFn stands in for the conditional UPDATE: a test modelling a
+	// RotateSecretFn stands in for the conditional UPDATE: a test modeling a
 	// revoked client returns repository.ErrClientInactive from it.
 	RotateSecretFn func(ctx context.Context, id, secretHash string) error
 }

@@ -548,6 +548,7 @@ func (m *mockAdminUserRepo) Update(context.Context, *model.AdminUser) error   { 
 func (m *mockAdminUserRepo) SetPendingTOTPSecret(context.Context, string, string) error {
 	return nil
 }
+
 func (m *mockAdminUserRepo) IncrementFailedLogin(context.Context, string) (int, error) {
 	return 0, nil
 }

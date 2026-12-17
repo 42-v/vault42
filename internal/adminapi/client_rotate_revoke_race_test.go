@@ -17,8 +17,10 @@ import (
 // statements: Deactivate sets active=false, RotateSecret writes only the hash
 // and only while the client is active.
 func TestRotateClientSecret_DoesNotUndoARevokeThatLandsDuringIt(t *testing.T) {
-	stored := &model.Client{ID: "11111111-1111-1111-1111-111111111111", Name: "svc", Role: "service",
-		Active: true, Scopes: []string{"mint:token"}, SecretHash: "old-hash"}
+	stored := &model.Client{
+		ID: "11111111-1111-1111-1111-111111111111", Name: "svc", Role: "service",
+		Active: true, Scopes: []string{"mint:token"}, SecretHash: "old-hash",
+	}
 	clients := &mocks.MockClientRepo{
 		GetByIDFn: func(context.Context, string) (*model.Client, error) {
 			snapshot := *stored

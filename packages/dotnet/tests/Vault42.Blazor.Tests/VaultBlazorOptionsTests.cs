@@ -61,6 +61,18 @@ public class VaultBlazorOptionsTests
         Assert.Equal("/", options.PostLogoutRedirectUri);
     }
 
+    // A request with no URI, or a relative one, has no origin to compare, so the
+    // token is never attached to it (V42C-15).
+    [Fact]
+    public void MaySendTokenTo_RefusesAMissingOrRelativeUri()
+    {
+        var options = new VaultBlazorOptions { Authority = "https://id.example.com" };
+
+        Assert.False(options.MaySendTokenTo(null));
+        Assert.False(options.MaySendTokenTo(new Uri("/api/data", UriKind.Relative)));
+        Assert.True(options.MaySendTokenTo(new Uri("https://id.example.com/user/profile")));
+    }
+
     [Fact]
     public void RefreshDefaults_AreProactiveAndOn()
     {

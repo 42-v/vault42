@@ -236,12 +236,16 @@ func TestRefreshRefusesASigningKeyRowSealedAsABlob(t *testing.T) {
 	}
 
 	now := time.Now()
-	genuineRow := [][]byte{[]byte(genuineKID), genuineEnc, genuinePub, []byte("RS256"), []byte("active"),
-		keystoreTimestamptz(now.Add(-time.Hour)), nil, nil}
+	genuineRow := [][]byte{
+		[]byte(genuineKID), genuineEnc, genuinePub, []byte("RS256"), []byte("active"),
+		keystoreTimestamptz(now.Add(-time.Hour)), nil, nil,
+	}
 	retiredRow := func(kid string, enc []byte) [][]byte {
-		return [][]byte{[]byte(kid), enc, attackerPub, []byte("RS256"), []byte("retired"),
+		return [][]byte{
+			[]byte(kid), enc, attackerPub, []byte("RS256"), []byte("retired"),
 			keystoreTimestamptz(now.Add(-time.Minute)), keystoreTimestamptz(now.Add(-time.Minute)),
-			keystoreTimestamptz(now.Add(24 * time.Hour))}
+			keystoreTimestamptz(now.Add(24 * time.Hour)),
+		}
 	}
 	published := func(t *testing.T, rows [][][]byte) map[string]*rsa.PublicKey {
 		t.Helper()
@@ -299,7 +303,7 @@ func TestRefreshRefusesASigningKeyRowSealedAsABlob(t *testing.T) {
 	t.Run("a genuine retired key under the modulus-only kid still loads", func(t *testing.T) {
 		// Keys generated before 1.0.0 are filed under a kid hashed from the
 		// modulus alone; the check must not drop them from JWKS.
-		h := sha256.Sum256(attacker.PublicKey.N.Bytes())
+		h := sha256.Sum256(attacker.N.Bytes())
 		s := hex.EncodeToString(h[:8])
 		legacyKID := s[:8] + "-" + s[8:]
 		enc, err := vaultcrypto.Encrypt(attackerPEM, masterKey, []byte(legacyKID))

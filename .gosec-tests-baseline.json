@@ -330,6 +330,24 @@
     },
     {
       "rule": "G101",
+      "file": "internal/seed/seed_admin_revoked_test.go",
+      "line_text": "const password = \"seed-file-password-1\"",
+      "count": 1
+    },
+    {
+      "rule": "G101",
+      "file": "internal/seed/seed_admin_revoked_test.go",
+      "line_text": "sf := &File{Admins: []AdminSeed{{Username: \"ops\", Password: \"seed-file-password-1\", Role: \"operator\"}}}",
+      "count": 2
+    },
+    {
+      "rule": "G101",
+      "file": "internal/seed/seed_admin_revoked_test.go",
+      "line_text": "sf.Admins = append(sf.Admins, AdminSeed{Username: \"newcomer\", Password: \"a-third-seed-password\", Role: \"viewer\"})",
+      "count": 1
+    },
+    {
+      "rule": "G101",
       "file": "tests/attack/atk_db_erasure_svcdoc_residue_test.go",
       "line_text": "154: now := time.Now().UTC() 155: u := &model.User{ 156: ID: atkDBRandomID(t), 157: Email: email, 158: EmailVerified: true, 159: PasswordHash: \"$argon2id$placeholder\", 160: Locale: \"en\", 161: CreatedAt: now, 162: UpdatedAt: now, 163: } 164: if err := postgres.NewUserRepo(&postgres.DB{Pool: owner}).Create(context.Background(), u); err != nil {",
       "count": 1
@@ -612,6 +630,12 @@
     },
     {
       "rule": "G115",
+      "file": "internal/keystore/keystore_blob_kid_test.go",
+      "line_text": "j := int(x % uint32(i+1))",
+      "count": 1
+    },
+    {
+      "rule": "G115",
       "file": "internal/keystore/keystore_truncated_refresh_test.go",
       "line_text": "binary.BigEndian.PutUint64(b, uint64((ts.Unix()-keystorePostgresEpochOff)*1_000_000))",
       "count": 1
@@ -797,6 +821,6 @@
       "count": 1
     }
   ],
-  "lines": 129,
-  "total": 143
+  "lines": 133,
+  "total": 148
 }

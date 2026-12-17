@@ -214,6 +214,7 @@ func (unreachableSvcDocClients) GetByID(context.Context, string) (*model.Client,
 func (unreachableSvcDocClients) GetByName(context.Context, string) (*model.Client, error) {
 	return nil, errors.New("client directory unavailable")
 }
+
 func (unreachableSvcDocClients) List(context.Context) ([]*model.Client, error)      { return nil, nil }
 func (unreachableSvcDocClients) Update(context.Context, *model.Client) error        { return nil }
 func (unreachableSvcDocClients) Deactivate(context.Context, string) error           { return nil }
