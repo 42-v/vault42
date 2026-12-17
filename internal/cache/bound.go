@@ -19,7 +19,12 @@ import (
 //   - plant confirm:<sub> = <their own jti> and pass the step-up gate;
 //   - plant oauth_link:<sha256(T)> = a pending link naming the victim's account,
 //     their own provider identity and a browser cookie of their choosing, and
-//     attach that identity to the account by opening the confirm URL with T.
+//     attach that identity to the account by opening the confirm URL with T;
+//   - plant acctstate:<sub> = an account state with no ban, lock, disable or
+//     revocation, and keep a banned user's live access token working on every
+//     route that reads the cached state, until the token expires (V42C-21);
+//   - plant clientactive:<client> = "1" and keep a revoked client's token
+//     minting or unwrapping until it expires (V42C-21).
 //
 // The keys are plain SHA-256 of a bearer token, or a user id, so the key names
 // were never a secret. The value is now sealed instead: an HMAC under the
@@ -33,8 +38,10 @@ import (
 // Entries written by a version without this wrapper read as absent too, so a
 // reset or verification link, or a step-up window, opened just before a rolling
 // upgrade has to be requested again. All four are short-lived (one hour, one
-// day, five minutes, fifteen minutes).
-var BoundPrefixes = []string{"reset:", "verify:", "confirm:", "oauth_link:"}
+// day, five minutes, fifteen minutes). An unsealed acctstate: or clientactive:
+// entry left by an older version is a miss, and the reader goes to the row, as
+// it does for any entry it cannot decode.
+var BoundPrefixes = []string{"reset:", "verify:", "confirm:", "oauth_link:", "acctstate:", "clientactive:"}
 
 // boundTag separates the value from its MAC. The MAC is read from the last
 // occurrence, so a value that contains it (a provider's subject inside an

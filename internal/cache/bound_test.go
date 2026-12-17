@@ -17,7 +17,7 @@ func TestM24BoundCacheRefusesPlantedEntries(t *testing.T) {
 	defer inner.Close()
 	c := NewBound(inner, []byte("server-hmac-secret-0123456789abcdef"))
 
-	for _, key := range []string{"reset:abc", "verify:abc", "confirm:user-1", "oauth_link:abc"} {
+	for _, key := range []string{"reset:abc", "verify:abc", "confirm:user-1", "oauth_link:abc", "acctstate:user-1", "clientactive:client-1"} {
 		t.Run(key, func(t *testing.T) {
 			// Planted raw, as an attacker with Redis write (or the previous
 			// version during a rolling upgrade) would leave it.
