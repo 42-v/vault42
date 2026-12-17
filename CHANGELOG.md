@@ -33,7 +33,7 @@
 
 ## 1.3.0 (2026-12-12)
 
-Fixes from the security review of 1.1.3, carried onto 1.2.0. Six migrations (047 to 052), new
+Fixes from the security review of 1.1.3, carried onto 1.2.0. Seven migrations (047 to 053), new
 error codes and admin routes, and several changes a client, relying party or
 operator can see; four of them are breaking (client-credentials tokens have
 their own `token_type`, `DELETE /user/account` requires step-up, the
@@ -62,6 +62,12 @@ change the public surface without a major bump.
   only when the database shows the row was written by the erasure of the account
   it names (migration 052) and that account is tombstoned; `--require-verified`
   drops the rest.
+
+* **An app role could tombstone any signing-key kid (V42C-12).** 026's two
+  `SECURITY DEFINER` tombstone trigger functions kept `EXECUTE` for `PUBLIC`,
+  so `vault_app` or `vault_admin` could attach the record function to a
+  temporary table of its own and write a permanent tombstone for any kid.
+  Migration 053 revokes it; the triggers on `auth.signing_keys` still fire.
 
 * **One escrow row blinded `cmd/recover` (L-43).** A `deleted_at` of
   `infinity` or past year 9999, insertable by either app role and deletable by

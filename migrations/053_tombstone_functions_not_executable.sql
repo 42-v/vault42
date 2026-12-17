@@ -1,0 +1,41 @@
+-- ============================================================================
+-- 053: the signing-key tombstone trigger functions are not callable (V42C-12)
+-- ============================================================================
+--
+-- 026 created auth.record_signing_key_tombstone() and
+-- auth.deny_tombstoned_signing_kid_insert() as SECURITY DEFINER, so they run
+-- with the migration role's rights, and never revoked EXECUTE from PUBLIC.
+-- Every other definer function in these migrations carries that REVOKE (012,
+-- 015, 018, 030 to 037, 046). Without it a holder of vault_app or vault_admin
+-- can attach the record function to a table of their own, a temporary table
+-- for instance, since PostgreSQL grants TEMP on the database to PUBLIC:
+--
+--     CREATE TEMP TABLE t (kid TEXT, status TEXT);
+--     CREATE TRIGGER x AFTER DELETE ON t FOR EACH ROW
+--         EXECUTE FUNCTION auth.record_signing_key_tombstone();
+--     INSERT INTO t VALUES ('<any kid>', 'retired');
+--     DELETE FROM t;
+--
+-- That writes a tombstone for any kid, which neither app role can remove, and
+-- the kid can never be imported again. Denial of service only, and the class
+-- AR-15 accepts, but it needs the owner role to undo and 026 says no service
+-- role reaches auth.signing_key_tombstones.
+--
+-- WHAT CHANGES
+--
+-- EXECUTE on both functions is revoked from PUBLIC. CREATE TRIGGER needs
+-- EXECUTE on the trigger function, so the statement above now fails. Firing a
+-- trigger does not check EXECUTE: the triggers 026 put on auth.signing_keys
+-- keep running for vault_app's DELETE (the reaper) and INSERT (rotation and
+-- import), as tests/integration/postgres_tombstone_function_grants_test.go
+-- shows on a real PostgreSQL.
+--
+-- TEMP is left as it is. Revoking it needs the database owner, which the
+-- migration role need not be, and once EXECUTE is gone a temporary table can
+-- no longer borrow either function.
+--
+-- No row changes. A tombstone written the old way before this migration is
+-- indistinguishable from a genuine one; the owner role can delete it.
+
+REVOKE ALL ON FUNCTION auth.record_signing_key_tombstone() FROM PUBLIC;
+REVOKE ALL ON FUNCTION auth.deny_tombstoned_signing_kid_insert() FROM PUBLIC;

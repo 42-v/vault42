@@ -78,8 +78,8 @@ requires the `clientAuth` extended key usage on client certificates: reissue the
 `scripts/generate-admin-certs.sh`, or set `ADMIN_GW_ALLOW_CLIENT_CERT_WITHOUT_EKU=true` for
 leaves that carry no EKU at all.
 
-**Schema.** v1.2.0 shipped 45 migrations; this release ships 51, so an upgrade applies 6: 047
-to 052 below. A deployment still on 1.1.3 has 43 and applies 8, with 045 and 046 from 1.2.0
+**Schema.** v1.2.0 shipped 45 migrations; this release ships 52, so an upgrade applies 7: 047
+to 053 below. A deployment still on 1.1.3 has 43 and applies 9, with 045 and 046 from 1.2.0
 (next section) first. Apply them before the new binaries start: both planes read
 `sessions_valid_after` and `auth.global_session_epoch` on every user lookup.
 
@@ -126,6 +126,13 @@ operator, as the migration role, runs `UPDATE auth.erasure_policy SET escrow_req
 (neither app role can). The 1.2.0 binary passes the same arguments, so it runs unchanged on the
 052 schema, under the same refusal. Rows written before 052 have no claim and read as
 `unverified` in `cmd/recover`.
+
+053 (V42C-12) revokes `EXECUTE` from `PUBLIC` on 026's two `SECURITY DEFINER` trigger functions,
+`auth.record_signing_key_tombstone()` and `auth.deny_tombstoned_signing_kid_insert()`. Neither
+app role can call them or attach them to a table of its own any more, which is how a role holder
+could write a signing-key tombstone for any kid. The triggers on `auth.signing_keys` fire as
+before, so rotation, import and the reaper are unchanged. No row changes. A tombstone written
+that way before the upgrade looks like any other; the migration role can delete one.
 
 `cmd/recover` (M-15) reads two more tables: run it as a role with SELECT on
 `auth.erasure_escrow_claims` and `auth.users` (the migration role has both). Every output line
