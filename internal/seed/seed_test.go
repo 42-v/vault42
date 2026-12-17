@@ -54,6 +54,10 @@ func (m *mockUserRepo) ReplacePendingPassword(context.Context, string, string) (
 	return true, nil
 }
 
+func (m *mockUserRepo) SupersedePendingRegistration(context.Context, string, string, string) (bool, error) {
+	return false, nil
+}
+
 func (m *mockUserRepo) VerifyEmailForPassword(context.Context, string, string) (bool, error) {
 	return true, nil
 }

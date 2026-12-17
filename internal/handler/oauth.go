@@ -244,6 +244,41 @@ func normalizedProviderEmail(raw string) string {
 
 // logRefusedLink records a refused identity link. Both refusal sites log the
 // same shape so the two are indistinguishable in an incident review.
+// takeOverPendingSignup lets the owner of an address, proven by a provider
+// that verified it, have the account a stranger's never-verified password
+// signup is holding (V42C-19). Anyone can register an address they do not
+// own, and until then the owner's first federated sign-in was answered 409.
+//
+// Only a pending row yields: never verified, never signed in to, not banned,
+// disabled, erased, import-pending or under a forced reset. The repository
+// checks that in the same statement that takes the row over, so a verification
+// or a sign-in that lands first wins and this returns false, and the caller
+// keeps the 409. A verified account is never taken over: it gets the 409, or
+// the owner's link confirmation, as before.
+//
+// The row keeps its id and becomes a verified account with no password and the
+// provider's profile; the earlier registrant's password, its history and its
+// verification link are gone. The caller then links the identity and signs in.
+func (h *OAuthHandler) takeOverPendingSignup(r *http.Request, providerName string, userInfo *oauth2.UserInfo, existing *model.User) (bool, error) {
+	if !userInfo.EmailVerified || existing.EmailVerified {
+		return false, nil
+	}
+	taken, err := h.users.SupersedePendingRegistration(r.Context(), existing.ID,
+		sanitize.String(userInfo.Name, 100), sanitize.AvatarURL(userInfo.AvatarURL))
+	if err != nil || !taken {
+		return false, err
+	}
+	log.Printf("oauth: a verified %s sign-in took over the pending signup %s", httputil.SafeLogValue(providerName), existing.ID) // #nosec G706 -- sanitized via SafeLogValue
+	if h.auditLog != nil {
+		h.auditLog.Log(r.Context(), audit.Registration, existing.ID, "", middleware.ClientIP(r), // #nosec G104 -- audit is best-effort, never blocks auth flow
+			r.Header.Get("User-Agent"), "", "", map[string]interface{}{
+				"action":   "pending_registration_superseded",
+				"provider": providerName,
+			})
+	}
+	return true, nil
+}
+
 func logRefusedLink(providerName string, userInfo *oauth2.UserInfo, existing *model.User) {
 	log.Printf("oauth: refusing to link %s to existing user %s (oauth_verified=%v, user_verified=%v)", // #nosec G706 -- sanitized via SafeLogValue
 		httputil.SafeLogValue(providerName), existing.ID, userInfo.EmailVerified, existing.EmailVerified)
@@ -479,15 +514,23 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if existingUser != nil {
-			if !linkableToExistingAccount(userInfo, existingUser) {
+			if linkableToExistingAccount(userInfo, existingUser) {
+				// The account exists and this identity is not linked to it.
+				// Neither link nor sign in: ask the owner (oauth_link.go).
+				h.beginLinkConfirmation(w, r, providerName, userInfo, existingUser)
+				return
+			}
+			taken, err := h.takeOverPendingSignup(r, providerName, userInfo, existingUser)
+			if err != nil {
+				WriteError(w, http.StatusInternalServerError, "internal_error")
+				return
+			}
+			if !taken {
 				logRefusedLink(providerName, userInfo, existingUser)
 				WriteError(w, http.StatusConflict, "email_already_registered")
 				return
 			}
-			// The account exists and this identity is not linked to it. Neither
-			// link nor sign in: ask the owner (oauth_link.go).
-			h.beginLinkConfirmation(w, r, providerName, userInfo, existingUser)
-			return
+			userID = existingUser.ID
 		} else {
 			// Create new user
 			newID, err := vaultcrypto.RandomUUID()
@@ -527,15 +570,23 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 						WriteError(w, http.StatusInternalServerError, "internal_error")
 						return
 					}
-					if !linkableToExistingAccount(userInfo, raceUser) {
+					if linkableToExistingAccount(userInfo, raceUser) {
+						// Somebody else's row won the race, so this is the
+						// existing-account case and takes the same path.
+						h.beginLinkConfirmation(w, r, providerName, userInfo, raceUser)
+						return
+					}
+					taken, takeErr := h.takeOverPendingSignup(r, providerName, userInfo, raceUser)
+					if takeErr != nil {
+						WriteError(w, http.StatusInternalServerError, "internal_error")
+						return
+					}
+					if !taken {
 						logRefusedLink(providerName, userInfo, raceUser)
 						WriteError(w, http.StatusConflict, "email_already_registered")
 						return
 					}
-					// Somebody else's row won the race, so this is the
-					// existing-account case and takes the same path.
-					h.beginLinkConfirmation(w, r, providerName, userInfo, raceUser)
-					return
+					userID = raceUser.ID
 				} else {
 					WriteError(w, http.StatusInternalServerError, "internal_error")
 					return

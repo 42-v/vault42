@@ -401,6 +401,37 @@ func (r *UserRepo) ReplacePendingPassword(ctx context.Context, id, passwordHash 
 	return tag.RowsAffected() == 1, nil
 }
 
+// SupersedePendingRegistration hands a signup nobody has completed to the
+// owner of the address, proven by a provider that verified it (V42C-19). In one
+// statement, and only while the row is still pending (ReplacePendingPassword's
+// predicate): the password becomes the "!oauth" sentinel, the address is marked
+// verified, the profile becomes the provider's, and the earlier registrant's
+// password history is deleted. Their verification link dies with the password
+// (VerifyEmailForPassword compares its digest). vault_app may not DELETE from
+// auth.users (migration 041), so the row is taken over rather than removed;
+// a pending row has never signed in, so nothing else hangs off it. It reports
+// false when the row was verified, signed in to or otherwise claimed meanwhile.
+func (r *UserRepo) SupersedePendingRegistration(ctx context.Context, id, displayName, avatarURL string) (bool, error) {
+	var n int
+	err := r.db.Pool.QueryRow(ctx,
+		`WITH taken AS (
+		    UPDATE auth.users
+		       SET password_hash = '!oauth', email_verified = TRUE,
+		           display_name = $2, avatar_url = $3, locale = '', updated_at = NOW()
+		     WHERE id = $1 AND deleted = FALSE AND email_verified = FALSE AND last_login_at IS NULL
+		       AND banned = FALSE AND disabled = FALSE AND import_pending = FALSE AND must_reset_password = FALSE
+		 RETURNING id
+		 ), history AS (
+		    DELETE FROM auth.password_history WHERE user_id IN (SELECT id FROM taken)
+		 )
+		 SELECT count(*) FROM taken`,
+		id, displayName, avatarURL).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("supersede pending registration: %w", err)
+	}
+	return n == 1, nil
+}
+
 // VerifyEmailForPassword marks the address verified if the password hash is
 // still passwordHash, the one the caller checked the link's digest against.
 // See ReplacePendingPassword.

@@ -69,6 +69,16 @@ change the public surface without a major bump.
   temporary table of its own and write a permanent tombstone for any kid.
   Migration 053 revokes it; the triggers on `auth.signing_keys` still fire.
 
+* **A stranger's unverified signup locked the owner out of federated sign-in
+  (V42C-19).** Anyone can register an address they do not own, and the owner's
+  first sign-in through a provider that verified it was answered 409
+  `email_already_registered`. A never-verified signup that has never signed in
+  now yields: the row is taken over in place in one conditional statement
+  (password removed, address verified, the earlier registrant's password
+  history and verification link gone), the identity is linked, and a
+  `registration` audit row records it. A verified account still gets the
+  owner's link confirmation, and any other unverified row still gets the 409.
+
 * **One escrow row blinded `cmd/recover` (L-43).** A `deleted_at` of
   `infinity` or past year 9999, insertable by either app role and deletable by
   neither, ended every run with exit 1 and nothing recovered. It now costs that

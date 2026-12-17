@@ -2992,7 +2992,7 @@ Also sets the `__Host-refresh_token` HttpOnly cookie. The `code` is a one-time e
 | 403 | `account_banned` | The resolved account is banned |
 | 403 | `account_disabled` | The resolved account is disabled |
 | 403 | `account_locked` | The account carries an operator lock, or the shared MFA-failure lockout is active. Refused before the account is claimed and before any challenge token is issued |
-| 409 | `email_already_registered` | A verified provider asserted an address held by an account whose own email is unverified; linking is refused to prevent takeover. Unverified providers are refused earlier via the `#error=verification_required` redirect. |
+| 409 | `email_already_registered` | A verified provider asserted an address held by an account whose own email is unverified and that is not a pending signup (it has signed in, or is banned, disabled, import-pending or under a forced reset); linking is refused to prevent takeover. A never-verified password signup that has never signed in is not a 409: it yields to the verified provider, which takes the row over in place (password removed, address verified, provider profile, `registration` audit row with `action: pending_registration_superseded`) and signs in. Unverified providers are refused earlier via the `#error=verification_required` redirect. |
 | 429 | `session_limit_reached` | The concurrent-session cap is full. Raised either by the pre-check or by the capped insert, which is the one that holds under concurrent callbacks |
 | 502 | `provider_error` | Token exchange or user info request failed |
 | 500 | `internal_error` | Server error |

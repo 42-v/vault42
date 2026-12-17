@@ -72,6 +72,13 @@ type UserRepository interface {
 	// reports false when the row was verified, signed in to or otherwise
 	// claimed in the meantime.
 	ReplacePendingPassword(ctx context.Context, id, passwordHash string) (bool, error)
+	// SupersedePendingRegistration hands a registration nobody has completed
+	// to a federated sign-in whose provider verified the address: the row
+	// becomes a verified, password-less account with the given profile and
+	// loses the earlier registrant's password history, in the same statement
+	// that checks it is still pending. It reports false when the row was
+	// verified, signed in to or otherwise claimed in the meantime.
+	SupersedePendingRegistration(ctx context.Context, id, displayName, avatarURL string) (bool, error)
 	// VerifyEmailForPassword marks the address verified only while the
 	// account's password hash is still passwordHash, the hash the caller has
 	// just checked the verification link's keyed digest against
