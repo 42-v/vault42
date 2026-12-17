@@ -16,7 +16,10 @@ import (
 //     a token T of their own choosing (both writers: the reset request and the
 //     import claim);
 //   - plant verify:<sha256(T)> = <id>|<digest> and verify any address;
-//   - plant confirm:<sub> = <their own jti> and pass the step-up gate.
+//   - plant confirm:<sub> = <their own jti> and pass the step-up gate;
+//   - plant oauth_link:<sha256(T)> = a pending link naming the victim's account,
+//     their own provider identity and a browser cookie of their choosing, and
+//     attach that identity to the account by opening the confirm URL with T.
 //
 // The keys are plain SHA-256 of a bearer token, or a user id, so the key names
 // were never a secret. The value is now sealed instead: an HMAC under the
@@ -29,13 +32,14 @@ import (
 //
 // Entries written by a version without this wrapper read as absent too, so a
 // reset or verification link, or a step-up window, opened just before a rolling
-// upgrade has to be requested again. All three are short-lived (one hour, one
-// day, five minutes).
-var BoundPrefixes = []string{"reset:", "verify:", "confirm:"}
+// upgrade has to be requested again. All four are short-lived (one hour, one
+// day, five minutes, fifteen minutes).
+var BoundPrefixes = []string{"reset:", "verify:", "confirm:", "oauth_link:"}
 
-// boundTag separates the value from its MAC. None of the bound values (a user
-// id, id|hex digest, a JWT id) can contain it, and the MAC is read from the
-// last occurrence in any case.
+// boundTag separates the value from its MAC. The MAC is read from the last
+// occurrence, so a value that contains it (a provider's subject inside an
+// oauth_link: record could) still opens: what follows the last tag is always
+// the hex MAC seal appended.
 const boundTag = "#cb1:"
 
 // boundCache seals values under BoundPrefixes and refuses unsealed ones.

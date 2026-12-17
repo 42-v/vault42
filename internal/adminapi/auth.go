@@ -114,8 +114,12 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Check account lockout
+	// Check account lockout. The dummy hash runs here as well: refused before
+	// Argon2, a locked account answered in microseconds where an unknown
+	// username takes a full hash, and five wrong passwords put any existing
+	// username in that state, so the gap told a caller which usernames exist.
 	if admin.LockedUntil != nil && time.Now().Before(*admin.LockedUntil) {
+		_, _ = vaultcrypto.VerifyPassword(req.Password, vaultcrypto.DummyHash, h.pepper)
 		_ = h.auditLog.Log(ctx, audit.AdminLoginFailure, admin.ID, "", clientIP, r.UserAgent(), "", "", map[string]interface{}{
 			"reason": "account_locked",
 		})

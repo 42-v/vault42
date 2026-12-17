@@ -96,7 +96,8 @@ func TestMFAVerify_ChallengeCompletionIsTheWholeResponse(t *testing.T) {
 	t.Run("email_otp", func(t *testing.T) {
 		const code = "418420"
 		hmacSecret := []byte("test-email-otp-hmac-secret")
-		signature := vaultcrypto.HMACSign([]byte(code), hmacSecret)
+		// The stored value covers the cache key as well as the code.
+		signature := vaultcrypto.HMACSign([]byte("email_otp:user-1:chal-email\x00"+code), hmacSecret)
 
 		mfaSvc := service.NewMFAService(
 			&mocks.MockTOTPRepo{}, &mocks.MockWebAuthnRepo{}, &mocks.MockBackupCodeRepo{}, true,

@@ -979,7 +979,7 @@
 
             // ---- Sessions ----
             case 'revoke-all-sessions':
-                confirmModal('Revoke ALL admin sessions? You will be logged out.').then(function(yes) {
+                confirmModal('Sign out EVERY user? This ends all user sessions and access tokens service-wide. Admin sessions are not revoked; this page will return to the login screen.').then(function(yes) {
                     if (!yes) return;
                     setLoading(btn, true);
                     api('POST', '/admin/sessions/revoke-all').then(function() {

@@ -83,7 +83,7 @@ func TestVerifyEmailOTP_Valid(t *testing.T) {
 
 	// Simulate: code "123456" was sent, its HMAC stored in cache
 	code := "123456"
-	sig := vaultcrypto.HMACSign([]byte(code), svc.hmacSecret)
+	sig := emailOTPSignature("email_otp:user-123:challenge-1", code, svc.hmacSecret)
 
 	mockCache.GetAndDeleteFn = func(_ context.Context, key string) (string, error) {
 		if key == "email_otp:user-123:challenge-1" {
@@ -101,7 +101,7 @@ func TestVerifyEmailOTP_Valid(t *testing.T) {
 func TestVerifyEmailOTP_WrongCode(t *testing.T) {
 	svc, mockCache, _ := newEmailOTPAuthService(t)
 
-	sig := vaultcrypto.HMACSign([]byte("123456"), svc.hmacSecret)
+	sig := emailOTPSignature("email_otp:user-123:challenge-1", "123456", svc.hmacSecret)
 	mockCache.GetAndDeleteFn = func(_ context.Context, key string) (string, error) {
 		return sig, nil
 	}
@@ -129,7 +129,7 @@ func TestVerifyEmailOTP_SingleUse(t *testing.T) {
 	svc, mockCache, _ := newEmailOTPAuthService(t)
 
 	code := "654321"
-	sig := vaultcrypto.HMACSign([]byte(code), svc.hmacSecret)
+	sig := emailOTPSignature("email_otp:user-123:challenge-1", code, svc.hmacSecret)
 	called := 0
 
 	mockCache.GetAndDeleteFn = func(_ context.Context, key string) (string, error) {

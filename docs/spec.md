@@ -741,6 +741,7 @@ A mailed code completes a login in two cases, both only for an account with no e
 - 6-digit numeric code sent to user's verified email address
 - Code cached with 5-minute TTL, single-use (`GetAndDelete`)
 - The code is bound to the challenge that requested it (cache key `email_otp:<user>:<challenge jti>`). A code mailed for one login is refused on any other challenge token of the same account; each `resend` replaces the code for its own challenge only.
+- The stored value is an HMAC under the server secret over the cache key and the code, so a value copied to another account's or another challenge's key does not verify.
 - Shares the TOTP rate limiter (5 attempts / 5 min / IP) and the durable second-factor lock (section 4.6)
 
 **Assurance level.** A mailed code proves control of the mailbox, which is also what resets the password, so it is not an independent second factor. A login completed with a password (or a federated identity) and a mailed code is issued `acr: urn:vault42:aal:1` with `amr: ["pwd","otp"]` and no `mfa` entry. Only TOTP, WebAuthn or a backup code yields `urn:vault42:aal:2`. A relying party that requires `aal:2` therefore refuses users who have enrolled no factor, even when `VAULT_MFA_REQUIRED=true`.

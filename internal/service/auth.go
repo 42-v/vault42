@@ -2254,6 +2254,19 @@ func emailOTPKey(userID, challengeID string) string {
 	return "email_otp:" + userID + ":" + challengeID
 }
 
+// emailOTPSignature is the value stored under key for code.
+//
+// The MAC covers the key as well as the code, so a stored value opens only the
+// account and challenge it was written for. Over the code alone, anyone who
+// can write the cache could copy the value minted for a code mailed to their
+// own account over another account's entry and complete that account's second
+// factor with their own code (V42C-5). A value written by a version that
+// signed the code alone reads as a wrong code, so a code mailed in the five
+// minutes before an upgrade has to be resent.
+func emailOTPSignature(key, code string, secret []byte) string {
+	return vaultcrypto.HMACSign([]byte(key+"\x00"+code), secret)
+}
+
 // mailboxProofOwed reports whether a password login to this account has to be
 // completed with a mailed code even though MFA is not required.
 //
@@ -2330,8 +2343,8 @@ func (s *AuthService) doSendEmailOTP(ctx context.Context, userID, emailAddr, app
 	defer config.ZeroBytes(b)
 	code := fmt.Sprintf("%06d", binary.BigEndian.Uint32(b)%1000000)
 
-	sig := vaultcrypto.HMACSign([]byte(code), s.hmacSecret)
-	if err := s.cache.Set(ctx, emailOTPKey(userID, challengeID), sig, 5*time.Minute); err != nil {
+	key := emailOTPKey(userID, challengeID)
+	if err := s.cache.Set(ctx, key, emailOTPSignature(key, code, s.hmacSecret), 5*time.Minute); err != nil {
 		return fmt.Errorf("cache OTP: %w", err)
 	}
 
@@ -2358,11 +2371,12 @@ func (s *AuthService) VerifyEmailOTP(ctx context.Context, userID, challengeID, c
 	if s.cache == nil || challengeID == "" {
 		return ErrInvalidCredentials
 	}
-	sig, err := s.cache.GetAndDelete(ctx, emailOTPKey(userID, challengeID))
+	key := emailOTPKey(userID, challengeID)
+	sig, err := s.cache.GetAndDelete(ctx, key)
 	if err != nil || sig == "" {
 		return ErrInvalidCredentials
 	}
-	if !vaultcrypto.HMACVerify([]byte(code), s.hmacSecret, sig) {
+	if !vaultcrypto.SecureCompare(emailOTPSignature(key, code, s.hmacSecret), sig) {
 		return ErrInvalidCredentials
 	}
 	return nil

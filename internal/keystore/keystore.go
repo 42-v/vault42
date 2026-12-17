@@ -402,7 +402,19 @@ func (ks *KeyStore) Refresh(ctx context.Context) error {
 
 		// Open the row. A key this vault cannot open is not this vault's key,
 		// whatever the row says, and must not become a verification key.
-		privKey, err := ks.openKey(kid, encPriv)
+		//
+		// The kid is checked first because opening proves less than it seems:
+		// the master key also seals blobs, profiles and TOTP secrets, each under
+		// associated data of its own, so a row whose kid is one of those strings
+		// opens on a ciphertext the vault sealed for someone else (V42C-1). Only
+		// a kid derived from the row's public key is a signing key's associated
+		// data, and no other caller of the master key uses that shape.
+		var privKey *rsa.PrivateKey
+		if !vaultcrypto.KIDMatchesPublicKey(kid, rsaPub) {
+			err = fmt.Errorf("kid %q is not derived from the row's public key", kid)
+		} else {
+			privKey, err = ks.openKey(kid, encPriv)
+		}
 		if err == nil && !privKey.PublicKey.Equal(rsaPub) {
 			err = fmt.Errorf("public key of %s is not the public half of its private key", kid)
 		}

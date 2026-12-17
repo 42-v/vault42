@@ -458,7 +458,8 @@ func TestOAuth_Callback_RefreshTokenStoreError(t *testing.T) {
 func TestEmailOTPVerify_Success(t *testing.T) {
 	hmacSecret := []byte("test-hmac-secret-for-email-otp!!")
 	code := "123456"
-	sig := vaultcrypto.HMACSign([]byte(code), hmacSecret)
+	// The stored value covers the cache key as well as the code.
+	sig := vaultcrypto.HMACSign([]byte("email_otp:user-1:chal-1\x00"+code), hmacSecret)
 
 	mockCache := &mocks.MockCache{
 		GetAndDeleteFn: func(ctx context.Context, key string) (string, error) {
