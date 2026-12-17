@@ -64,7 +64,7 @@ func pendingTakeoverCallbackWith(t *testing.T, row *model.User, opts ...func(*mo
 	for _, opt := range opts {
 		opt(users)
 	}
-	social :=&mocks.MockSocialAccountRepo{
+	social := &mocks.MockSocialAccountRepo{
 		GetByProviderAndIDFn: func(context.Context, string, string) (*model.SocialAccount, error) {
 			return nil, nil
 		},

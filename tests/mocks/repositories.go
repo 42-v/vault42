@@ -58,10 +58,10 @@ type MockUserRepo struct {
 	// SupersedePendingRegistrationFn stands in for the conditional takeover of
 	// a never-verified signup; unset, it reports the row as no longer pending.
 	SupersedePendingRegistrationFn func(ctx context.Context, id, displayName, avatarURL string) (bool, error)
-	VerifyEmailForPasswordFn func(ctx context.Context, id, passwordDigest string) (bool, error)
-	InvalidateAllFn          func(ctx context.Context) error
-	SetRolesFn               func(ctx context.Context, id string, roles []string) error
-	SoftDeleteScrubFn        func(ctx context.Context, id, tombstoneEmail string, rec repository.ErasureRecord) error
+	VerifyEmailForPasswordFn       func(ctx context.Context, id, passwordDigest string) (bool, error)
+	InvalidateAllFn                func(ctx context.Context) error
+	SetRolesFn                     func(ctx context.Context, id string, roles []string) error
+	SoftDeleteScrubFn              func(ctx context.Context, id, tombstoneEmail string, rec repository.ErasureRecord) error
 }
 
 func (m *MockUserRepo) SoftDeleteScrub(ctx context.Context, id, tombstoneEmail string, rec repository.ErasureRecord) error {
