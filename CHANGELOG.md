@@ -71,6 +71,21 @@ change the public surface without a major bump.
   keyed on a server-side admin the page shells never have), and the TOTP setup
   page has a Logout button.
 
+* **Admin-plane gaps, the rest of V42C-20.** `POST /admin/users/import` checks
+  each record's roles the way `PUT /admin/users/{id}/roles` does: catalog names
+  only, at most 32 per record, duplicates collapsed (admin-tier names are still
+  stripped). A record that breaks this is not imported and reports
+  `unknown_role` or `too_many_roles`; a batch carrying roles with no catalog
+  wired is `503 roles_catalog_unavailable`. The batch cap stays 1000 records.
+  `GET /admin/audit` cuts the erasing admin's id in `account_erased` rows
+  (`deleted_by: "admin:<id>"`) to `"admin"` for a caller without
+  `admins:manage`, so the viewer tier no longer reads super_admin ids out of
+  the trail; super_admin still sees it. `vault add-client`, `vault
+  revoke-all-sessions` and `vault rotate-admin-token` now write the audit row
+  the gateway writes for the same action (`admin_client_create`,
+  `admin_session_revoke`, `admin_action`), with `actor: "cli"`, and exit
+  non-zero when it cannot be written.
+
 * **The app role could erase any account with no escrow (M-14).** `vault_app`
   and `vault_admin` hold `EXECUTE` on `auth.erase_user_identity()`, and 1.2.0's
   form (migration 046) still accepted a NULL escrow, so one statement per

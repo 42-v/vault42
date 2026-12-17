@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/42-v/vault42/internal/audit"
 	"github.com/42-v/vault42/internal/config"
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/firstboot"
@@ -264,7 +265,30 @@ func (c *CLI) addClient(ctx context.Context, args []string) bool {
 	}
 
 	fmt.Printf("Client created:\n  ID: %s\n  Secret written to: %s (not shown here, and not shown again)\n", clientID, dest)
+	if err := c.recordAction(ctx, audit.AdminClientCreate, clientID, map[string]interface{}{
+		"client_name": name,
+		"role":        role,
+		"scopes":      scopeList,
+	}); err != nil {
+		return c.fail("ERROR: the client exists, but its audit row was not written: %v\n", err)
+	}
 	return true
+}
+
+// recordAction writes the audit row of a state-changing command (V42C-20).
+// add-client, revoke-all-sessions and rotate-admin-token changed the
+// deployment and left no row, where the admin gateway's routes for the same
+// actions write one. The row goes through the logger the API uses, under the
+// API's event type, synchronously, with actor "cli" because the command
+// authenticates with the deployment's admin token and not as an admin account.
+// It is written after the change, so a failure cannot undo it: the command
+// then exits non-zero and says the action happened without its row.
+func (c *CLI) recordAction(ctx context.Context, eventType, clientID string, metadata map[string]interface{}) error {
+	if c.audit == nil {
+		return errors.New("no audit repository is wired")
+	}
+	metadata["actor"] = "cli"
+	return audit.NewLogger(c.audit, 0).Log(audit.Required(ctx), eventType, "", clientID, "", "", "", "", metadata)
 }
 
 func (c *CLI) listClients(ctx context.Context) bool {
@@ -345,6 +369,14 @@ func (c *CLI) revokeAllSessions(ctx context.Context) bool {
 	// it, and skipping it made a missing 051 or grant revoke nothing (R6 V2-5).
 	accessErr := c.users.InvalidateAllSessions(ctx)
 	refreshErr := c.tokens.RevokeAll(ctx)
+	// Recorded whatever the outcome: a half-done revocation is the case the
+	// trail most needs to show.
+	auditErr := c.recordAction(ctx, audit.AdminSessionRevoke, "", map[string]interface{}{
+		"scope":                "all",
+		"target":               "user_refresh_tokens",
+		"access_tokens_ended":  accessErr == nil,
+		"refresh_tokens_ended": refreshErr == nil,
+	})
 	switch {
 	case accessErr != nil && refreshErr != nil:
 		return c.fail("ERROR: access tokens NOT ended (%v) and refresh tokens NOT revoked (%v)\n", accessErr, refreshErr)
@@ -352,6 +384,8 @@ func (c *CLI) revokeAllSessions(ctx context.Context) bool {
 		return c.fail("ERROR: refresh tokens revoked, access tokens NOT ended: %v\nEvery session ends when its current access token expires; apply migration 051 and run this again to end them now.\n", accessErr)
 	case refreshErr != nil:
 		return c.fail("ERROR: access tokens ended, refresh tokens NOT revoked: %v\n", refreshErr)
+	case auditErr != nil:
+		return c.fail("ERROR: all sessions revoked, but the audit row was not written: %v\n", auditErr)
 	}
 	fmt.Println("All sessions revoked.")
 	return true
@@ -377,6 +411,11 @@ func (c *CLI) rotateAdminToken(ctx context.Context) bool {
 		return c.fail("ERROR: %v\n", err)
 	}
 	fmt.Printf("Admin token rotated; the new token was written to %s and is not shown here.\n", dest)
+	if err := c.recordAction(ctx, audit.AdminAction, "", map[string]interface{}{
+		"action": "rotate_admin_token",
+	}); err != nil {
+		return c.fail("ERROR: the admin token was rotated, but the audit row was not written: %v\n", err)
+	}
 	return true
 }
 

@@ -13,7 +13,9 @@ import (
 )
 
 func importHandler(users *mocks.MockUserRepo) *Handler {
-	return &Handler{users: users}
+	return &Handler{users: users, appRoles: &mocks.MockAppRoleRepo{
+		ListNamesFn: func(context.Context) ([]string, error) { return []string{"user", "moderator"}, nil },
+	}}
 }
 
 func doImport(t *testing.T, h *Handler, body string) (*httptest.ResponseRecorder, map[string]any) {

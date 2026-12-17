@@ -508,7 +508,7 @@ func (h *Handler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	admin := GetAdmin(r.Context())
-	if err := h.erasure.DeleteAccount(r.Context(), id, "admin:"+admin.ID, "admin_request"); err != nil {
+	if err := h.erasure.DeleteAccount(r.Context(), id, adminActorPrefix+admin.ID, "admin_request"); err != nil {
 		if errors.Is(err, service.ErrUserNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "user_not_found")
 			return
@@ -816,8 +816,18 @@ func (h *Handler) QueryAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The admin's id also reaches user-plane rows: an erasure started from
+	// DELETE /admin/users/{id} writes account_erased with deleted_by
+	// "admin:<id>" (migration 046), a class nothing above withholds. For a
+	// caller who may not read the roster the id is cut to "admin"; the row,
+	// and the fact that an operator erased the account, stay (V42C-20).
+	mayReadRoster := callerMayReadTheAdminRoster(r)
 	views := make([]auditEntryView, 0, len(entries))
 	for _, e := range entries {
+		metadata := e.Metadata
+		if !mayReadRoster {
+			metadata = withoutAdminActorIDs(metadata)
+		}
 		views = append(views, auditEntryView{
 			ID:        e.ID,
 			Timestamp: e.Timestamp,
@@ -827,7 +837,7 @@ func (h *Handler) QueryAudit(w http.ResponseWriter, r *http.Request) {
 			IP:        e.IP,
 			UserAgent: e.UserAgent,
 			DeviceID:  e.DeviceID,
-			Metadata:  e.Metadata,
+			Metadata:  metadata,
 			RiskScore: e.RiskScore,
 		})
 	}
@@ -838,6 +848,34 @@ func (h *Handler) QueryAudit(w http.ResponseWriter, r *http.Request) {
 		"limit":   limit,
 		"offset":  offset,
 	})
+}
+
+// adminActorPrefix marks a metadata value naming the admin who acted, as
+// DeleteUser passes it to the erasure function: "admin:<admin id>".
+const adminActorPrefix = "admin:"
+
+// withoutAdminActorIDs returns md with every "admin:<id>" string value cut to
+// "admin". md itself is not changed; a map without such a value is returned
+// as is.
+func withoutAdminActorIDs(md map[string]interface{}) map[string]interface{} {
+	var out map[string]interface{}
+	for k, v := range md {
+		str, ok := v.(string)
+		if !ok || !strings.HasPrefix(str, adminActorPrefix) || len(str) == len(adminActorPrefix) {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]interface{}, len(md))
+			for k2, v2 := range md {
+				out[k2] = v2
+			}
+		}
+		out[k] = "admin"
+	}
+	if out == nil {
+		return md
+	}
+	return out
 }
 
 // ========== Client Management ==========

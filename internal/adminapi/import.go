@@ -118,9 +118,19 @@ func (h *Handler) ImportUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	known, ok := h.importRoleCatalog(w, r, req.Users)
+	if !ok {
+		return
+	}
+
 	results := make([]importResult, 0, len(req.Users))
 	var imported, consentFailed, forcedReset int
 	for _, u := range req.Users {
+		roles, roleErr := importRoles(u.Roles, known)
+		if roleErr != "" {
+			results = append(results, importResult{Email: u.Email, Status: "error", Error: roleErr})
+			continue
+		}
 		// TrustedEmail, not a bare ToLower: a legacy row's address is vouched
 		// for by the dataset, and two non-ASCII runes fold onto someone else's
 		// ASCII mailbox.
@@ -148,7 +158,7 @@ func (h *Handler) ImportUsers(w http.ResponseWriter, r *http.Request) {
 		now := time.Now()
 		user := &model.User{
 			ID: id, Email: email, Locale: locale,
-			Roles:        seed.FilterUserRoles(u.Roles), // strip admin-tier names
+			Roles:        roles,
 			Disabled:     u.Disabled,
 			Banned:       u.Banned,
 			BanReason:    sanitize.String(u.BanReason, maxImportBanReasonLen),
@@ -211,4 +221,64 @@ func (h *Handler) ImportUsers(w http.ResponseWriter, r *http.Request) {
 		"consent_failed": consentFailed, "must_reset_password": forcedReset,
 		"results": results,
 	})
+}
+
+// importRoleCatalog loads the role catalog when any record in the batch
+// carries roles, and answers the refusal itself when it cannot: 503 with no
+// catalog wired, 500 when it cannot be read. A batch with no roles needs none.
+func (h *Handler) importRoleCatalog(w http.ResponseWriter, r *http.Request, users []importUser) (map[string]bool, bool) {
+	needed := false
+	for _, u := range users {
+		if len(u.Roles) > 0 {
+			needed = true
+			break
+		}
+	}
+	if !needed {
+		return nil, true
+	}
+	if h.appRoles == nil {
+		httputil.WriteError(w, http.StatusServiceUnavailable, "roles_catalog_unavailable")
+		return nil, false
+	}
+	names, err := h.appRoles.ListNames(r.Context())
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+		return nil, false
+	}
+	known := make(map[string]bool, len(names))
+	for _, name := range names {
+		known[name] = true
+	}
+	return known, true
+}
+
+// importRoles is the role set an imported record is written with, or the
+// per-record error code that refuses it (V42C-20). Import wrote whatever names
+// the file held, in any number. A name the catalog does not hold sits in the
+// users table looking granted and is dropped at token issuance, which is the
+// state PUT /admin/users/{id}/roles already refuses; this applies the same
+// rules: at most maxRolesPerUser names, each a catalog name, deduplicated.
+// Admin-tier names are still stripped rather than refused, as import always
+// did, because a legacy system's own "admin" is not an error in the file.
+func importRoles(requested []string, known map[string]bool) ([]string, string) {
+	if len(requested) > maxRolesPerUser {
+		return nil, "too_many_roles"
+	}
+	kept := seed.FilterUserRoles(requested)
+	if len(kept) == 0 {
+		return nil, ""
+	}
+	seen := make(map[string]bool, len(kept))
+	roles := make([]string, 0, len(kept))
+	for _, name := range kept {
+		if !roleNameRe.MatchString(name) || !known[name] {
+			return nil, "unknown_role"
+		}
+		if !seen[name] {
+			seen[name] = true
+			roles = append(roles, name)
+		}
+	}
+	return roles, ""
 }

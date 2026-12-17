@@ -3715,7 +3715,7 @@ The endpoints below are served by the admin gateway and require an authenticated
 
 #### POST /admin/users/import
 
-Batch-import accounts (e.g. migrating from the legacy platform). Imported accounts are created **passwordless** and `import_pending`: legacy password hashes are never imported. On the user's first login with any password, a one-time magic reset link is emailed and completing it sets a fresh Argon2id password (clearing `import_pending`). Admin-tier role names in `roles` are stripped. Existing emails are skipped (not overwritten).
+Batch-import accounts (e.g. migrating from the legacy platform). Imported accounts are created **passwordless** and `import_pending`: legacy password hashes are never imported. On the user's first login with any password, a one-time magic reset link is emailed and completing it sets a fresh Argon2id password (clearing `import_pending`). Admin-tier role names in `roles` are stripped. Every other name must be in the role catalog (`GET /admin/roles`), at most 32 per record, duplicates collapsed; a record that breaks either rule is not imported and reports `unknown_role` or `too_many_roles`. A batch that carries roles needs the catalog: `503 roles_catalog_unavailable` without one. The batch holds at most 1000 records (`400 batch_too_large`). Existing emails are skipped (not overwritten).
 
 **Permission:** `users:import`
 
@@ -3749,7 +3749,7 @@ Without it, accounts still import but the preference is dropped — which fails 
  "results": [{"email": "rider@example.com", "status": "imported"}]}
 ```
 
-`status` is `imported`, `skipped` (email already exists), or `error` (with an `error` code such as `invalid_email`, `create_failed`). `consent_failed` counts accounts that imported but whose marketing preference could not be persisted; a dropped preference fails closed.
+`status` is `imported`, `skipped` (email already exists), or `error` (with an `error` code such as `invalid_email`, `unknown_role`, `too_many_roles`, `create_failed`). `consent_failed` counts accounts that imported but whose marketing preference could not be persisted; a dropped preference fails closed.
 
 #### GET /admin/roles
 

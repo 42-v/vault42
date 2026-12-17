@@ -96,13 +96,6 @@ var unemittedAuditEvents = map[string]string{
 	// action no user can perform. Emit it from the trust step when the
 	// remember-device flow lands, or delete the constant along with the flow.
 	"DeviceTrust": "no production path trusts a device; DeviceRepository.Trust has no non-test caller",
-	// The CLI reaches the audit tables through repository.AuditRepository to
-	// query and to purge, never through Logger, so cleanup-audit runs without
-	// recording that it ran. A retention purge is exactly the action an
-	// operator would later want evidence of, and admin_action is already
-	// treated as critical in isCriticalEvent, so the gap is real. It belongs to
-	// internal/cli.
-	"AdminAction": "internal/cli mutates through AuditRepository directly and never logs its own actions",
 }
 
 // adminOnlyAuditEvents are non-Admin-prefixed events that legitimately have no
