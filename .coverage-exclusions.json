@@ -323,7 +323,7 @@
     {
       "package": "internal/handler",
       "file": "internal/handler/webauthn.go",
-      "line": 321,
+      "line": 327,
       "occurrence": 9,
       "source": "\t\tWriteError(w, http.StatusInternalServerError, \"internal_error\")",
       "bucket": "C",
@@ -333,8 +333,8 @@
     {
       "package": "internal/handler",
       "file": "internal/handler/webauthn.go",
-      "line": 322,
-      "occurrence": 26,
+      "line": 328,
+      "occurrence": 27,
       "source": "\t\treturn",
       "bucket": "C",
       "confirmed": true,
