@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -53,7 +54,10 @@ func auditClamp(s string) string {
 
 // proxyHeaders are HTTP headers that indicate a request was relayed through a proxy.
 // The admin gateway rejects any request carrying these headers to ensure only
-// direct local connections are accepted.
+// direct local connections are accepted. Every X-Forwarded-* header is refused
+// as well (proxyHeaderPrefix), which is what docs/admin-gateway.md promises;
+// the list used to hold three of that family by name, so X-Forwarded-Port,
+// X-Forwarded-Server and the rest went through (V42C-20).
 var proxyHeaders = []string{
 	"X-Forwarded-For",
 	"X-Forwarded-Host",
@@ -61,6 +65,25 @@ var proxyHeaders = []string{
 	"Via",
 	"Forwarded",
 	"X-Real-IP",
+}
+
+// proxyHeaderPrefix is the canonical prefix of the X-Forwarded-* family.
+const proxyHeaderPrefix = "X-Forwarded-"
+
+// proxyHeaderIn names the first proxy header r carries, or "". A header that
+// is present with an empty value counts: its presence is the relay's mark.
+func proxyHeaderIn(r *http.Request) string {
+	for _, h := range proxyHeaders {
+		if _, ok := r.Header[http.CanonicalHeaderKey(h)]; ok {
+			return h
+		}
+	}
+	for name := range r.Header {
+		if strings.HasPrefix(http.CanonicalHeaderKey(name), proxyHeaderPrefix) {
+			return name
+		}
+	}
+	return ""
 }
 
 // killswitchPrefix is the panic sentinel that Recovery must not catch.
@@ -128,12 +151,10 @@ func LocalOnly(killswitch bool, auditRepo repository.AuditRepository) func(http.
 // reaches the gateway, requests with these headers are rejected.
 func RejectProxyHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for _, h := range proxyHeaders {
-			if r.Header.Get(h) != "" {
-				log.Printf("admin-gateway: rejected request with proxy header %s from %s", h, httputil.ObfuscatedIP(r.RemoteAddr)) // #nosec G706 -- masked network, never a full address
-				httputil.WriteError(w, http.StatusForbidden, "proxy_not_allowed")
-				return
-			}
+		if h := proxyHeaderIn(r); h != "" {
+			log.Printf("admin-gateway: rejected request with proxy header %s from %s", auditClamp(strconv.Quote(h)), httputil.ObfuscatedIP(r.RemoteAddr)) // #nosec G706 -- quoted header name and a masked network, never a full address
+			httputil.WriteError(w, http.StatusForbidden, "proxy_not_allowed")
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -252,9 +273,13 @@ func SessionAuth(sessions repository.AdminSessionRepository, admins repository.A
 	}
 }
 
-// isTOTPSetupPath returns true for TOTP setup/verify endpoints and the TOTP setup UI page.
+// isTOTPSetupPath returns true for the paths an unenrolled session may reach:
+// TOTP setup/verify, the TOTP setup UI page, and logout. Logout was refused with
+// 2fa_required, so an admin who logged in and did not enroll could not end the
+// session they had just been handed (V42C-20).
 func isTOTPSetupPath(path string) bool {
-	return path == "/admin/admins/me/totp/setup" || path == "/admin/admins/me/totp/verify" || path == "/admin/ui/totp-setup"
+	return path == "/admin/admins/me/totp/setup" || path == "/admin/admins/me/totp/verify" ||
+		path == "/admin/ui/totp-setup" || path == "/admin/auth/logout"
 }
 
 // RBACCheck middleware enforces that the authenticated admin has the required

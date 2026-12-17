@@ -23,9 +23,15 @@ type FrontendHandler struct {
 
 // pageData is the data passed to all HTML templates.
 type pageData struct {
-	Title   string
-	Page    string
-	Admin   *adminInfo
+	Title string
+	Page  string
+	Admin *adminInfo
+	// Nav renders the sidebar (navigation, the signed-in admin, Logout). The
+	// pages are served without a session, so Admin is nil on every real page
+	// load and the sidebar, keyed on it alone, never appeared (V42C-20). Set
+	// for every page but login and TOTP setup, which have no navigation; the
+	// admin's name is filled in client-side from GET /admin/status.
+	Nav     bool
 	Content any
 }
 
@@ -66,6 +72,7 @@ func (f *FrontendHandler) render(w http.ResponseWriter, r *http.Request, page st
 		}
 	}
 	data.Page = page
+	data.Nav = page != "login" && page != "totp_setup"
 
 	tmpl, ok := f.templates[page]
 	if !ok {

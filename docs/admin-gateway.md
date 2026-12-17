@@ -37,7 +37,7 @@ Any single layer failure cannot compromise the gateway:
 | 3 | No Kubernetes Service created | Only SSH tunnel or direct node access |
 | 4 | mTLS (`RequireAndVerifyClientCert`) | Client certificate required |
 | 5 | `LocalOnly` middleware | Rejects non-loopback `RemoteAddr` |
-| 6 | `RejectProxyHeaders` middleware | Blocks `X-Forwarded-*`, `Via`, `Forwarded` headers |
+| 6 | `RejectProxyHeaders` middleware | Blocks every `X-Forwarded-*` header, plus `Via`, `Forwarded` and `X-Real-IP`, when present at all (an empty value counts) |
 
 ---
 
@@ -94,7 +94,7 @@ All endpoints are prefixed with `/admin/`.
 | Method | Path | Auth | Permission | Description |
 |--------|------|------|------------|-------------|
 | `POST` | `/admin/auth/login` | None (rate-limited 10/min) | -- | Login with username + password + optional TOTP. JSON body only (`415` otherwise); `Sec-Fetch-Site` other than `same-origin`/`none`, or a foreign `Origin`, is refused with `403` |
-| `POST` | `/admin/auth/logout` | Session | -- | Revoke current session |
+| `POST` | `/admin/auth/logout` | Session | -- | Revoke current session (allowed before TOTP enrolment) |
 | `GET` | `/admin/status` | Session | -- | Current admin info + 2FA status |
 | `POST` | `/admin/admins/me/password` | Session (TOTP enrolled) | -- | Change your own password. Body `current_password`, `new_password` (20-char min, must differ), `totp_code` (a current, unused code). A wrong password or code is `403 invalid_credentials` and counts against the lockout budget; a locked account is refused. On success every other session of the account is revoked and an `admin_password_change` row is written |
 
@@ -198,7 +198,7 @@ A mutation names a row that has to exist. Locking, unlocking or revoking an id t
 | Method | Path | Auth | Permission | Description |
 |--------|------|------|------------|-------------|
 | `GET` | `/admin/admins` | Session + RBAC | `admins:manage` | List admin accounts |
-| `POST` | `/admin/admins` | Session + RBAC | `admins:create` | Create admin account (20-char min password) |
+| `POST` | `/admin/admins` | Session + RBAC | `admins:create` | Create admin account (20-char min password; username of letters, digits and `._@-`, starting with a letter or digit, at most 64 bytes, else `400 invalid_username`) |
 | `POST` | `/admin/admins/{id}/revoke` | Session + RBAC | `admins:revoke` | Revoke admin (prevents self-revocation) |
 | `POST` | `/admin/admins/{id}/unlock` | Session + RBAC | `admins:create` | Clear an admin account's login lockout. Takes `admins:create` because lifting a lock returns the account's ability to log in, the authority that created it |
 

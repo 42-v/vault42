@@ -878,6 +878,16 @@
     // ========== Sidebar Toggle ==========
 
     function initSidebar() {
+        // The pages are served without a session, so the server cannot name the
+        // admin; the sidebar asks for it once the token is known (V42C-20).
+        const who = document.getElementById('adminInfoName');
+        if (who && token) {
+            api('GET', '/admin/status').then(function(d) {
+                if (!d || !d.admin) return;
+                who.textContent = d.admin.username;
+                el('adminInfoRole', d.admin.role);
+            }).catch(function() {});
+        }
         const toggle = document.getElementById('sidebarToggle');
         const sidebar = document.getElementById('sidebar');
         if (toggle && sidebar) {

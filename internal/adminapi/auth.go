@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/42-v/vault42/internal/audit"
@@ -347,8 +348,10 @@ func (h *AuthHandler) TOTPSetup(w http.ResponseWriter, r *http.Request) {
 	admin.TOTPSecretEnc = encSecret
 
 	// Build otpauth URI
+	// The label is escaped: a username created before names were validated
+	// (V42C-20) may still carry characters that would rewrite the URI.
 	otpauthURI := fmt.Sprintf("otpauth://totp/Vault%%20Admin:%s?secret=%s&issuer=Vault%%20Admin&algorithm=SHA1&digits=6&period=30",
-		admin.Username, secret)
+		url.PathEscape(admin.Username), secret)
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{
 		"secret":      secret,

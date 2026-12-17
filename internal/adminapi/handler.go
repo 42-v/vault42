@@ -1304,6 +1304,12 @@ func (h *Handler) ListAdmins(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// adminUsernameRe is what an admin username may be (V42C-20). Anything went:
+// a newline reached the process log through the boot and failure lines, and
+// '?', '#', '&' or ':' rewrote the otpauth URI TOTP setup builds from the name.
+// Letters, digits and . _ @ -, starting with a letter or digit, 1 to 64 bytes.
+var adminUsernameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$`)
+
 // CreateAdmin handles POST /admin/admins.
 func (h *Handler) CreateAdmin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -1318,6 +1324,11 @@ func (h *Handler) CreateAdmin(w http.ResponseWriter, r *http.Request) {
 
 	if req.Username == "" || req.Password == "" || req.Role == "" {
 		httputil.WriteError(w, http.StatusBadRequest, "missing_fields")
+		return
+	}
+
+	if !adminUsernameRe.MatchString(req.Username) {
+		httputil.WriteError(w, http.StatusBadRequest, "invalid_username")
 		return
 	}
 

@@ -60,6 +60,17 @@ change the public surface without a major bump.
   password but had not created its session yet is withdrawn. Audited as
   `admin_password_change`.
 
+* **Small admin-plane gaps (V42C-20, part).** Admin usernames are now
+  validated on creation (letters, digits, `._@-`, starting with a letter or
+  digit, at most 64 bytes; `400 invalid_username`), and TOTP setup escapes the
+  name in the `otpauth://` label, so a newline no longer reaches the process
+  log and `?`/`#` no longer rewrite the URI. `RejectProxyHeaders` refuses every
+  `X-Forwarded-*` header, as the docs said it did, and a proxy header present
+  with an empty value. Logout is allowed before TOTP enrolment. Every dashboard
+  page except login and TOTP setup renders the sidebar with Logout (it was
+  keyed on a server-side admin the page shells never have), and the TOTP setup
+  page has a Logout button.
+
 * **The app role could erase any account with no escrow (M-14).** `vault_app`
   and `vault_admin` hold `EXECUTE` on `auth.erase_user_identity()`, and 1.2.0's
   form (migration 046) still accepted a NULL escrow, so one statement per
