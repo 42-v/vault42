@@ -307,8 +307,9 @@ RequireScope("kms:unwrap")
 dpopWrap             Identity when VAULT_DPOP_ENABLED=false. When true, the DPoP
   |                  middleware runs INSIDE the auth wrappers so it sees resolved
   |                  claims and enforces cnf.jkt. KMS tokens come from
-  |                  POST /client/token, which is not a DPoP issuance path, so
-  |                  they never carry cnf.jkt and a missing proof still passes.
+  |                  POST /client/token, a DPoP issuance path: a token issued
+  |                  with a proof carries cnf.jkt and needs a matching proof
+  |                  here; one issued without a proof is unbound and passes.
   |                  GET /auth/oauth2/callback/{provider} is also unwrapped: the
   |                  provider redirects the browser with a GET.
   v

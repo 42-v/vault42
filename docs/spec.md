@@ -544,10 +544,10 @@ and are addressed by their key on `GET /auth/oauth2/callback/{provider}`.
   - `token_type` -- `"Bearer"` (user access token), `"2fa_challenge"`, `"client"`
     (client-credentials token; `sub` is the client id) or `"mint"`. Every verifier, vault42's
     own middleware included, accepts a named set and refuses a token with no `token_type`
-  - `cnf.jkt` -- RFC 9449 confirmation thumbprint. Set on an access or challenge token when
-    the issuing request presented a valid DPoP proof (`internal/service/token.go`). Absent on
-    a token issued without a proof, on every refresh token, and on every token from
-    `POST /client/token`. Section 0.6.2.
+  - `cnf.jkt` -- RFC 9449 confirmation thumbprint. Set on an access, challenge or
+    client-credentials token when the issuing request presented a valid DPoP proof
+    (`internal/service/token.go`), `POST /client/token` included. Absent on a token issued
+    without a proof and on every refresh token. Section 0.6.2.
 - **Max size:** 8KB enforced at parse time
 - **Dangerous headers rejected:** `jku`, `x5u`, `x5c`, `jwk` -- rejected at parse time
 - **`kid` validation:** UUID format only (hex + dashes, max 64 chars), prevents path traversal
@@ -626,7 +626,7 @@ and are addressed by their key on `GET /auth/oauth2/callback/{provider}`.
 
 - 6-digit code validated with +/-1 period skew (30-second periods)
 - Constant-time comparison (`crypto/subtle`)
-- TOTP replay prevention: `last_totp_counter` stored per-user in DB -- replayed codes (same or earlier counter) rejected. Returns HTTP 429 `totp_code_already_used`
+- TOTP replay prevention: an accepted code claims the cache key `totp_used:<user>:<step>` with `SetIfNotExists` and a 90 second TTL (the period plus the skew window) (`internal/handler/totp.go`). A second use of the same step is refused with HTTP 429 `totp_code_already_used`. A cache error also refuses (fails closed). The guard is only as durable as the cache: a cache flush inside the 90 seconds forgets it. The admin plane is different: it stores `last_totp_counter` per admin in the database (section 21)
 - If verifying during login (challenge token): issues real access + refresh tokens
 - If first-time verification: marks TOTP as verified
 
@@ -855,6 +855,10 @@ Seed files define clients and users declaratively. Seeding is idempotent -- exis
 - Requested scopes intersected with client's allowed scopes
 - Returns an access token with `token_type: client`, `sub` = `client_id` = the client id, the
   client's role and the granted scopes. No refresh token, no fingerprint. User routes refuse it
+- DPoP issuance path: with `VAULT_DPOP_ENABLED=true` the route is wrapped in the DPoP
+  middleware. A request that presents a valid proof gets a token carrying that proof's
+  `cnf.jkt`; HTTP Basic and body credentials both work with a proof, since `ath` is checked
+  only under the `Bearer` and `DPoP` schemes. A request without a proof gets an unbound token
 - The role is one of `seed.ClientRoles` (`service`, `frontend`), checked by every writer and by
   migration 047; an admin-tier name on a legacy row is not signed
 
@@ -897,7 +901,7 @@ A KEK envelope-unwrap oracle: a caller presents a wrapped-key envelope and vault
 
 - **Key derivation:** per-`kid` KEKs are derived from a single KMS root secret (`KMS_ROOT_KEY_FILE`, >= 32 bytes) via HKDF-SHA256 with a versioned, domain-separated info label (`vault42/kms/kek/v1/<kid>`). This keeps the KMS keyspace cryptographically separate from the master key that encrypts TOTP/identity/blob at rest, and supports rotation without provisioning a new secret per kid.
 - **Envelope format:** `nonce || AES-256-GCM ciphertext`, with `kid` bound as GCM AAD, base64 (std) on the wire. Reuses `internal/crypto` AEAD; no new crypto.
-- **Authorization:** requires a client-credential access token carrying the `kms:unwrap` scope (`middleware.RequireScope`). Those tokens come from `POST /client/token`, which is not a DPoP issuance path, so they never carry `cnf.jkt` and `VAULT_DPOP_ENABLED=true` adds no required proof here. Replay resistance rests on the short access-token TTL, TLS, and the fail-closed per-IP limit. Section 0.6.2.
+- **Authorization:** requires a client-credential access token carrying the `kms:unwrap` scope (`middleware.RequireScope`). Those tokens come from `POST /client/token`, which is a DPoP issuance path: a token issued to a caller that presented a proof carries `cnf.jkt`, and this route then requires the `DPoP` scheme and a matching proof. A token issued without a proof is a plain bearer token, so `VAULT_DPOP_ENABLED=true` adds no required proof for it. For unbound tokens, replay resistance rests on the short access-token TTL, TLS, and the fail-closed per-IP limit. Section 0.6.2.
 - **Oracle resistance:** every failure mode (empty kid, malformed envelope, bad base64, tampered ciphertext, wrong KEK) collapses to a single opaque `400 unwrap_failed` with a byte-identical body and audit outcome. No branch reveals which check failed.
 - **Rate limiting:** per-IP, fail-closed (a cache/Redis outage rejects with 503 rather than degrading to a weaker per-pod limiter).
 - **Audit:** every attempt is written synchronously (never dropped under buffer pressure), recording `kid` and outcome only. Key material is never logged, and KEKs plus the root secret are wiped after use.
@@ -1635,8 +1639,10 @@ type Cache interface {
 
 ### 11.3 Degradation
 
-Cache failures are mostly non-fatal: TOTP replay prevention and MFA challenge storage degrade
-gracefully, and an ordinary rate limiter falls back to a per-process counter.
+Cache failures are mostly non-fatal: MFA challenge storage degrades gracefully, and an
+ordinary rate limiter falls back to a per-process counter. TOTP replay prevention fails
+closed: when the cache cannot record the used step, the code is refused with 429
+`totp_code_already_used` (section 4).
 
 The exception is deliberate. The limiters listed as fail-closed in section 8.1 reject with
 `503 rate_limiter_unavailable` during a cache outage rather than fall back, because a per-pod
@@ -2687,7 +2693,7 @@ wrong -- they denied features that ship -- so every row below cites what was che
 
 | Feature | Status |
 |---------|--------|
-| **DPoP (Demonstration of Proof-of-Possession)** | **Shipped.** `cnf.jkt` is stamped at issuance on the access, rotation and challenge paths when a valid proof is presented, and enforced by a constant-time thumbprint comparison under the `DPoP` authorization scheme. Refresh tokens remain unbound and there is no `DPoP-Nonce`; those two limits are excluded from the stability contract. Not advertised in discovery. `POST /client/token` and `GET /auth/oauth2/callback/{provider}` are not DPoP issuance paths. Section 0.6.2. |
+| **DPoP (Demonstration of Proof-of-Possession)** | **Shipped.** `cnf.jkt` is stamped at issuance on the access, rotation and challenge paths when a valid proof is presented, and enforced by a constant-time thumbprint comparison under the `DPoP` authorization scheme. Refresh tokens remain unbound and there is no `DPoP-Nonce`; those two limits are excluded from the stability contract. Not advertised in discovery. `POST /client/token` is an issuance path too (a client-credentials token carries `cnf.jkt` when the request presented a proof); `GET /auth/oauth2/callback/{provider}` is not. Section 0.6.2. |
 | **Facebook OAuth** | Fully implemented. `FacebookProvider` in `internal/oauth2/facebook.go`, PKCE S256 enforced, Vue login button added. |
 | **Honeypot Bridge** | Fully implemented. `cmd/bridge/` is a standalone reverse proxy (stdlib only) that routes between real and honeypot Vault42 instances. Score-based detection (UA patterns, rate tracking, login failures, decoy page hits), admin API, Redis persistence, and fake login pages for scanner paths. Helm chart support via `bridge.enabled`. See [Bridge Deployment Guide](bridge.md). |
 | **OIDC auto-discovery for providers** | **Implemented, and a headline feature.** `internal/oauth2/oidc.go` fetches and caches `{issuer}/.well-known/openid-configuration`, and `internal/config/config.go` registers arbitrary providers from `VAULT_OIDC_PROVIDERS` plus `VAULT_OIDC_<NAME>_{ISSUER,CLIENT_ID,SCOPES}`. Google and GitHub remain hardcoded because they predate it. Section 2.11. |
