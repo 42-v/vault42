@@ -157,7 +157,7 @@
     {
       "rule": "G101",
       "file": "internal/handler/argon2_backpressure_test.go",
-      "line_text": "284: call: func(rec *httptest.ResponseRecorder) { 285: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 286: \"token\": \"a-live-reset-token\", \"password\": \"a brand new passphrase\", 287: })) 288: resetHandler.ResetConfirm(rec, req)",
+      "line_text": "284: call: func(rec *httptest.ResponseRecorder) { 285: req := newJSONRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 286: \"token\": \"a-live-reset-token\", \"password\": \"a brand new passphrase\", 287: })) 288: resetHandler.ResetConfirm(rec, req)",
       "count": 1
     },
     {
@@ -210,6 +210,12 @@
     },
     {
       "rule": "G101",
+      "file": "internal/handler/oauth_pending_signup_takeover_test.go",
+      "line_text": "row := &model.User{ID: \"pending-id\", Email: \"owner@example.com\", EmailVerified: false, PasswordHash: \"$argon2id$stranger\"}",
+      "count": 1
+    },
+    {
+      "rule": "G101",
       "file": "internal/handler/oauth_test.go",
       "line_text": "const testOAuthCSRFToken = \"test-csrf-token-fixed\"",
       "count": 1
@@ -217,13 +223,13 @@
     {
       "rule": "G101",
       "file": "internal/handler/password_breach_test.go",
-      "line_text": "127: 128: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 129: \"token\": \"a-live-reset-token\", \"password\": breached, 130: })) 131: rec := httptest.NewRecorder()",
+      "line_text": "127: 128: req := newJSONRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 129: \"token\": \"a-live-reset-token\", \"password\": breached, 130: })) 131: rec := httptest.NewRecorder()",
       "count": 1
     },
     {
       "rule": "G101",
       "file": "internal/handler/password_breach_test.go",
-      "line_text": "205: 206: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 207: \"token\": \"a-live-reset-token\", \"password\": \"a perfectly fine new passphrase\", 208: })) 209: rec := httptest.NewRecorder()",
+      "line_text": "205: 206: req := newJSONRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 207: \"token\": \"a-live-reset-token\", \"password\": \"a perfectly fine new passphrase\", 208: })) 209: rec := httptest.NewRecorder()",
       "count": 1
     },
     {
@@ -235,13 +241,13 @@
     {
       "rule": "G101",
       "file": "internal/handler/password_history_read_test.go",
-      "line_text": "72: 73: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 74: \"token\": \"a-live-reset-token\", \"password\": \"a passphrase whose history was never read\", 75: })) 76: rec := httptest.NewRecorder()",
+      "line_text": "72: 73: req := newJSONRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 74: \"token\": \"a-live-reset-token\", \"password\": \"a passphrase whose history was never read\", 75: })) 76: rec := httptest.NewRecorder()",
       "count": 1
     },
     {
       "rule": "G101",
       "file": "internal/handler/password_reset_token_test.go",
-      "line_text": "196: ) 197: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 198: \"token\": \"a-live-reset-token\", \"password\": \"a passphrase for the looked-up account\", 199: })) 200: rec := httptest.NewRecorder()",
+      "line_text": "196: ) 197: req := newJSONRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 198: \"token\": \"a-live-reset-token\", \"password\": \"a passphrase for the looked-up account\", 199: })) 200: rec := httptest.NewRecorder()",
       "count": 1
     },
     {
@@ -821,6 +827,6 @@
       "count": 1
     }
   ],
-  "lines": 133,
-  "total": 148
+  "lines": 134,
+  "total": 149
 }
