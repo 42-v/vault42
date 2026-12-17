@@ -61,7 +61,7 @@ func auditGDPRPrivacyDoc(t *testing.T) string {
 // body is the given JSON. gdprAuthedRequest (in gdpr_consent_test.go) only builds
 // bodiless requests, so the rectification/consent-write paths need this variant.
 func auditGDPRPutIdentity(subject, body string) *http.Request {
-	req := httptest.NewRequest(http.MethodPut, "/user/identity", strings.NewReader(body))
+	req := newJSONRequest(http.MethodPut, "/user/identity", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	claims := &vaultcrypto.VaultClaims{
 		RegisteredClaims: vjwt.RegisteredClaims{Subject: subject},

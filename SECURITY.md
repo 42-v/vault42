@@ -163,7 +163,7 @@ from the version.
 **A security fix is the one exception.** When the behaviour being removed is itself the
 vulnerability, the fix may change this surface in a minor release. Each such change is named as
 breaking in `CHANGELOG.md` and has its steps in [docs/UPGRADING.md](docs/UPGRADING.md). 1.3.0 is
-the first release to use the exception, for four changes.
+the first release to use the exception, for five changes.
 
 **Not covered, and explicitly not stable:** every Go package lives under `internal/`, so there is
 no importable Go API and none is promised. The honeypot bridge's scoring heuristics are tuning,

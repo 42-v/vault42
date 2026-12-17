@@ -59,7 +59,7 @@ func TestResetConfirm_ImportClaimFailureIsNotReportedAsSuccess(t *testing.T) {
 		"https://vault.test", "TestVault", "", 12, nil, false,
 	)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset-confirm",
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset-confirm",
 		jsonBody(t, map[string]string{"token": token, "password": "a-brand-new-password"}))
 	rec := httptest.NewRecorder()
 

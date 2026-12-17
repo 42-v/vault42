@@ -46,6 +46,9 @@ func (h *KMSHandler) Unwrap(w http.ResponseWriter, r *http.Request) {
 	var req KMSUnwrapRequest
 	if err := decodeJSON(r, &req); err != nil {
 		_ = h.audit(r, claims.ClientID, "", false)
+		if refusedMediaType(w, err) {
+			return
+		}
 		WriteError(w, http.StatusBadRequest, unwrapFailed)
 		return
 	}

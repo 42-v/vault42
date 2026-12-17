@@ -98,7 +98,7 @@ func TestWebAuthnRegisterFinish_StoreFailureIsNotReportedAsSuccess(t *testing.T)
 
 	h := newWebAuthnHandler(&webauthn.WebAuthn{}, credRepo, userRepo, cache)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", nil)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", nil)
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
 

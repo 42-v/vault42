@@ -37,7 +37,7 @@ func TestAccountDelete_Success(t *testing.T) {
 	}
 	h := newTestAccountHandler(users)
 
-	req := httptest.NewRequest(http.MethodDelete, "/user/account",
+	req := newJSONRequest(http.MethodDelete, "/user/account",
 		jsonBody(t, map[string]string{"password": "correctP@ssw0rd!"}))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -55,7 +55,7 @@ func TestAccountDelete_Success(t *testing.T) {
 func TestAccountDelete_Unauthenticated(t *testing.T) {
 	h := newTestAccountHandler(&mocks.MockUserRepo{})
 
-	req := httptest.NewRequest(http.MethodDelete, "/user/account",
+	req := newJSONRequest(http.MethodDelete, "/user/account",
 		jsonBody(t, map[string]string{"password": "whatever"}))
 	// No auth context set.
 	rec := httptest.NewRecorder()
@@ -81,7 +81,7 @@ func TestAccountDelete_WrongPassword(t *testing.T) {
 	}
 	h := newTestAccountHandler(users)
 
-	req := httptest.NewRequest(http.MethodDelete, "/user/account",
+	req := newJSONRequest(http.MethodDelete, "/user/account",
 		jsonBody(t, map[string]string{"password": "wrongPassword999"}))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -99,7 +99,7 @@ func TestAccountDelete_WrongPassword(t *testing.T) {
 func TestAccountDelete_MissingPassword(t *testing.T) {
 	h := newTestAccountHandler(&mocks.MockUserRepo{})
 
-	req := httptest.NewRequest(http.MethodDelete, "/user/account",
+	req := newJSONRequest(http.MethodDelete, "/user/account",
 		jsonBody(t, map[string]string{}))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -136,7 +136,7 @@ func TestAccountDelete_AnInterruptedErasureCanBeFinished(t *testing.T) {
 	)
 	h := NewAccountHandler(erasure, users, newTestAuditLogger(), "", nil)
 
-	req := httptest.NewRequest(http.MethodDelete, "/user/account",
+	req := newJSONRequest(http.MethodDelete, "/user/account",
 		jsonBody(t, map[string]string{"password": "correctP@ssw0rd!"}))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()

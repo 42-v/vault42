@@ -232,7 +232,7 @@ func TestNewPasswordHandler_HIBPNilClientGuard_v089(t *testing.T) {
 		"token":    token,
 		"password": "aBrandNewStrongP@ss1",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", body)
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", body)
 	req.RemoteAddr = "127.0.0.1:9999"
 	rec := httptest.NewRecorder()
 
@@ -257,7 +257,7 @@ func TestWebAuthnVerifyFinish_NotConfigured_v089(t *testing.T) {
 	h := NewWebAuthnHandler(&mocks.MockWebAuthnRepo{}, &mocks.MockUserRepo{}, &mocks.MockCache{},
 		(*webauthn.WebAuthn)(nil), nil, false)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", nil)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", nil)
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
 

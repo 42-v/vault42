@@ -38,7 +38,7 @@ func TestIdentityHandlers_ConcurrentUpdateIs409(t *testing.T) {
 	h := NewIdentityHandler(svc, newTestAuditLogger())
 
 	t.Run("PUT /user/identity", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPut, "/user/identity",
+		req := newJSONRequest(http.MethodPut, "/user/identity",
 			strings.NewReader(`{"username":"alice","marketing_emails":true}`))
 		req = setAuthContext(req, "user-1")
 		rec := httptest.NewRecorder()

@@ -48,7 +48,7 @@ func TestConfirmPassword_AFailedLockoutReadRefuses(t *testing.T) {
 	}
 	h := NewAuthHandler(acctAuthService(t, users, c), users, c, newTestAuditLogger(), "", false, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/confirm", jsonBody(t, map[string]string{
+	req := newJSONRequest(http.MethodPost, "/auth/confirm", jsonBody(t, map[string]string{
 		"password": password,
 	}))
 	req = setAuthContext(req, "user-confirm")

@@ -25,7 +25,7 @@ func resetHandlerFor(store *resetKeyRecorder, users *mocks.MockUserRepo) *Passwo
 
 func requestReset(t *testing.T, h *PasswordHandler) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset",
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset",
 		strings.NewReader(`{"email":"rider@example.test"}`))
 	rec := httptest.NewRecorder()
 	h.ResetRequest(rec, req)
@@ -76,7 +76,7 @@ func TestAResetRequestFailsClosedWhenTheReservationCannotBeTaken(t *testing.T) {
 		"https://vault.test", "TestVault", "", 15, nil, false,
 	)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset",
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset",
 		strings.NewReader(`{"email":"rider@example.test"}`))
 	rec := httptest.NewRecorder()
 	h.ResetRequest(rec, req)
@@ -115,7 +115,7 @@ func TestRedeemingALinkReleasesTheWindowForTheNextOne(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm",
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm",
 		strings.NewReader(`{"token":"the-token","password":"a long enough replacement"}`))
 	rec := httptest.NewRecorder()
 	h.ResetConfirm(rec, req)

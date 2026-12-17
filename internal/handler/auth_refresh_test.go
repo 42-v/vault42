@@ -835,7 +835,7 @@ func TestLogin_MissingFingerprintHeaders(t *testing.T) {
 			"email":    "user@example.com",
 			"password": password,
 		})
-		req := httptest.NewRequest(http.MethodPost, "/auth/login", body)
+		req := newJSONRequest(http.MethodPost, "/auth/login", body)
 		req.RemoteAddr = "127.0.0.1:9999"
 		// No User-Agent or Accept-Language headers
 		rec := httptest.NewRecorder()
@@ -913,7 +913,7 @@ func TestRegister_LargeBody(t *testing.T) {
 			"email":    "bigpass@example.com",
 			"password": largePassword,
 		})
-		req := httptest.NewRequest(http.MethodPost, "/auth/register", body)
+		req := newJSONRequest(http.MethodPost, "/auth/register", body)
 		rec := httptest.NewRecorder()
 
 		h.Register(rec, req)
@@ -1133,7 +1133,7 @@ func TestWriteError_VariousStatusCodes(t *testing.T) {
 
 func TestDecodeJSON_EmptyBody(t *testing.T) {
 	t.Run("empty_body_returns_error", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(""))
+		req := newJSONRequest(http.MethodPost, "/", strings.NewReader(""))
 
 		var dst struct {
 			Email string `json:"email"`

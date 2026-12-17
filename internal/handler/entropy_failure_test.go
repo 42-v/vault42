@@ -74,7 +74,7 @@ func TestResetRequest_TokenEntropyFailureMintsNoLink(t *testing.T) {
 
 	acctStarveEntropy(t, 0)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset",
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset",
 		jsonBody(t, map[string]string{"email": "user@example.com"}))
 	req.RemoteAddr = "203.0.113.4:5000"
 	rec := httptest.NewRecorder()

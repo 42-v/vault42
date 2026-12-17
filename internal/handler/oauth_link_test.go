@@ -472,7 +472,7 @@ func TestResetConfirm_RemovesFederatedLinks(t *testing.T) {
 		return h
 	}
 	reset := func(h *PasswordHandler) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm",
+		req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm",
 			jsonBody(t, map[string]string{"token": token, "password": "aBrandNewStrongP@ss1"}))
 		req.RemoteAddr = "127.0.0.1:9999"
 		rec := httptest.NewRecorder()

@@ -70,7 +70,7 @@ func TestBlobUpload_RawSuccess(t *testing.T) {
 	h := newTestBlobHandler(repo)
 
 	data := strings.Repeat("x", 1024)
-	req := httptest.NewRequest(http.MethodPost, "/user/blobs", strings.NewReader(data))
+	req := newJSONRequest(http.MethodPost, "/user/blobs", strings.NewReader(data))
 	req.Header.Set("X-Blob-Label", "test-file")
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -114,7 +114,7 @@ func TestBlobUpload_MultipartSuccess(t *testing.T) {
 	w.WriteField("label", "my-file")
 	w.Close()
 
-	req := httptest.NewRequest(http.MethodPost, "/user/blobs", &buf)
+	req := newJSONRequest(http.MethodPost, "/user/blobs", &buf)
 	req.Header.Set("Content-Type", w.FormDataContentType())
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -133,7 +133,7 @@ func TestBlobUpload_MultipartSuccess(t *testing.T) {
 func TestBlobUpload_Unauthorized(t *testing.T) {
 	h := newTestBlobHandler(&mocks.MockBlobRepo{})
 
-	req := httptest.NewRequest(http.MethodPost, "/user/blobs", strings.NewReader("data"))
+	req := newJSONRequest(http.MethodPost, "/user/blobs", strings.NewReader("data"))
 	rec := httptest.NewRecorder()
 
 	h.Upload(rec, req)
@@ -146,7 +146,7 @@ func TestBlobUpload_Unauthorized(t *testing.T) {
 func TestBlobUpload_EmptyBody(t *testing.T) {
 	h := newTestBlobHandler(&mocks.MockBlobRepo{})
 
-	req := httptest.NewRequest(http.MethodPost, "/user/blobs", strings.NewReader(""))
+	req := newJSONRequest(http.MethodPost, "/user/blobs", strings.NewReader(""))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -161,7 +161,7 @@ func TestBlobUpload_TooSmall(t *testing.T) {
 	repo := &mocks.MockBlobRepo{}
 	h := newTestBlobHandlerWithMinSize(repo, 1024) // 1KB min
 
-	req := httptest.NewRequest(http.MethodPost, "/user/blobs", strings.NewReader("tiny"))
+	req := newJSONRequest(http.MethodPost, "/user/blobs", strings.NewReader("tiny"))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -185,7 +185,7 @@ func TestBlobUpload_QuotaExceeded(t *testing.T) {
 	}
 	h := newTestBlobHandler(repo)
 
-	req := httptest.NewRequest(http.MethodPost, "/user/blobs", strings.NewReader(strings.Repeat("x", 1024)))
+	req := newJSONRequest(http.MethodPost, "/user/blobs", strings.NewReader(strings.Repeat("x", 1024)))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -207,7 +207,7 @@ func TestBlobUpload_DBError(t *testing.T) {
 	}
 	h := newTestBlobHandler(repo)
 
-	req := httptest.NewRequest(http.MethodPost, "/user/blobs", strings.NewReader(strings.Repeat("x", 1024)))
+	req := newJSONRequest(http.MethodPost, "/user/blobs", strings.NewReader(strings.Repeat("x", 1024)))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -565,7 +565,7 @@ func TestBlobUpload_MultipartMissingFile(t *testing.T) {
 	w.WriteField("label", "test") // no file field
 	w.Close()
 
-	req := httptest.NewRequest(http.MethodPost, "/user/blobs", &buf)
+	req := newJSONRequest(http.MethodPost, "/user/blobs", &buf)
 	req.Header.Set("Content-Type", w.FormDataContentType())
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -598,7 +598,7 @@ func TestBlobUpload_MultipartTooLarge(t *testing.T) {
 	fw.Write([]byte(strings.Repeat("x", 1000))) // way over 10 bytes
 	w.Close()
 
-	req := httptest.NewRequest(http.MethodPost, "/user/blobs", &buf)
+	req := newJSONRequest(http.MethodPost, "/user/blobs", &buf)
 	req.Header.Set("Content-Type", w.FormDataContentType())
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -628,7 +628,7 @@ func TestBlobUpload_ServiceBlobTooSmall(t *testing.T) {
 
 	// Data is below handler min check too, but let's test with data that passes handler but fails service
 	data := strings.Repeat("x", 500) // below 1024 min
-	req := httptest.NewRequest(http.MethodPost, "/user/blobs", strings.NewReader(data))
+	req := newJSONRequest(http.MethodPost, "/user/blobs", strings.NewReader(data))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -650,7 +650,7 @@ func TestBlobUpload_LabelTruncation(t *testing.T) {
 
 	longLabel := strings.Repeat("L", 300) // over 255 limit
 	data := strings.Repeat("x", 1024)
-	req := httptest.NewRequest(http.MethodPost, "/user/blobs", strings.NewReader(data))
+	req := newJSONRequest(http.MethodPost, "/user/blobs", strings.NewReader(data))
 	req.Header.Set("X-Blob-Label", longLabel)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()

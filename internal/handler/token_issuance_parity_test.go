@@ -86,7 +86,7 @@ func loginForClientID(t *testing.T, bodyClientID, basicID, basicSecret string) m
 	if bodyClientID != "" {
 		body["client_id"] = bodyClientID
 	}
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", jsonBody(t, body))
+	req := newJSONRequest(http.MethodPost, "/auth/login", jsonBody(t, body))
 	req.RemoteAddr = "203.0.113.7:5000"
 	if basicID != "" {
 		req.Header.Set("Authorization", "Basic "+
@@ -241,7 +241,7 @@ func TestServiceHandlersRefuseAUserTokenCarryingAClientID(t *testing.T) {
 
 	t.Run("mint", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		newMintTestHandler(t, nil).Mint(rec, userToken(httptest.NewRequest(http.MethodPost, "/mint", strings.NewReader(`{}`))))
+		newMintTestHandler(t, nil).Mint(rec, userToken(newJSONRequest(http.MethodPost, "/mint", strings.NewReader(`{}`))))
 		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "client_credentials_required") {
 			t.Fatalf("POST /mint = %d %s, want 403 client_credentials_required", rec.Code, rec.Body.String())
 		}

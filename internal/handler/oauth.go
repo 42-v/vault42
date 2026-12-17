@@ -900,7 +900,11 @@ func (h *OAuthHandler) Exchange(w http.ResponseWriter, r *http.Request) {
 		// cases cannot be distinguished.
 		Code string `json:"code"`
 	}
-	if err := decodeJSON(r, &input); err != nil || input.Code == "" {
+	decodeErr := decodeJSON(r, &input)
+	if refusedMediaType(w, decodeErr) {
+		return
+	}
+	if decodeErr != nil || input.Code == "" {
 		WriteError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}

@@ -73,7 +73,7 @@ func (f *resetTokenFixture) confirm(t *testing.T, password string) *httptest.Res
 		f.users, f.history, &mocks.MockRefreshTokenRepo{}, &mocks.MockEmailSender{},
 		newTestAuditLogger(), f.cache, "https://vault.test", "TestVault", "", 15, nil, false,
 	)
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", jsonBody(t, map[string]string{
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", jsonBody(t, map[string]string{
 		"token": f.token, "password": password,
 	}))
 	rec := httptest.NewRecorder()
@@ -194,7 +194,7 @@ func TestResetConfirm_AConsumeThatNamesAnotherAccountIsRefused(t *testing.T) {
 		users, &mocks.MockPasswordHistoryRepo{}, &mocks.MockRefreshTokenRepo{}, &mocks.MockEmailSender{},
 		newTestAuditLogger(), c, "https://vault.test", "TestVault", "", 15, nil, false,
 	)
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", jsonBody(t, map[string]string{
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", jsonBody(t, map[string]string{
 		"token": "a-live-reset-token", "password": "a passphrase for the looked-up account",
 	}))
 	rec := httptest.NewRecorder()

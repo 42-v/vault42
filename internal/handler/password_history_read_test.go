@@ -44,7 +44,7 @@ func TestSetPassword_AFailedHistoryReadRefusesTheChange(t *testing.T) {
 		written := false
 		h := newTestPasswordHandler(t, newUsers(&written), failingHistory)
 
-		req := httptest.NewRequest(http.MethodPost, "/user/password", jsonBody(t, map[string]string{
+		req := newJSONRequest(http.MethodPost, "/user/password", jsonBody(t, map[string]string{
 			"current_password": current, "new_password": "a passphrase whose history was never read",
 		}))
 		req = setAuthContext(req, "user-history")
@@ -70,7 +70,7 @@ func TestSetPassword_AFailedHistoryReadRefusesTheChange(t *testing.T) {
 			newTestAuditLogger(), c, "https://vault.test", "TestVault", "", 15, nil, false,
 		)
 
-		req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", jsonBody(t, map[string]string{
+		req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", jsonBody(t, map[string]string{
 			"token": "a-live-reset-token", "password": "a passphrase whose history was never read",
 		}))
 		rec := httptest.NewRecorder()

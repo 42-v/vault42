@@ -64,7 +64,7 @@ func TestHIBPBypassViaPasswordChange(t *testing.T) {
 		"current_password": currentPassword,
 		"new_password":     "brandNewValidPassword123!",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/user/password", bytes.NewReader(body))
+	req := newJSONRequest(http.MethodPost, "/user/password", bytes.NewReader(body))
 	req = setAuthCtx(req, "user-1")
 	rec := httptest.NewRecorder()
 
@@ -123,7 +123,7 @@ func TestHIBPBypassViaPasswordReset(t *testing.T) {
 		"token":    token,
 		"password": "aNewValidPassword123!",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", bytes.NewReader(body))
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", bytes.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:9999"
 	rec := httptest.NewRecorder()
 
@@ -174,7 +174,7 @@ func TestHIBPCheckIntegrationInPasswordHandler(t *testing.T) {
 		"current_password": currentPassword,
 		"new_password":     "a-long-unique-password-for-test!",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/user/password", bytes.NewReader(body))
+	req := newJSONRequest(http.MethodPost, "/user/password", bytes.NewReader(body))
 	req = setAuthCtx(req, "user-1")
 	rec := httptest.NewRecorder()
 

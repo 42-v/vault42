@@ -23,7 +23,7 @@ import (
 func TestRegister_InvalidJSON(t *testing.T) {
 	h, _ := newTestAuthHandler(t, &mocks.MockUserRepo{})
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader("not json"))
+	req := newJSONRequest(http.MethodPost, "/auth/register", strings.NewReader("not json"))
 	rec := httptest.NewRecorder()
 
 	h.Register(rec, req)
@@ -60,7 +60,7 @@ func TestRegister_IncompleteCredentials(t *testing.T) {
 				"email":    tc.email,
 				"password": tc.password,
 			})
-			req := httptest.NewRequest(http.MethodPost, "/auth/register", body)
+			req := newJSONRequest(http.MethodPost, "/auth/register", body)
 			rec := httptest.NewRecorder()
 
 			h.Register(rec, req)
@@ -93,7 +93,7 @@ func TestRegister_RepoCreateError(t *testing.T) {
 		"email":    "newuser@example.com",
 		"password": "aVeryStrongP@ssw0rd!",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/register", body)
+	req := newJSONRequest(http.MethodPost, "/auth/register", body)
 	rec := httptest.NewRecorder()
 
 	h.Register(rec, req)
@@ -116,7 +116,7 @@ func TestRegister_GetByEmailError(t *testing.T) {
 		"email":    "error@example.com",
 		"password": "aVeryStrongP@ssw0rd!",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/register", body)
+	req := newJSONRequest(http.MethodPost, "/auth/register", body)
 	rec := httptest.NewRecorder()
 
 	h.Register(rec, req)
@@ -133,7 +133,7 @@ func TestRegister_GetByEmailError(t *testing.T) {
 func TestLogin_InvalidJSON(t *testing.T) {
 	h, _ := newTestAuthHandler(t, &mocks.MockUserRepo{})
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader("{bad}"))
+	req := newJSONRequest(http.MethodPost, "/auth/login", strings.NewReader("{bad}"))
 	rec := httptest.NewRecorder()
 
 	h.Login(rec, req)
@@ -156,7 +156,7 @@ func TestLogin_UserNotFound(t *testing.T) {
 		"email":    "unknown@example.com",
 		"password": "somepassword12345",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", body)
+	req := newJSONRequest(http.MethodPost, "/auth/login", body)
 	req.RemoteAddr = "127.0.0.1:9999"
 	rec := httptest.NewRecorder()
 
@@ -195,7 +195,7 @@ func TestLogin_EmailNotVerified(t *testing.T) {
 		"email":    "unverified@example.com",
 		"password": password,
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", body)
+	req := newJSONRequest(http.MethodPost, "/auth/login", body)
 	req.RemoteAddr = "127.0.0.1:9999"
 	rec := httptest.NewRecorder()
 
@@ -227,7 +227,7 @@ func TestLogin_RepoError(t *testing.T) {
 		"email":    "error@example.com",
 		"password": "somepassword12345",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", body)
+	req := newJSONRequest(http.MethodPost, "/auth/login", body)
 	req.RemoteAddr = "127.0.0.1:9999"
 	rec := httptest.NewRecorder()
 

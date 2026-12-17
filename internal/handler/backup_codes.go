@@ -158,7 +158,11 @@ func (h *BackupCodeHandler) Verify(w http.ResponseWriter, r *http.Request) {
 		// CodeHash.
 		Code string `json:"code"`
 	}
-	if err := decodeJSON(r, &req); err != nil || req.Code == "" {
+	decodeErr := decodeJSON(r, &req)
+	if refusedMediaType(w, decodeErr) {
+		return
+	}
+	if decodeErr != nil || req.Code == "" {
 		WriteError(w, http.StatusBadRequest, "code_required")
 		return
 	}

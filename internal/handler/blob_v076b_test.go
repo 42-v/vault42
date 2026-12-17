@@ -32,7 +32,7 @@ func TestBlobUploadNamed_Success(t *testing.T) {
 	}
 	h := newTestBlobHandler(repo)
 
-	req := httptest.NewRequest(http.MethodPut, "/user/blobs/named/config-json", strings.NewReader(strings.Repeat("x", 1024)))
+	req := newJSONRequest(http.MethodPut, "/user/blobs/named/config-json", strings.NewReader(strings.Repeat("x", 1024)))
 	req.SetPathValue("name", "config-json")
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -55,7 +55,7 @@ func TestBlobUploadNamed_Success(t *testing.T) {
 func TestBlobUploadNamed_Unauthorized(t *testing.T) {
 	h := newTestBlobHandler(&mocks.MockBlobRepo{})
 
-	req := httptest.NewRequest(http.MethodPut, "/user/blobs/named/x", strings.NewReader("d"))
+	req := newJSONRequest(http.MethodPut, "/user/blobs/named/x", strings.NewReader("d"))
 	req.SetPathValue("name", "x")
 	rec := httptest.NewRecorder()
 
@@ -69,7 +69,7 @@ func TestBlobUploadNamed_Unauthorized(t *testing.T) {
 func TestBlobUploadNamed_MissingName(t *testing.T) {
 	h := newTestBlobHandler(&mocks.MockBlobRepo{})
 
-	req := httptest.NewRequest(http.MethodPut, "/user/blobs/named/", strings.NewReader("d"))
+	req := newJSONRequest(http.MethodPut, "/user/blobs/named/", strings.NewReader("d"))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -84,7 +84,7 @@ func TestBlobUploadNamed_NameTooLong(t *testing.T) {
 	h := newTestBlobHandler(&mocks.MockBlobRepo{})
 
 	name := strings.Repeat("n", 300)
-	req := httptest.NewRequest(http.MethodPut, "/user/blobs/named/"+name, strings.NewReader("d"))
+	req := newJSONRequest(http.MethodPut, "/user/blobs/named/"+name, strings.NewReader("d"))
 	req.SetPathValue("name", name)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -104,7 +104,7 @@ func TestBlobUploadNamed_NameTooLong(t *testing.T) {
 func TestBlobUploadNamed_EmptyBody(t *testing.T) {
 	h := newTestBlobHandler(&mocks.MockBlobRepo{})
 
-	req := httptest.NewRequest(http.MethodPut, "/user/blobs/named/x", strings.NewReader(""))
+	req := newJSONRequest(http.MethodPut, "/user/blobs/named/x", strings.NewReader(""))
 	req.SetPathValue("name", "x")
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -119,7 +119,7 @@ func TestBlobUploadNamed_EmptyBody(t *testing.T) {
 func TestBlobUploadNamed_TooSmall(t *testing.T) {
 	h := newTestBlobHandlerWithMinSize(&mocks.MockBlobRepo{}, 1024)
 
-	req := httptest.NewRequest(http.MethodPut, "/user/blobs/named/x", strings.NewReader("tiny"))
+	req := newJSONRequest(http.MethodPut, "/user/blobs/named/x", strings.NewReader("tiny"))
 	req.SetPathValue("name", "x")
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -139,7 +139,7 @@ func TestBlobUploadNamed_QuotaExceeded(t *testing.T) {
 	}
 	h := newTestBlobHandler(repo)
 
-	req := httptest.NewRequest(http.MethodPut, "/user/blobs/named/x", strings.NewReader(strings.Repeat("x", 1024)))
+	req := newJSONRequest(http.MethodPut, "/user/blobs/named/x", strings.NewReader(strings.Repeat("x", 1024)))
 	req.SetPathValue("name", "x")
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -267,7 +267,7 @@ func TestBlobUpload_InvalidLabelControlChar(t *testing.T) {
 	}
 	h := newTestBlobHandler(repo)
 
-	req := httptest.NewRequest(http.MethodPost, "/user/blobs", strings.NewReader(strings.Repeat("x", 1024)))
+	req := newJSONRequest(http.MethodPost, "/user/blobs", strings.NewReader(strings.Repeat("x", 1024)))
 	req.Header.Set("X-Blob-Label", "bad\x01label")
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -288,7 +288,7 @@ func TestBlobUpload_InvalidLabelControlChar(t *testing.T) {
 func TestBlobUpload_MultipartParseError(t *testing.T) {
 	h := newTestBlobHandler(&mocks.MockBlobRepo{})
 
-	req := httptest.NewRequest(http.MethodPost, "/user/blobs", strings.NewReader("not-a-real-multipart-body"))
+	req := newJSONRequest(http.MethodPost, "/user/blobs", strings.NewReader("not-a-real-multipart-body"))
 	req.Header.Set("Content-Type", "multipart/form-data; boundary=nope")
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()

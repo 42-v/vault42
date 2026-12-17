@@ -54,7 +54,7 @@ func TestUpdateProfile_AnErasedAccountCannotWriteItselfBack(t *testing.T) {
 	}
 	h := NewUserHandler(users, &mocks.MockDeviceRepo{}, &mocks.MockRefreshTokenRepo{}, nil)
 
-	req := httptest.NewRequest(http.MethodPut, "/user/profile",
+	req := newJSONRequest(http.MethodPut, "/user/profile",
 		jsonBody(t, map[string]string{"display_name": "Victim Real Name"}))
 	req = setAuthContext(req, erased)
 	rec := httptest.NewRecorder()
@@ -86,7 +86,7 @@ func TestUpdateProfile_ALiveAccountIsUnaffected(t *testing.T) {
 	}
 	h := NewUserHandler(users, &mocks.MockDeviceRepo{}, &mocks.MockRefreshTokenRepo{}, nil)
 
-	req := httptest.NewRequest(http.MethodPut, "/user/profile",
+	req := newJSONRequest(http.MethodPut, "/user/profile",
 		jsonBody(t, map[string]string{"display_name": "Alice"}))
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()

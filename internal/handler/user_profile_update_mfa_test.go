@@ -34,7 +34,7 @@ func TestUpdateProfile_ReportsEnrolledMFA(t *testing.T) {
 	mfaSvc := service.NewMFAService(totpRepo, &mocks.MockWebAuthnRepo{}, &mocks.MockBackupCodeRepo{}, false)
 	h := NewUserHandler(users, &mocks.MockDeviceRepo{}, &mocks.MockRefreshTokenRepo{}, mfaSvc)
 
-	req := httptest.NewRequest(http.MethodPut, "/user/profile",
+	req := newJSONRequest(http.MethodPut, "/user/profile",
 		jsonBody(t, map[string]string{"display_name": "New Name"}))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -83,7 +83,7 @@ func TestUpdateProfile_MFAStatusFailureClaimsNoFactor(t *testing.T) {
 	mfaSvc := service.NewMFAService(totpRepo, webauthnRepo, &mocks.MockBackupCodeRepo{}, false)
 	h := NewUserHandler(users, &mocks.MockDeviceRepo{}, &mocks.MockRefreshTokenRepo{}, mfaSvc)
 
-	req := httptest.NewRequest(http.MethodPut, "/user/profile",
+	req := newJSONRequest(http.MethodPut, "/user/profile",
 		jsonBody(t, map[string]string{"display_name": "New Name"}))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()

@@ -122,7 +122,7 @@ func TestOAuth_Exchange_CorruptCachePayload(t *testing.T) {
 	h := newTestOAuthHandler(t, nil, withCache(mockCache))
 
 	body := strings.NewReader(`{"code":"abc123"}`)
-	req := httptest.NewRequest(http.MethodPost, "/auth/oauth2/exchange", body)
+	req := newJSONRequest(http.MethodPost, "/auth/oauth2/exchange", body)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
@@ -364,7 +364,7 @@ func TestTOTPHandler_Verify_LockedAccount(t *testing.T) {
 	h := NewTOTPHandler(mockTOTP, masterKey, "VaultTest", mockCache, authSvc, false)
 
 	body := jsonBody(t, map[string]string{"code": "123456"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
 
@@ -442,7 +442,7 @@ func TestTOTPHandler_Verify_WrongCodeRecordsMFAFailure(t *testing.T) {
 	}
 
 	body := jsonBody(t, map[string]string{"code": wrongCode})
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
 	req = setAuthContext(req, "user-1")
 	req.RemoteAddr = "10.0.0.1:5000"
 	rec := httptest.NewRecorder()
@@ -488,7 +488,7 @@ func TestEmailOTPVerify_LockedAccount(t *testing.T) {
 	h := NewEmailOTPHandler(authSvc, &mocks.MockUserRepo{}, false)
 
 	body := jsonBody(t, map[string]string{"code": "123456"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/email-otp/verify", body)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/email-otp/verify", body)
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
 
@@ -637,7 +637,7 @@ func TestLoginTooManySessions(t *testing.T) {
 		"email":    "capped@example.com",
 		"password": password,
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", body)
+	req := newJSONRequest(http.MethodPost, "/auth/login", body)
 	req.RemoteAddr = "127.0.0.1:9999"
 	req.Header.Set("User-Agent", "TestAgent/1.0")
 	rec := httptest.NewRecorder()

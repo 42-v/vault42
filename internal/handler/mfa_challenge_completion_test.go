@@ -82,7 +82,7 @@ func TestMFAVerify_ChallengeCompletionIsTheWholeResponse(t *testing.T) {
 		svc := acctMFAAuthService(t, users, c, nil, nil)
 		h := NewTOTPHandler(totpRepo, masterKey, "VaultTest", c, svc, false)
 
-		req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify",
+		req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify",
 			jsonBody(t, map[string]string{"code": code}))
 		req.RemoteAddr = "203.0.113.7:5000"
 		req = acctChallengeRequest(req, "user-1", "chal-totp")
@@ -118,7 +118,7 @@ func TestMFAVerify_ChallengeCompletionIsTheWholeResponse(t *testing.T) {
 		svc := acctMFAAuthService(t, users, c, mfaSvc, hmacSecret)
 		h := NewEmailOTPHandler(svc, users, false)
 
-		req := httptest.NewRequest(http.MethodPost, "/auth/2fa/email-otp/verify",
+		req := newJSONRequest(http.MethodPost, "/auth/2fa/email-otp/verify",
 			jsonBody(t, map[string]string{"code": code}))
 		req.RemoteAddr = "203.0.113.7:5000"
 		req = acctChallengeRequest(req, "user-1", "chal-email")

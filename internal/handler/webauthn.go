@@ -189,6 +189,12 @@ func (h *WebAuthnHandler) RegisterFinish(w http.ResponseWriter, r *http.Request)
 		WriteError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
+	// go-webauthn reads the body itself, so the JSON label decodeJSON
+	// requires everywhere else is checked here, before the ceremony's
+	// session is read and spent (V42C-18).
+	if refusedMediaType(w, requireJSONContentType(r)) {
+		return
+	}
 
 	user, err := h.userRepo.GetByID(r.Context(), claims.Subject)
 	if err != nil || user == nil {
@@ -339,6 +345,10 @@ func (h *WebAuthnHandler) VerifyFinish(w http.ResponseWriter, r *http.Request) {
 	claims := middleware.GetClaims(r.Context())
 	if claims == nil {
 		WriteError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	// See RegisterFinish: the body goes to go-webauthn, not decodeJSON.
+	if refusedMediaType(w, requireJSONContentType(r)) {
 		return
 	}
 

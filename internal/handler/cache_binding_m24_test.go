@@ -34,7 +34,7 @@ func TestResetConfirm_PlantedResetEntryIsRefused_M24(t *testing.T) {
 
 	confirm := func(token string) int {
 		body := jsonBody(t, map[string]string{"token": token, "password": "newStrongPassword123!"})
-		req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", body)
+		req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", body)
 		req.RemoteAddr = "127.0.0.1:9999"
 		rec := httptest.NewRecorder()
 		h.ResetConfirm(rec, req)

@@ -297,6 +297,18 @@ One admin route is new: `POST /admin/users/{id}/reset-mfa` (`users:unenroll`, `s
 * **A request carrying a forwarding header that vault42 does not read** is counted in
   `vault_unread_forwarding_headers_total`; a steady rate means a proxy is in front of a
   deployment configured with `TRUSTED_PROXIES=none`.
+* **A never-verified password signup yields to a verified provider.** The owner's first
+  federated sign-in with that address takes the pending row over (password removed, address
+  verified) and signs in, where it used to get `409 email_already_registered`.
+
+**JSON bodies must be labeled (breaking for some clients).** Every route that reads a JSON body
+(the user plane's, the two WebAuthn finish routes, and `POST /admin/auth/login`) answers
+`415 unsupported_media_type` unless the request carries `Content-Type: application/json`
+(parameters such as `; charset=utf-8` are fine). A body with no Content-Type used to be read.
+Check scripts and service clients: `curl -d '{...}'` without `-H 'Content-Type:
+application/json'` sends a form type and is refused. The SPA, `@vault42/vue`, Vault42.Blazor
+(`PostAsJsonAsync`) and the admin dashboard already send the header. `POST /client/token` stays
+a form post, and blob and service-document uploads are unchanged.
 
 ---
 

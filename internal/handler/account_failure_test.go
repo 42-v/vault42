@@ -31,7 +31,7 @@ func TestAccountDelete_UserLookupFailureDoesNotErase(t *testing.T) {
 	}
 	h := newTestAccountHandler(users)
 
-	req := httptest.NewRequest(http.MethodDelete, "/user/account",
+	req := newJSONRequest(http.MethodDelete, "/user/account",
 		jsonBody(t, map[string]string{"password": "whatever"}))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -61,7 +61,7 @@ func TestAccountDelete_ErasureFailureIsNotReportedAsDeleted(t *testing.T) {
 	}
 	h := newTestAccountHandler(users)
 
-	req := httptest.NewRequest(http.MethodDelete, "/user/account",
+	req := newJSONRequest(http.MethodDelete, "/user/account",
 		jsonBody(t, map[string]string{"password": "correctP@ssw0rd!"}))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -94,7 +94,7 @@ func TestAccountDelete_MissingAccountIs404(t *testing.T) {
 	}
 	h := newTestAccountHandler(users)
 
-	req := httptest.NewRequest(http.MethodDelete, "/user/account",
+	req := newJSONRequest(http.MethodDelete, "/user/account",
 		jsonBody(t, map[string]string{"password": "correctP@ssw0rd!"}))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()

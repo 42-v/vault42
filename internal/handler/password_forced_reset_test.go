@@ -75,7 +75,7 @@ func runForcedResetConfirm(t *testing.T, user *model.User, clearErr error) force
 	)
 
 	body := strings.NewReader(`{"token":"magic-token-abc","password":"aNewStrongPassword!123"}`)
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", body)
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", body)
 	out.rec = httptest.NewRecorder()
 	h.ResetConfirm(out.rec, req)
 	return out

@@ -167,7 +167,11 @@ func (h *TOTPHandler) Verify(w http.ResponseWriter, r *http.Request) {
 		// totp_code_already_used.
 		Code string `json:"code"`
 	}
-	if err := decodeJSON(r, &input); err != nil || !isValidTOTPCode(input.Code) {
+	decodeErr := decodeJSON(r, &input)
+	if refusedMediaType(w, decodeErr) {
+		return
+	}
+	if decodeErr != nil || !isValidTOTPCode(input.Code) {
 		WriteError(w, http.StatusBadRequest, "invalid_code")
 		return
 	}

@@ -141,7 +141,7 @@ func runCallbackForCode(t *testing.T, browser callbackHeaders) *exchangeFingerpr
 // exchange redeems the code as the given browser would.
 func (f *exchangeFingerprintFlow) exchange(t *testing.T, browser callbackHeaders) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/auth/oauth2/exchange",
+	req := newJSONRequest(http.MethodPost, "/auth/oauth2/exchange",
 		strings.NewReader(`{"code":"`+f.code+`"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()

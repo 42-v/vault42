@@ -49,7 +49,7 @@ func TestChangePassword_RevokeSessionsError500(t *testing.T) {
 	h := newChangePasswordHandler(users, tokens, &mocks.MockCache{})
 
 	body := jsonBody(t, map[string]string{"current_password": current, "new_password": "aBrandNewPassword!9"})
-	req := setAuthContext(httptest.NewRequest(http.MethodPost, "/user/password", body), "user-rev")
+	req := setAuthContext(newJSONRequest(http.MethodPost, "/user/password", body), "user-rev")
 	rec := httptest.NewRecorder()
 	h.ChangePassword(rec, req)
 	if rec.Code != http.StatusInternalServerError {
@@ -81,7 +81,7 @@ func TestChangePassword_InvalidatesPendingReset200(t *testing.T) {
 	h := newChangePasswordHandler(users, &mocks.MockRefreshTokenRepo{}, c)
 
 	body := jsonBody(t, map[string]string{"current_password": current, "new_password": "aBrandNewPassword!8"})
-	req := setAuthContext(httptest.NewRequest(http.MethodPost, "/user/password", body), "user-reset")
+	req := setAuthContext(newJSONRequest(http.MethodPost, "/user/password", body), "user-reset")
 	rec := httptest.NewRecorder()
 	h.ChangePassword(rec, req)
 	if rec.Code != http.StatusOK {
@@ -111,7 +111,7 @@ func TestChangePassword_LengthIsCountedInCharacters(t *testing.T) {
 		"current_password": "whatever",
 		"new_password":     strings.Repeat("é", 14),
 	})
-	req := setAuthContext(httptest.NewRequest(http.MethodPost, "/user/password", body), "user-123")
+	req := setAuthContext(newJSONRequest(http.MethodPost, "/user/password", body), "user-123")
 	rec := httptest.NewRecorder()
 
 	h.ChangePassword(rec, req)
@@ -146,7 +146,7 @@ func TestChangePassword_ChecksTheLastFivePasswords(t *testing.T) {
 		"current_password": "the-current-password-1",
 		"new_password":     "an-entirely-new-password-2",
 	})
-	req := setAuthContext(httptest.NewRequest(http.MethodPost, "/user/password", body), "user-123")
+	req := setAuthContext(newJSONRequest(http.MethodPost, "/user/password", body), "user-123")
 	h.ChangePassword(httptest.NewRecorder(), req)
 
 	if asked != 5 {

@@ -119,6 +119,9 @@ const errorKeys: Record<string, string> = {
   rate_limited: 'error.rate_limited',
   rate_limit_exceeded: 'error.rate_limited',
   invalid_request: 'error.invalid_request',
+  // 415: a JSON route got a body not labeled application/json. The SDK always
+  // labels its bodies, so this is a client defect, worded as a bad request.
+  unsupported_media_type: 'error.invalid_request',
   invalid_input: 'error.invalid_request',
   invalid_profile: 'error.invalid_request',
   invalid_label: 'error.invalid_request',

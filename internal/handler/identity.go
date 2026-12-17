@@ -174,6 +174,9 @@ func (h *IdentityHandler) Put(w http.ResponseWriter, r *http.Request) {
 
 	var input identityInput
 	if err := decodeJSON(r, &input); err != nil {
+		if refusedMediaType(w, err) {
+			return
+		}
 		WriteError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}

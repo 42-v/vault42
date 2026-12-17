@@ -6,6 +6,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/go-webauthn/webauthn/webauthn"
+
+	"github.com/42-v/vault42/tests/mocks"
 )
 
 // TestDecodeJSONRefusesABodySentAsAForm pins the Content-Type check that closes
@@ -19,10 +23,9 @@ import (
 // allowed to SET a Strict cookie, so the victim's browser came away signed in
 // to an attacker's account.
 //
-// The refusal is a deny-list of the three form encodings rather than an
-// allow-list of application/json, because a form can only produce those three
-// and a request with no Content-Type at all is how many non-browser clients
-// and tests talk to this API.
+// Since V42C-18 the check is an allow-list of application/json rather than a
+// deny-list of the three form encodings, so a body with no label, or any other
+// label, is refused too (TestDecodeJSONRefusesABodyWithNoJSONLabel).
 func TestDecodeJSONRefusesABodySentAsAForm(t *testing.T) {
 	// What a text/plain form actually puts on the wire: the input name and
 	// value split around the "=" the encoding inserts, and a trailing CRLF.
@@ -38,7 +41,7 @@ func TestDecodeJSONRefusesABodySentAsAForm(t *testing.T) {
 		"not a media type;;",
 	} {
 		t.Run(contentType, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(formBody))
+			req := newJSONRequest(http.MethodPost, "/auth/login", strings.NewReader(formBody))
 			req.Header.Set("Content-Type", contentType)
 
 			var dst struct {
@@ -57,18 +60,14 @@ func TestDecodeJSONRefusesABodySentAsAForm(t *testing.T) {
 	}
 }
 
-// TestDecodeJSONStillAcceptsWhatFirstPartyClientsSend is the other half: the
-// check must not refuse a labeled JSON body, or a body with no label.
-func TestDecodeJSONStillAcceptsWhatFirstPartyClientsSend(t *testing.T) {
-	const body = `{"email":"user@example.com"}` + "\n"
-
-	for _, contentType := range []string{
-		"application/json",
-		"application/json; charset=utf-8",
-		"application/merge-patch+json",
-		"application/json; charset", // malformed parameter, still JSON
-		"",                          // omitted entirely
-	} {
+// TestDecodeJSONRefusesABodyWithNoJSONLabel (V42C-18): a body with no
+// Content-Type used to be decoded, so the JSON routes leaned on SameSite and
+// the __Host- prefix whenever a request omitted the header. Only
+// application/json is read now; everything else is errBodyContentType, which
+// every route answers with 415 unsupported_media_type.
+func TestDecodeJSONRefusesABodyWithNoJSONLabel(t *testing.T) {
+	const body = `{"email":"user@example.com"}`
+	for _, contentType := range []string{"", "application/xml", "application/merge-patch+json", "text/json", "application/jsonx"} {
 		name := contentType
 		if name == "" {
 			name = "no Content-Type header"
@@ -78,6 +77,79 @@ func TestDecodeJSONStillAcceptsWhatFirstPartyClientsSend(t *testing.T) {
 			if contentType != "" {
 				req.Header.Set("Content-Type", contentType)
 			}
+			var dst struct {
+				Email string `json:"email"`
+			}
+			if err := decodeJSON(req, &dst); !errors.Is(err, errBodyContentType) {
+				t.Fatalf("decodeJSON with Content-Type %q = %v, want errBodyContentType", contentType, err)
+			}
+			if dst.Email != "" {
+				t.Errorf("the body was decoded anyway: email = %q", dst.Email)
+			}
+		})
+	}
+}
+
+// TestRefusedMediaTypeAnswers415 pins the answer: the repo's error shape, 415,
+// and nothing for any other decode error.
+func TestRefusedMediaTypeAnswers415(t *testing.T) {
+	rec := httptest.NewRecorder()
+	if !refusedMediaType(rec, errBodyContentType) {
+		t.Fatal("refusedMediaType did not answer errBodyContentType")
+	}
+	if rec.Code != http.StatusUnsupportedMediaType || !strings.Contains(rec.Body.String(), `"unsupported_media_type"`) {
+		t.Fatalf("answer = %d %s, want 415 unsupported_media_type", rec.Code, rec.Body.String())
+	}
+	other := httptest.NewRecorder()
+	if refusedMediaType(other, errors.New("bad json")) || refusedMediaType(other, nil) {
+		t.Fatal("refusedMediaType answered an error that is not the content-type refusal")
+	}
+	if other.Body.Len() != 0 {
+		t.Fatalf("wrote %q for an error it does not own", other.Body.String())
+	}
+}
+
+// TestJSONRoutesAnswer415WithoutTheLabel drives real handlers: the refusal
+// happens before the handler reads anything else, on a password route, a
+// second-factor route and a WebAuthn finish route (whose body go-webauthn
+// parses, not decodeJSON).
+func TestJSONRoutesAnswer415WithoutTheLabel(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		h    http.HandlerFunc
+	}{
+		{"POST /auth/login", (&AuthHandler{}).Login},
+		{"POST /auth/password/reset", (&PasswordHandler{}).ResetRequest},
+		{"POST /auth/2fa/webauthn/register/finish", newWebAuthnHandler(&webauthn.WebAuthn{}, nil, &mocks.MockUserRepo{}, &mocks.MockCache{}).RegisterFinish},
+		{"POST /auth/2fa/webauthn/verify/finish", newWebAuthnHandler(&webauthn.WebAuthn{}, nil, &mocks.MockUserRepo{}, &mocks.MockCache{}).VerifyFinish},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"email":"a@b.test","password":"pw"}`))
+			req.Header.Set("Content-Type", "text/plain")
+			req = setAuthContext(req, "user-123")
+			rec := httptest.NewRecorder()
+			tc.h(rec, req)
+			if rec.Code != http.StatusUnsupportedMediaType {
+				t.Fatalf("status = %d %s, want 415", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+// TestDecodeJSONStillAcceptsWhatFirstPartyClientsSend is the other half: the
+// check must not refuse a labeled JSON body.
+func TestDecodeJSONStillAcceptsWhatFirstPartyClientsSend(t *testing.T) {
+	const body = `{"email":"user@example.com"}` + "\n"
+
+	for _, contentType := range []string{
+		"application/json",
+		"application/json; charset=utf-8",
+		"Application/JSON",
+		"application/json; charset", // malformed parameter, still JSON
+	} {
+		t.Run(contentType, func(t *testing.T) {
+			req := newJSONRequest(http.MethodPost, "/auth/login", strings.NewReader(body))
+			req.Header.Set("Content-Type", contentType)
 
 			var dst struct {
 				Email string `json:"email"`
@@ -100,7 +172,7 @@ func TestDecodeJSONRefusesTrailingData(t *testing.T) {
 		`{"email":"a@example.com"}{"email":"b@example.com"}`,
 		`{"email":"a@example.com"} x`,
 	} {
-		req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(body))
+		req := newJSONRequest(http.MethodPost, "/auth/login", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		var dst struct {
 			Email string `json:"email"`
@@ -136,7 +208,7 @@ func TestDecodeJSONRefusesWhatIsNotItsInput(t *testing.T) {
 				Email    string `json:"email"`
 				Password string `json:"password"`
 			}
-			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tt.body))
+			req := newJSONRequest(http.MethodPost, "/", strings.NewReader(tt.body))
 			if err := decodeJSON(req, &input); err == nil {
 				t.Errorf("accepted %q", tt.body)
 			}
@@ -148,7 +220,7 @@ func TestDecodeJSONRefusesWhatIsNotItsInput(t *testing.T) {
 		Email    string `json:"email"`
 		Password string `json:"password"`
 	}
-	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"email":"a@b.test","password":"pw"}`))
+	req := newJSONRequest(http.MethodPost, "/", strings.NewReader(`{"email":"a@b.test","password":"pw"}`))
 	if err := decodeJSON(req, &input); err != nil || input.Email != "a@b.test" {
 		t.Errorf("refused a valid body: %v (%+v)", err, input)
 	}

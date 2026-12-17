@@ -269,7 +269,7 @@ func atkDocHandler(repo repository.ServiceDocumentRepository, mutate func(*servi
 // carrying an authenticated client-credentials claim so the handler's requireClient
 // gate is satisfied and the request reaches the quota path.
 func atkDocPutReq(clientID, subject, key, body string) *http.Request {
-	req := httptest.NewRequest(http.MethodPut, "/service/documents/"+subject+"/"+key, strings.NewReader(body))
+	req := newJSONRequest(http.MethodPut, "/service/documents/"+subject+"/"+key, strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:9999"
 	req.SetPathValue("subject", subject)
 	req.SetPathValue("key", key)

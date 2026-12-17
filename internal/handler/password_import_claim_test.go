@@ -47,7 +47,7 @@ func TestResetConfirm_ClearsImportPending(t *testing.T) {
 	)
 
 	body := strings.NewReader(`{"token":"magic-token-abc","password":"aNewStrongPassword!123"}`)
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", body)
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", body)
 	rec := httptest.NewRecorder()
 	h.ResetConfirm(rec, req)
 

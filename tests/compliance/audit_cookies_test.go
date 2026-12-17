@@ -91,7 +91,7 @@ func auditCookiesDriveLogin(t *testing.T) *http.Cookie {
 		"email":    "cookie-audit@example.com",
 		"password": password,
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(bodyBytes))
+	req := newJSONRequest(http.MethodPost, "/auth/login", bytes.NewReader(bodyBytes))
 	req.RemoteAddr = "127.0.0.1:9999"
 	req.Header.Set("User-Agent", "ComplianceAgent/1.0")
 	req.Header.Set("Accept-Language", "en-US")

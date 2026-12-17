@@ -123,6 +123,7 @@ const MAPPED_CODES = [
   'rate_limited',
   'rate_limit_exceeded',
   'invalid_request',
+  'unsupported_media_type',
   'invalid_input',
   'invalid_profile',
   'invalid_label',

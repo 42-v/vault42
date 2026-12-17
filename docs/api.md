@@ -151,6 +151,10 @@ All errors follow a consistent shape:
 
 Error codes are lowercase, underscore-separated strings (e.g., `invalid_credentials`, `rate_limit_exceeded`).
 
+### Request bodies
+
+Every route that takes a JSON body requires `Content-Type: application/json` (parameters such as `charset` are allowed). Any other label, or none, is answered `415 {"error":"unsupported_media_type"}` before the body is read (authentication and rate limits still answer first on the routes that have them; the admin login checks the label before its rate limit). This covers every user-plane JSON route, the two WebAuthn finish routes and `POST /admin/auth/login`. `POST /client/token` takes a form body, and the blob and service-document uploads take raw bytes; those are not JSON routes.
+
 ---
 
 ## Rate Limiting

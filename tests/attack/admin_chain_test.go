@@ -141,7 +141,7 @@ func TestAdminChain_CapsAnUnauthenticatedLoginBodyAt64KiB(t *testing.T) {
 	// decoder would succeed and the handler would answer invalid_credentials.
 	huge := strings.Repeat("a", 70*1024)
 	body := `{"username":"attack-admin","password":"` + huge + `"}`
-	req := httptest.NewRequest(http.MethodPost, "/admin/auth/login", strings.NewReader(body))
+	req := newJSONRequest(http.MethodPost, "/admin/auth/login", strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:54321"
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -170,7 +170,7 @@ func TestAdminChain_CapsAnUnauthenticatedLoginBodyAt64KiB(t *testing.T) {
 func TestAdminChain_TheLoginRouteEnforcesItsRateLimit(t *testing.T) {
 	h := adminRouterUnderTest(t)
 	login := func() *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/admin/auth/login", strings.NewReader(`{}`))
+		req := newJSONRequest(http.MethodPost, "/admin/auth/login", strings.NewReader(`{}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.RemoteAddr = "127.0.0.1:54321"
 		rec := httptest.NewRecorder()

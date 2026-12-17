@@ -67,7 +67,7 @@ func TestLogin_AccountStateMapsToTheRightStatus(t *testing.T) {
 			)
 			h := NewAuthHandler(authSvc, users, &mocks.MockCache{}, auditLog, "", false, nil)
 
-			req := httptest.NewRequest(http.MethodPost, "/auth/login",
+			req := newJSONRequest(http.MethodPost, "/auth/login",
 				jsonBody(t, map[string]string{
 					"email":    "user@example.com",
 					"password": "correct-horse-battery-staple",
@@ -118,7 +118,7 @@ func TestLogin_ImportPendingIsIndistinguishableFromABadPassword(t *testing.T) {
 	)
 	h := NewAuthHandler(authSvc, users, mockCache, auditLog, "", false, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/login",
+	req := newJSONRequest(http.MethodPost, "/auth/login",
 		jsonBody(t, map[string]string{"email": "imported@example.com", "password": "anything"}))
 	req.RemoteAddr = "203.0.113.1:5000"
 	rec := httptest.NewRecorder()

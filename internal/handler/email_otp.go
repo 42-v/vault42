@@ -44,7 +44,11 @@ func (h *EmailOTPHandler) Verify(w http.ResponseWriter, r *http.Request) {
 		// failure.
 		Code string `json:"code"`
 	}
-	if err := decodeJSON(r, &req); err != nil || !isValidTOTPCode(req.Code) {
+	decodeErr := decodeJSON(r, &req)
+	if refusedMediaType(w, decodeErr) {
+		return
+	}
+	if decodeErr != nil || !isValidTOTPCode(req.Code) {
 		WriteError(w, http.StatusBadRequest, "invalid_code")
 		return
 	}

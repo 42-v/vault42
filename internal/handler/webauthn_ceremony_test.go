@@ -172,7 +172,7 @@ func (a *wanfidoAuthenticator) attestationRequestWithFlags(t *testing.T, challen
 		t.Fatalf("marshal attestation body: %v", err)
 	}
 
-	return httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", strings.NewReader(string(body)))
+	return newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", strings.NewReader(string(body)))
 }
 
 // assertionRequest builds the body of a verify/finish POST, signing over
@@ -211,7 +211,7 @@ func (a *wanfidoAuthenticator) assertionRequest(t *testing.T, challenge string, 
 		t.Fatalf("marshal assertion body: %v", err)
 	}
 
-	return httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", strings.NewReader(string(body)))
+	return newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", strings.NewReader(string(body)))
 }
 
 func newWanfidoWebAuthn(t *testing.T) *webauthn.WebAuthn {

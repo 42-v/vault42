@@ -219,7 +219,7 @@ func TestIdentityPut_Success(t *testing.T) {
 	h := newTestIdentityHandler(repo)
 
 	body := `{"given_name":"John","family_name":"Smith","country":"US","date_of_birth":"1985-06-15","sex":"male"}`
-	req := httptest.NewRequest(http.MethodPut, "/user/identity", strings.NewReader(body))
+	req := newJSONRequest(http.MethodPut, "/user/identity", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -241,7 +241,7 @@ func TestIdentityPut_WithBilling(t *testing.T) {
 	h := newTestIdentityHandler(repo)
 
 	body := `{"given_name":"Jane","family_name":"Doe","country":"SK","billing":{"address_line_1":"Main St 1","city":"Bratislava","postal_code":"81101","country":"SK"}}`
-	req := httptest.NewRequest(http.MethodPut, "/user/identity", strings.NewReader(body))
+	req := newJSONRequest(http.MethodPut, "/user/identity", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -261,7 +261,7 @@ func TestIdentityPut_EmptyBody(t *testing.T) {
 
 	// Empty identity (all optional fields)
 	body := `{}`
-	req := httptest.NewRequest(http.MethodPut, "/user/identity", strings.NewReader(body))
+	req := newJSONRequest(http.MethodPut, "/user/identity", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -297,7 +297,7 @@ func TestIdentityPut_RejectsInvalidFields(t *testing.T) {
 				},
 			})
 
-			req := httptest.NewRequest(http.MethodPut, "/user/identity", strings.NewReader(tc.body))
+			req := newJSONRequest(http.MethodPut, "/user/identity", strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
 			req = setAuthContext(req, "user-123")
 			rec := httptest.NewRecorder()
@@ -317,7 +317,7 @@ func TestIdentityPut_RejectsInvalidFields(t *testing.T) {
 func TestIdentityPut_InvalidJSON(t *testing.T) {
 	h := newTestIdentityHandler(&mocks.MockIdentityRepo{})
 
-	req := httptest.NewRequest(http.MethodPut, "/user/identity", strings.NewReader("{bad json"))
+	req := newJSONRequest(http.MethodPut, "/user/identity", strings.NewReader("{bad json"))
 	req.Header.Set("Content-Type", "application/json")
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -333,7 +333,7 @@ func TestIdentityPut_Unauthorized(t *testing.T) {
 	h := newTestIdentityHandler(&mocks.MockIdentityRepo{})
 
 	body := `{"given_name":"Test"}`
-	req := httptest.NewRequest(http.MethodPut, "/user/identity", strings.NewReader(body))
+	req := newJSONRequest(http.MethodPut, "/user/identity", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
@@ -353,7 +353,7 @@ func TestIdentityPut_DBError(t *testing.T) {
 	h := newTestIdentityHandler(repo)
 
 	body := `{"given_name":"Test"}`
-	req := httptest.NewRequest(http.MethodPut, "/user/identity", strings.NewReader(body))
+	req := newJSONRequest(http.MethodPut, "/user/identity", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
@@ -375,7 +375,7 @@ func TestIdentityPut_TruncatesLongNames(t *testing.T) {
 
 	longName := strings.Repeat("A", 200)
 	body := `{"given_name":"` + longName + `"}`
-	req := httptest.NewRequest(http.MethodPut, "/user/identity", strings.NewReader(body))
+	req := newJSONRequest(http.MethodPut, "/user/identity", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()

@@ -36,7 +36,7 @@ func TestIdentityWriteLosingTheRaceWithErasureAnswers401(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			deleted = 0
-			req := httptest.NewRequest(http.MethodPost, "/", jsonBody(t, tt.body))
+			req := newJSONRequest(http.MethodPost, "/", jsonBody(t, tt.body))
 			req = setAuthContext(req, "user-1")
 			rec := httptest.NewRecorder()
 

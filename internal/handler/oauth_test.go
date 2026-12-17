@@ -893,7 +893,7 @@ func TestOAuth_Exchange_Valid(t *testing.T) {
 	h := newTestOAuthHandler(t, nil, withCache(mockCache))
 
 	body := strings.NewReader(`{"code":"abc123"}`)
-	req := httptest.NewRequest(http.MethodPost, "/auth/oauth2/exchange", body)
+	req := newJSONRequest(http.MethodPost, "/auth/oauth2/exchange", body)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
@@ -923,7 +923,7 @@ func TestOAuth_Exchange_InvalidCode(t *testing.T) {
 	h := newTestOAuthHandler(t, nil, withCache(mockCache))
 
 	body := strings.NewReader(`{"code":"bad-code"}`)
-	req := httptest.NewRequest(http.MethodPost, "/auth/oauth2/exchange", body)
+	req := newJSONRequest(http.MethodPost, "/auth/oauth2/exchange", body)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
@@ -944,7 +944,7 @@ func TestOAuth_Exchange_MissingCode(t *testing.T) {
 	h := newTestOAuthHandler(t, nil)
 
 	body := strings.NewReader(`{}`)
-	req := httptest.NewRequest(http.MethodPost, "/auth/oauth2/exchange", body)
+	req := newJSONRequest(http.MethodPost, "/auth/oauth2/exchange", body)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 

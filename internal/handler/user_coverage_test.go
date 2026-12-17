@@ -435,7 +435,7 @@ func TestRenameDevice_Unauthorized(t *testing.T) {
 	h := NewUserHandler(&mocks.MockUserRepo{}, &mocks.MockDeviceRepo{}, &mocks.MockRefreshTokenRepo{}, nil)
 
 	body := jsonBody(t, map[string]string{"friendly_name": "Test"})
-	req := httptest.NewRequest(http.MethodPatch, "/user/devices/device-1", body)
+	req := newJSONRequest(http.MethodPatch, "/user/devices/device-1", body)
 	req.SetPathValue("id", "device-1")
 	rec := httptest.NewRecorder()
 
@@ -477,7 +477,7 @@ func TestRenameDevice_DeviceNotFound(t *testing.T) {
 	h := NewUserHandler(&mocks.MockUserRepo{}, devices, &mocks.MockRefreshTokenRepo{}, nil)
 
 	body := jsonBody(t, map[string]string{"friendly_name": "Test"})
-	req := httptest.NewRequest(http.MethodPatch, "/user/devices/missing", body)
+	req := newJSONRequest(http.MethodPatch, "/user/devices/missing", body)
 	req = setAuthContext(req, "user-123")
 	req.SetPathValue("id", "missing")
 	rec := httptest.NewRecorder()
@@ -499,7 +499,7 @@ func TestRenameDevice_WrongOwner(t *testing.T) {
 	h := NewUserHandler(&mocks.MockUserRepo{}, devices, &mocks.MockRefreshTokenRepo{}, nil)
 
 	body := jsonBody(t, map[string]string{"friendly_name": "Test"})
-	req := httptest.NewRequest(http.MethodPatch, "/user/devices/device-xyz", body)
+	req := newJSONRequest(http.MethodPatch, "/user/devices/device-xyz", body)
 	req = setAuthContext(req, "user-123")
 	req.SetPathValue("id", "device-xyz")
 	rec := httptest.NewRecorder()
@@ -520,7 +520,7 @@ func TestRenameDevice_InvalidJSON(t *testing.T) {
 
 	h := NewUserHandler(&mocks.MockUserRepo{}, devices, &mocks.MockRefreshTokenRepo{}, nil)
 
-	req := httptest.NewRequest(http.MethodPatch, "/user/devices/device-1", strings.NewReader("not json"))
+	req := newJSONRequest(http.MethodPatch, "/user/devices/device-1", strings.NewReader("not json"))
 	req = setAuthContext(req, "user-123")
 	req.SetPathValue("id", "device-1")
 	rec := httptest.NewRecorder()
@@ -565,7 +565,7 @@ func TestRenameDevice_NameValidation(t *testing.T) {
 			h := NewUserHandler(&mocks.MockUserRepo{}, devices, &mocks.MockRefreshTokenRepo{}, nil)
 
 			body := jsonBody(t, map[string]string{"friendly_name": tc.friendly})
-			req := httptest.NewRequest(http.MethodPatch, "/user/devices/device-1", body)
+			req := newJSONRequest(http.MethodPatch, "/user/devices/device-1", body)
 			req = setAuthContext(req, "user-123")
 			req.SetPathValue("id", "device-1")
 			rec := httptest.NewRecorder()
@@ -606,7 +606,7 @@ func TestRenameDevice_UpdateError(t *testing.T) {
 	h := NewUserHandler(&mocks.MockUserRepo{}, devices, &mocks.MockRefreshTokenRepo{}, nil)
 
 	body := jsonBody(t, map[string]string{"friendly_name": "Valid Name"})
-	req := httptest.NewRequest(http.MethodPatch, "/user/devices/device-1", body)
+	req := newJSONRequest(http.MethodPatch, "/user/devices/device-1", body)
 	req = setAuthContext(req, "user-123")
 	req.SetPathValue("id", "device-1")
 	rec := httptest.NewRecorder()

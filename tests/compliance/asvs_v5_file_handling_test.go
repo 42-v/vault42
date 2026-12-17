@@ -102,7 +102,7 @@ func TestASVS_V5_2_1_OversizedUploadsAreRefusedAtTheReader(t *testing.T) {
 	// Comfortably past maxBlob + the 1 KiB slack the handler allows.
 	oversized := bytes.Repeat([]byte("A"), maxBlob*4)
 
-	req := v5Authenticated(httptest.NewRequest(http.MethodPost, "/user/blobs", bytes.NewReader(oversized)))
+	req := v5Authenticated(newJSONRequest(http.MethodPost, "/user/blobs", bytes.NewReader(oversized)))
 	rec := httptest.NewRecorder()
 	h.Upload(rec, req)
 
@@ -118,7 +118,7 @@ func TestASVS_V5_2_1_OversizedUploadsAreRefusedAtTheReader(t *testing.T) {
 
 	// The named path carries the same cap; a cap on one of three write paths is
 	// not a cap.
-	req = v5Authenticated(httptest.NewRequest(http.MethodPut, "/user/blobs/named/report", bytes.NewReader(oversized)))
+	req = v5Authenticated(newJSONRequest(http.MethodPut, "/user/blobs/named/report", bytes.NewReader(oversized)))
 	req.SetPathValue("name", "report")
 	rec = httptest.NewRecorder()
 	h.UploadNamed(rec, req)
@@ -157,7 +157,7 @@ func TestASVS_V5_2_3_DecompressionIsBoundedAndFailsClosed(t *testing.T) {
 	// A highly compressible payload: the shape a decompression bomb takes.
 	payload := bytes.Repeat([]byte("A"), 64*1024)
 
-	req := v5Authenticated(httptest.NewRequest(http.MethodPost, "/user/blobs", bytes.NewReader(payload)))
+	req := v5Authenticated(newJSONRequest(http.MethodPost, "/user/blobs", bytes.NewReader(payload)))
 	rec := httptest.NewRecorder()
 	h.Upload(rec, req)
 	if rec.Code != http.StatusCreated {
@@ -215,7 +215,7 @@ func TestASVS_V5_3_2_CallerSuppliedBlobNamesAreStrictlyValidated(t *testing.T) {
 	}
 
 	for _, name := range hostile {
-		req := v5Authenticated(httptest.NewRequest(http.MethodPut, "/user/blobs/named/x", strings.NewReader("payload")))
+		req := v5Authenticated(newJSONRequest(http.MethodPut, "/user/blobs/named/x", strings.NewReader("payload")))
 		req.SetPathValue("name", name)
 		rec := httptest.NewRecorder()
 		h.UploadNamed(rec, req)
@@ -234,7 +234,7 @@ func TestASVS_V5_3_2_CallerSuppliedBlobNamesAreStrictlyValidated(t *testing.T) {
 
 	// The positive control: a name inside the charset must still work, or the
 	// test above would pass against a handler that rejects everything.
-	req := v5Authenticated(httptest.NewRequest(http.MethodPut, "/user/blobs/named/x", strings.NewReader("payload")))
+	req := v5Authenticated(newJSONRequest(http.MethodPut, "/user/blobs/named/x", strings.NewReader("payload")))
 	req.SetPathValue("name", "quarterly_report-2026")
 	rec := httptest.NewRecorder()
 	h.UploadNamed(rec, req)
@@ -346,7 +346,7 @@ func v5MultipartUpload(t *testing.T, h *handler.BlobHandler, label string) *http
 		t.Fatalf("close multipart: %v", err)
 	}
 
-	req := v5Authenticated(httptest.NewRequest(http.MethodPost, "/user/blobs", &body))
+	req := v5Authenticated(newJSONRequest(http.MethodPost, "/user/blobs", &body))
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	rec := httptest.NewRecorder()
 	h.Upload(rec, req)

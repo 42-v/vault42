@@ -49,7 +49,7 @@ func TestResetRequestRetiresTheLinkItSupersedes(t *testing.T) {
 	)
 
 	for range 2 {
-		req := httptest.NewRequest(http.MethodPost, "/auth/password/reset",
+		req := newJSONRequest(http.MethodPost, "/auth/password/reset",
 			strings.NewReader(`{"email":"rider@example.test"}`))
 		rec := httptest.NewRecorder()
 		h.ResetRequest(rec, req)

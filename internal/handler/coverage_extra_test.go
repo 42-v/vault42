@@ -9,7 +9,7 @@ import (
 
 func TestUserHandler_UpdateProfile_NoClaims401(t *testing.T) {
 	h := &UserHandler{}
-	r := httptest.NewRequest(http.MethodPut, "/user/profile", strings.NewReader(`{}`))
+	r := newJSONRequest(http.MethodPut, "/user/profile", strings.NewReader(`{}`))
 	rec := httptest.NewRecorder()
 	h.UpdateProfile(rec, r)
 	if rec.Code != http.StatusUnauthorized {
@@ -19,7 +19,7 @@ func TestUserHandler_UpdateProfile_NoClaims401(t *testing.T) {
 
 func TestAuthHandler_ConfirmPassword_NoClaims401(t *testing.T) {
 	h := &AuthHandler{}
-	r := httptest.NewRequest(http.MethodPost, "/auth/confirm-password",
+	r := newJSONRequest(http.MethodPost, "/auth/confirm-password",
 		strings.NewReader(`{"password":"x"}`))
 	rec := httptest.NewRecorder()
 	h.ConfirmPassword(rec, r)
@@ -40,7 +40,7 @@ func TestWebAuthnHandler_DeleteCredential_NoClaims401(t *testing.T) {
 
 func TestBlobHandler_UploadNamed_NoClaims401(t *testing.T) {
 	h := &BlobHandler{}
-	r := httptest.NewRequest(http.MethodPut, "/blobs/named/x", strings.NewReader("data"))
+	r := newJSONRequest(http.MethodPut, "/blobs/named/x", strings.NewReader("data"))
 	rec := httptest.NewRecorder()
 	h.UploadNamed(rec, r)
 	if rec.Code != http.StatusUnauthorized {

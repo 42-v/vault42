@@ -38,7 +38,7 @@ func makeBackupCode(id, code string) *model.BackupCode {
 func TestBackupCodeVerify_Unauthorized(t *testing.T) {
 	h := NewBackupCodeHandler(&mocks.MockBackupCodeRepo{}, backupHMACKey, nil, false)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"x"}`))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"x"}`))
 	rec := httptest.NewRecorder()
 
 	h.Verify(rec, req)
@@ -51,7 +51,7 @@ func TestBackupCodeVerify_Unauthorized(t *testing.T) {
 func TestBackupCodeVerify_MissingCode(t *testing.T) {
 	h := NewBackupCodeHandler(&mocks.MockBackupCodeRepo{}, backupHMACKey, nil, false)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{}`))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{}`))
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
 
@@ -70,7 +70,7 @@ func TestBackupCodeVerify_ListError(t *testing.T) {
 	}
 	h := NewBackupCodeHandler(repo, backupHMACKey, nil, false)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"abc"}`))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"abc"}`))
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
 
@@ -89,7 +89,7 @@ func TestBackupCodeVerify_NoMatch(t *testing.T) {
 	}
 	h := NewBackupCodeHandler(repo, backupHMACKey, nil, false)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"wrong-code"}`))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"wrong-code"}`))
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
 
@@ -116,7 +116,7 @@ func TestBackupCodeVerify_MarkUsedError(t *testing.T) {
 	}
 	h := NewBackupCodeHandler(repo, backupHMACKey, nil, false)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"the-code"}`))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"the-code"}`))
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
 
@@ -138,7 +138,7 @@ func TestBackupCodeVerify_AlreadyUsed(t *testing.T) {
 	}
 	h := NewBackupCodeHandler(repo, backupHMACKey, nil, false)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"the-code"}`))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"the-code"}`))
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
 
@@ -161,7 +161,7 @@ func TestBackupCodeVerify_SuccessNoChallenge(t *testing.T) {
 	}
 	h := NewBackupCodeHandler(repo, backupHMACKey, nil, false)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"the-code"}`))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"the-code"}`))
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
 
@@ -204,7 +204,7 @@ func TestBackupCodeVerify_CompletesChallenge(t *testing.T) {
 	}
 	h := NewBackupCodeHandler(repo, backupHMACKey, authSvc, false)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"the-code"}`))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"the-code"}`))
 	req = setChallengeContext(req, "user-1", "jti-1")
 	rec := httptest.NewRecorder()
 
@@ -236,7 +236,7 @@ func TestBackupCodeVerify_ChallengeConsumed(t *testing.T) {
 	}
 	h := NewBackupCodeHandler(repo, backupHMACKey, authSvc, false)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"the-code"}`))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"the-code"}`))
 	req = setChallengeContext(req, "user-1", "jti-dup")
 	rec := httptest.NewRecorder()
 
@@ -274,7 +274,7 @@ func TestBackupCodeVerify_ChallengeTooManySessions(t *testing.T) {
 	}
 	h := NewBackupCodeHandler(repo, backupHMACKey, authSvc, false)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"the-code"}`))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(`{"code":"the-code"}`))
 	req = setChallengeContext(req, "user-1", "jti-cap")
 	rec := httptest.NewRecorder()
 

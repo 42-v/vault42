@@ -112,7 +112,7 @@ func newForcedResetFixture(t *testing.T, user *model.User, clients repository.Cl
 
 func (f forcedResetFixture) login(t *testing.T, basicID, basicSecret string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/auth/login",
+	req := newJSONRequest(http.MethodPost, "/auth/login",
 		jsonBody(t, map[string]string{"email": "rider@legacy.test", "password": forcedResetPassword}))
 	req.RemoteAddr = "203.0.113.7:5000"
 	if basicID != "" || basicSecret != "" {
@@ -218,7 +218,7 @@ func TestLogin_ForcedReset_PublicAnswerIsByteIdenticalToAWrongPassword(t *testin
 	plain := flaggedUser(t)
 	plain.MustResetPassword = false
 	wrong := newForcedResetFixture(t, plain, clients)
-	req := httptest.NewRequest(http.MethodPost, "/auth/login",
+	req := newJSONRequest(http.MethodPost, "/auth/login",
 		jsonBody(t, map[string]string{"email": "rider@legacy.test", "password": "not-the-password"}))
 	req.RemoteAddr = "203.0.113.7:5000"
 	wrongRec := httptest.NewRecorder()
@@ -351,7 +351,7 @@ func TestLogin_ForcedReset_TheBodyCannotAssertTheDisclosure(t *testing.T) {
 	clients := scopedClient(t, "s3cret", []string{LoginStatusScope}, true)
 	f := newForcedResetFixture(t, flaggedUser(t), clients)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", jsonBody(t, map[string]interface{}{
+	req := newJSONRequest(http.MethodPost, "/auth/login", jsonBody(t, map[string]interface{}{
 		"email": "rider@legacy.test", "password": forcedResetPassword, "disclose_status": true,
 	}))
 	req.RemoteAddr = "203.0.113.7:5000"
@@ -363,7 +363,7 @@ func TestLogin_ForcedReset_TheBodyCannotAssertTheDisclosure(t *testing.T) {
 	}
 
 	// And naming the client in the body, with no credential, is not authentication.
-	req = httptest.NewRequest(http.MethodPost, "/auth/login", jsonBody(t, map[string]interface{}{
+	req = newJSONRequest(http.MethodPost, "/auth/login", jsonBody(t, map[string]interface{}{
 		"email": "rider@legacy.test", "password": forcedResetPassword, "client_id": "client-1",
 	}))
 	req.RemoteAddr = "203.0.113.7:5000"
@@ -409,7 +409,7 @@ func TestLogin_ForcedReset_TakesAsLongAsAWrongPassword(t *testing.T) {
 	wrong := newForcedResetFixture(t, plain, clients)
 
 	wrongLogin := func() {
-		req := httptest.NewRequest(http.MethodPost, "/auth/login",
+		req := newJSONRequest(http.MethodPost, "/auth/login",
 			jsonBody(t, map[string]string{"email": "rider@legacy.test", "password": "not-the-password"}))
 		req.RemoteAddr = "203.0.113.7:5000"
 		wrong.handler.Login(httptest.NewRecorder(), req)
@@ -487,7 +487,7 @@ func TestLogin_ForcedReset_AdvancesLockoutAtTheSameRate(t *testing.T) {
 		h := NewAuthHandler(authSvc, users, mockCache, auditLog, "", false, clients)
 
 		for i := 0; i < 3; i++ {
-			req := httptest.NewRequest(http.MethodPost, "/auth/login",
+			req := newJSONRequest(http.MethodPost, "/auth/login",
 				jsonBody(t, map[string]string{"email": "rider@legacy.test", "password": password}))
 			req.RemoteAddr = "203.0.113.7:5000"
 			if basicID != "" {
@@ -578,7 +578,7 @@ func TestLogin_ForcedReset_TheAccountWorksAgainAfterTheReset(t *testing.T) {
 	)
 
 	attempt := func(password string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/auth/login",
+		req := newJSONRequest(http.MethodPost, "/auth/login",
 			jsonBody(t, map[string]string{"email": "rider@legacy.test", "password": password}))
 		req.RemoteAddr = "203.0.113.7:5000"
 		rec := httptest.NewRecorder()
@@ -591,7 +591,7 @@ func TestLogin_ForcedReset_TheAccountWorksAgainAfterTheReset(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	passwords.ResetConfirm(rec, httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm",
+	passwords.ResetConfirm(rec, newJSONRequest(http.MethodPost, "/auth/password/reset/confirm",
 		strings.NewReader(`{"token":"magic-token-abc","password":"aNewStrongPassword!123"}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("the reset failed: %d %s", rec.Code, rec.Body.String())

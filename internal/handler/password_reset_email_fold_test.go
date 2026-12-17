@@ -54,7 +54,7 @@ func TestResetRequestFoldsTheAddressBeforeLookingItUp(t *testing.T) {
 			// body is what let a no-trim version of the fix pass: the
 			// whitespace case sent an already-clean address and proved nothing.
 			body := strings.NewReader(`{"email":"` + spelling + `"}`)
-			req := httptest.NewRequest(http.MethodPost, "/auth/password/reset", body)
+			req := newJSONRequest(http.MethodPost, "/auth/password/reset", body)
 			rec := httptest.NewRecorder()
 			h.ResetRequest(rec, req)
 

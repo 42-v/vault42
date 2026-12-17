@@ -60,7 +60,7 @@ func resetLinksHandler(t *testing.T, users repository.UserRepository, history *m
 
 func resetWith(t *testing.T, h *PasswordHandler, password string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm",
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm",
 		jsonBody(t, map[string]string{"token": resetLinksToken, "password": password}))
 	req.RemoteAddr = "127.0.0.1:9999"
 	rec := httptest.NewRecorder()

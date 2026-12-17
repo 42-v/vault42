@@ -47,7 +47,7 @@ func TestAccountDelete_WrongPasswordsLockTheAccountOut(t *testing.T) {
 	h, c := newAccountHandlerWithCache(t, users)
 
 	attempt := func(pw string) int {
-		req := httptest.NewRequest(http.MethodDelete, "/user/account", jsonBody(t, map[string]string{"password": pw}))
+		req := newJSONRequest(http.MethodDelete, "/user/account", jsonBody(t, map[string]string{"password": pw}))
 		rec := httptest.NewRecorder()
 		h.Delete(rec, setAuthContext(req, "user-123"))
 		return rec.Code
@@ -90,7 +90,7 @@ func TestAccountDelete_SuccessDropsTheCachedAccountState(t *testing.T) {
 		_ = c.Set(ctx, key, "1", time.Minute)
 	}
 
-	req := httptest.NewRequest(http.MethodDelete, "/user/account", jsonBody(t, map[string]string{"password": password}))
+	req := newJSONRequest(http.MethodDelete, "/user/account", jsonBody(t, map[string]string{"password": password}))
 	rec := httptest.NewRecorder()
 	h.Delete(rec, setAuthContext(req, "user-123"))
 	if rec.Code != http.StatusOK {
@@ -120,7 +120,7 @@ func TestChangePassword_EndsTheSessionsAlreadyIssued(t *testing.T) {
 		},
 	}
 	change := func(h *PasswordHandler) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/user/password", jsonBody(t, map[string]string{
+		req := newJSONRequest(http.MethodPost, "/user/password", jsonBody(t, map[string]string{
 			"current_password": current, "new_password": "myNewP@ssw0rd!!!xyz",
 		}))
 		req.RemoteAddr = "127.0.0.1:9999"

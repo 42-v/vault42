@@ -38,7 +38,7 @@ func guardCall(t *testing.T, name string, fn http.HandlerFunc, method, target, b
 	t.Run(name, func(t *testing.T) {
 		var r *http.Request
 		if body != "" {
-			r = httptest.NewRequest(method, target, strings.NewReader(body))
+			r = newJSONRequest(method, target, strings.NewReader(body))
 		} else {
 			r = httptest.NewRequest(method, target, nil)
 		}

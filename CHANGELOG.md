@@ -35,13 +35,14 @@
 
 Fixes from the security review of 1.1.3, carried onto 1.2.0. Seven migrations (047 to 053), new
 error codes and admin routes, and several changes a client, relying party or
-operator can see; four of them are breaking (client-credentials tokens have
+operator can see; five of them are breaking (client-credentials tokens have
 their own `token_type`, `DELETE /user/account` requires step-up, the
-production profile requires `TRUSTED_PROXIES`, and a deployment without a
-recovery key erases no account until its operator sets the erasure policy).
-See `docs/UPGRADING.md`.
+production profile requires `TRUSTED_PROXIES`, a deployment without a
+recovery key erases no account until its operator sets the erasure policy,
+and every JSON route, the admin login included, answers 415 to a body not
+labeled `application/json`). See `docs/UPGRADING.md`.
 
-A minor release although those four break: each is the fix for a finding, and
+A minor release although those five break: each is the fix for a finding, and
 `SECURITY.md` ("Versioning and compatibility") now says when a security fix may
 change the public surface without a major bump.
 
@@ -68,6 +69,18 @@ change the public surface without a major bump.
   so `vault_app` or `vault_admin` could attach the record function to a
   temporary table of its own and write a permanent tombstone for any kid.
   Migration 053 revokes it; the triggers on `auth.signing_keys` still fire.
+
+* **JSON routes read a body with no Content-Type (V42C-18, V42C-8).** Only
+  the three HTML form encodings were refused, so a request that omitted the
+  header was decoded and the routes relied on SameSite and the `__Host-`
+  prefix for it. Every user-plane route that reads a JSON body (through the
+  shared decoder, and the two WebAuthn finish routes) and the admin login now
+  require `Content-Type: application/json`, parameters such as `charset`
+  allowed, and answer `415 unsupported_media_type` otherwise. **Breaking for a
+  client that posts JSON without the header** (for example `curl -d` without
+  `-H`): the SPA, `@vault42/vue`, Vault42.Blazor and the admin dashboard
+  already send it. `POST /client/token` (form), the blob uploads and the
+  service-document PUT are not JSON routes and are unchanged.
 
 * **A stranger's unverified signup locked the owner out of federated sign-in
   (V42C-19).** Anyone can register an address they do not own, and the owner's

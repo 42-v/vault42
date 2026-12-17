@@ -70,7 +70,7 @@ func TestHealthzNoVersion(t *testing.T) {
 
 func TestDecodeJSONRejectsUnknownFields(t *testing.T) {
 	body := strings.NewReader(`{"email":"test@example.com","unknown_field":"value"}`)
-	req := httptest.NewRequest(http.MethodPost, "/", body)
+	req := newJSONRequest(http.MethodPost, "/", body)
 
 	var dst struct {
 		Email string `json:"email"`
@@ -84,7 +84,7 @@ func TestDecodeJSONRejectsUnknownFields(t *testing.T) {
 
 func TestDecodeJSONAcceptsKnownFields(t *testing.T) {
 	body := strings.NewReader(`{"email":"test@example.com"}`)
-	req := httptest.NewRequest(http.MethodPost, "/", body)
+	req := newJSONRequest(http.MethodPost, "/", body)
 
 	var dst struct {
 		Email string `json:"email"`
