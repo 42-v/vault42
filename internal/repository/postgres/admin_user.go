@@ -177,6 +177,17 @@ func (r *AdminUserRepo) IncrementFailedLogin(ctx context.Context, id string) (in
 	return newCount, nil
 }
 
+// RefundLoginAttempt gives back one attempt IncrementFailedLogin reserved,
+// when the credential it was reserved for was right or was never checked.
+func (r *AdminUserRepo) RefundLoginAttempt(ctx context.Context, id string) error {
+	_, err := r.db.Pool.Exec(ctx,
+		`UPDATE auth.admin_users SET failed_login_count = GREATEST(failed_login_count - 1, 0) WHERE id=$1`, id)
+	if err != nil {
+		return fmt.Errorf("refund admin login attempt: %w", err)
+	}
+	return nil
+}
+
 // ResetFailedLogin resets the failed login counter to zero and lifts any lock.
 // The two travel together: a cleared counter under a standing lock is still a
 // locked account, and a lifted lock over a counter at the threshold re-locks on

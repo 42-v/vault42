@@ -563,6 +563,8 @@ func (m *mockAdminUserRepo) IncrementFailedLogin(context.Context, string) (int, 
 
 func (m *mockAdminUserRepo) ResetFailedLogin(context.Context, string) error { return nil }
 
+func (m *mockAdminUserRepo) RefundLoginAttempt(context.Context, string) error { return nil }
+
 func (m *mockAdminUserRepo) LockUntil(context.Context, string, time.Time) error { return nil }
 
 func (m *mockAdminUserRepo) UpdateLastTOTPCounter(context.Context, string, int64) error { return nil }

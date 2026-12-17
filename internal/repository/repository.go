@@ -800,7 +800,12 @@ type AdminUserRepository interface {
 	// still currentHash, and returns ErrAdminPasswordStale when it is not.
 	UpdatePassword(ctx context.Context, id, currentHash, newHash string) error
 	// IncrementFailedLogin atomically increments the failed login counter and returns the new count.
+	// The admin plane calls it before checking a credential, as the reservation
+	// of one attempt (V42C-20), not after a failure.
 	IncrementFailedLogin(ctx context.Context, id string) (int, error)
+	// RefundLoginAttempt gives back one reserved attempt (never below zero):
+	// the credential was right, or was never checked.
+	RefundLoginAttempt(ctx context.Context, id string) error
 	// ResetFailedLogin resets the failed login counter to zero and lifts any
 	// lock (POST /admin/admins/{id}/unlock).
 	ResetFailedLogin(ctx context.Context, id string) error

@@ -46,3 +46,36 @@ func TestPostgresAdminUserRepo_UpdatePasswordIsConditionalOnTheOldHash(t *testin
 		t.Fatalf("UpdatePassword on an absent account = %v, want ErrAdminPasswordStale", err)
 	}
 }
+
+// V42C-20. The admin plane reserves a login attempt with IncrementFailedLogin
+// before Argon2 and refunds it for a right credential; the refund never takes
+// the counter below zero.
+func TestPostgresAdminUserRepo_RefundLoginAttempt(t *testing.T) {
+	adminPool, _, cleanup := setupPostgres(t)
+	defer cleanup()
+	applyRealGrants(t, adminPool)
+	ctx := context.Background()
+
+	repo := postgres.NewAdminUserRepo(&postgres.DB{Pool: adminRolePool(t, adminPool)})
+	admin := makeAdmin("refunded", "viewer")
+	if err := repo.Create(ctx, admin); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	for range 2 {
+		if _, err := repo.IncrementFailedLogin(ctx, admin.ID); err != nil {
+			t.Fatalf("IncrementFailedLogin: %v", err)
+		}
+	}
+	for range 3 {
+		if err := repo.RefundLoginAttempt(ctx, admin.ID); err != nil {
+			t.Fatalf("RefundLoginAttempt as vault_admin: %v", err)
+		}
+	}
+	got, err := repo.GetByID(ctx, admin.ID)
+	if err != nil || got == nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.FailedLoginCount != 0 {
+		t.Fatalf("failed_login_count = %d after two reservations and three refunds, want 0", got.FailedLoginCount)
+	}
+}

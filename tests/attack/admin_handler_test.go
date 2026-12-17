@@ -59,6 +59,7 @@ func (f *fakeAdminUsers) UpdatePassword(context.Context, string, string, string)
 
 func (f *fakeAdminUsers) IncrementFailedLogin(context.Context, string) (int, error)  { return 0, nil }
 func (f *fakeAdminUsers) ResetFailedLogin(context.Context, string) error             { return nil }
+func (f *fakeAdminUsers) RefundLoginAttempt(context.Context, string) error           { return nil }
 func (f *fakeAdminUsers) LockUntil(context.Context, string, time.Time) error         { return nil }
 func (f *fakeAdminUsers) UpdateLastTOTPCounter(context.Context, string, int64) error { return nil }
 func (f *fakeAdminUsers) UpdateLastLogin(context.Context, string) error              { return nil }

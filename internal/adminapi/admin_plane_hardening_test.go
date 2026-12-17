@@ -125,7 +125,9 @@ func TestAdminLogin_OneFailureAfterAnExpiredLockDoesNotRelock(t *testing.T) {
 		errIncr error
 	}{
 		{"counter write works", nil},
-		{"counter write fails and the handler falls back to its own count", errors.New("db down")},
+		// The case where the counter write fails is no longer a fallback count:
+		// since V42C-20 the attempt is reserved before the check and refused
+		// when it cannot be (TestAdminLogin_ABrokenCounterRefusesWithoutChecking).
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := newFakeAdminRepo()

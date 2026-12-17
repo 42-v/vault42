@@ -71,6 +71,16 @@ change the public surface without a major bump.
   keyed on a server-side admin the page shells never have), and the TOTP setup
   page has a Logout button.
 
+* **Admin lockout raced (V42C-20).** The lockout check read the admin row
+  before Argon2, so a burst of parallel logins all passed it and each got a
+  full password check, past the `ADMIN_GW_MAX_FAILED_LOGINS` budget. Each
+  attempt is now reserved on the counter before the check (one `UPDATE ...
+  RETURNING`), an attempt past the budget is refused without one, and a right
+  credential or an unchecked one (Argon2 busy) is refunded. A counter that
+  cannot be written refuses the attempt with `503 server_busy` instead of
+  falling back to an in-memory count. The password change reserves the same
+  way.
+
 * **Admin-plane gaps, the rest of V42C-20.** `POST /admin/users/import` checks
   each record's roles the way `PUT /admin/users/{id}/roles` does: catalog names
   only, at most 32 per record, duplicates collapsed (admin-tier names are still

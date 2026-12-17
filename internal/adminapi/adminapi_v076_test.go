@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +28,9 @@ import (
 // ---------------------------------------------------------------------------
 
 type fakeAdminRepo struct {
+	// mu makes the fake safe for the concurrent login tests; every method
+	// holds it.
+	mu         sync.Mutex
 	users      map[string]*model.AdminUser
 	failed     map[string]int
 	errGetByID error
@@ -43,6 +47,8 @@ func newFakeAdminRepo() *fakeAdminRepo {
 }
 
 func (m *fakeAdminRepo) Create(_ context.Context, u *model.AdminUser) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.errCreate != nil {
 		return m.errCreate
 	}
@@ -51,6 +57,8 @@ func (m *fakeAdminRepo) Create(_ context.Context, u *model.AdminUser) error {
 }
 
 func (m *fakeAdminRepo) GetByID(_ context.Context, id string) (*model.AdminUser, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.errGetByID != nil {
 		return nil, m.errGetByID
 	}
@@ -63,6 +71,8 @@ func (m *fakeAdminRepo) GetByID(_ context.Context, id string) (*model.AdminUser,
 }
 
 func (m *fakeAdminRepo) GetByUsername(_ context.Context, username string) (*model.AdminUser, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.errGetByU != nil {
 		return nil, m.errGetByU
 	}
@@ -76,6 +86,8 @@ func (m *fakeAdminRepo) GetByUsername(_ context.Context, username string) (*mode
 }
 
 func (m *fakeAdminRepo) List(_ context.Context) ([]*model.AdminUser, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	out := make([]*model.AdminUser, 0, len(m.users))
 	for _, u := range m.users {
 		cp := *u
@@ -85,6 +97,8 @@ func (m *fakeAdminRepo) List(_ context.Context) ([]*model.AdminUser, error) {
 }
 
 func (m *fakeAdminRepo) Count(_ context.Context) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.errCount != nil {
 		return 0, m.errCount
 	}
@@ -92,6 +106,8 @@ func (m *fakeAdminRepo) Count(_ context.Context) (int, error) {
 }
 
 func (m *fakeAdminRepo) Update(_ context.Context, u *model.AdminUser) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.errUpdate != nil {
 		return m.errUpdate
 	}
@@ -102,6 +118,8 @@ func (m *fakeAdminRepo) Update(_ context.Context, u *model.AdminUser) error {
 // SetPendingTOTPSecret keeps the production statement's condition: an enrolled
 // (or absent) account is not written.
 func (m *fakeAdminRepo) SetPendingTOTPSecret(_ context.Context, id, secretEnc string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.errUpdate != nil {
 		return m.errUpdate
 	}
@@ -115,6 +133,8 @@ func (m *fakeAdminRepo) SetPendingTOTPSecret(_ context.Context, id, secretEnc st
 
 // UpdatePassword mirrors the repository's compare-and-set on the old hash.
 func (m *fakeAdminRepo) UpdatePassword(_ context.Context, id, currentHash, newHash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.errUpdate != nil {
 		return m.errUpdate
 	}
@@ -127,6 +147,8 @@ func (m *fakeAdminRepo) UpdatePassword(_ context.Context, id, currentHash, newHa
 }
 
 func (m *fakeAdminRepo) IncrementFailedLogin(_ context.Context, id string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.errIncr != nil {
 		return 0, m.errIncr
 	}
@@ -143,8 +165,23 @@ func (m *fakeAdminRepo) IncrementFailedLogin(_ context.Context, id string) (int,
 	return m.failed[id], nil
 }
 
+// RefundLoginAttempt mirrors the repository: one back, never below zero.
+func (m *fakeAdminRepo) RefundLoginAttempt(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failed[id] > 0 {
+		m.failed[id]--
+	}
+	if u, ok := m.users[id]; ok {
+		u.FailedLoginCount = m.failed[id]
+	}
+	return nil
+}
+
 // ResetFailedLogin mirrors the repository: the counter and the lock go together.
 func (m *fakeAdminRepo) ResetFailedLogin(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.failed[id] = 0
 	if u, ok := m.users[id]; ok {
 		u.FailedLoginCount = 0
@@ -154,6 +191,8 @@ func (m *fakeAdminRepo) ResetFailedLogin(_ context.Context, id string) error {
 }
 
 func (m *fakeAdminRepo) LockUntil(_ context.Context, id string, until time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if u, ok := m.users[id]; ok {
 		u.LockedUntil = &until
 	}
@@ -162,6 +201,8 @@ func (m *fakeAdminRepo) LockUntil(_ context.Context, id string, until time.Time)
 
 // UpdateLastTOTPCounter mirrors the repository's compare-and-set.
 func (m *fakeAdminRepo) UpdateLastTOTPCounter(_ context.Context, id string, c int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	u, ok := m.users[id]
 	if !ok || u.LastTOTPCounter >= c {
 		return repository.ErrTOTPCounterNotAdvanced
@@ -171,6 +212,8 @@ func (m *fakeAdminRepo) UpdateLastTOTPCounter(_ context.Context, id string, c in
 }
 
 func (m *fakeAdminRepo) UpdateLastLogin(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if u, ok := m.users[id]; ok {
 		now := time.Now()
 		u.LastLoginAt = &now
@@ -179,6 +222,8 @@ func (m *fakeAdminRepo) UpdateLastLogin(_ context.Context, id string) error {
 }
 
 func (m *fakeAdminRepo) Revoke(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.errRevoke != nil {
 		return m.errRevoke
 	}

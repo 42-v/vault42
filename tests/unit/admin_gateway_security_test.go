@@ -133,6 +133,18 @@ func (m *mockAdminUserRepo) IncrementFailedLogin(_ context.Context, id string) (
 	return count, nil
 }
 
+func (m *mockAdminUserRepo) RefundLoginAttempt(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failedLoginCounts[id] > 0 {
+		m.failedLoginCounts[id]--
+	}
+	if u, ok := m.users[id]; ok {
+		u.FailedLoginCount = m.failedLoginCounts[id]
+	}
+	return nil
+}
+
 func (m *mockAdminUserRepo) ResetFailedLogin(_ context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
