@@ -38,6 +38,63 @@ public class VaultBlazorExtensionsTests
         Assert.Contains(expected, ex.Message, StringComparison.Ordinal);
     }
 
+    // V42C-14. With an http:// Authority the authorize redirect, the one-time
+    // code and the logout bearer travel in clear; the others are not URLs at all.
+    [Theory]
+    [InlineData("http://vault.example.com")]
+    [InlineData("vault.example.com")]
+    [InlineData("javascript:alert(1)//")]
+    [InlineData("ftp://vault.example.com")]
+    [InlineData("https://user:secret@vault.example.com")]
+    public void AnAuthorityThatIsNotHttps_IsRefused(string authority)
+    {
+        var services = new ServiceCollection();
+
+        var ex = Assert.Throws<ArgumentException>(() => services.AddVaultAuth(o =>
+        {
+            o.Authority = authority;
+            o.ClientId = "blazor-app";
+            o.RedirectUri = "https://app.example.com/auth/callback";
+        }));
+
+        Assert.Contains("Authority must be an absolute https://", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("http://localhost:5000")]
+    [InlineData("http://127.0.0.1:8080")]
+    [InlineData("http://[::1]:8080")]
+    [InlineData("HTTPS://vault.example.com")]
+    public void HttpsOrALoopbackDevelopmentAuthority_IsAccepted(string authority)
+    {
+        var services = new ServiceCollection();
+
+        var ex = Record.Exception(() => services.AddVaultAuth(o =>
+        {
+            o.Authority = authority;
+            o.ClientId = "blazor-app";
+            o.RedirectUri = "https://app.example.com/auth/callback";
+        }));
+
+        Assert.Null(ex);
+    }
+
+    [Fact]
+    public void AnApiOriginThatIsNotHttps_IsRefused()
+    {
+        var services = new ServiceCollection();
+
+        var ex = Assert.Throws<ArgumentException>(() => services.AddVaultAuth(o =>
+        {
+            o.Authority = "https://vault.example.com";
+            o.ClientId = "blazor-app";
+            o.RedirectUri = "https://app.example.com/auth/callback";
+            o.ApiOrigins = ["https://api.example.com", "http://api.example.com"];
+        }));
+
+        Assert.Contains("ApiOrigins entry 'http://api.example.com'", ex.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task RegistersTheServiceGraphAsSingletons()
     {

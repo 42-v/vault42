@@ -114,6 +114,29 @@ func (r *AdminUserRepo) Update(ctx context.Context, user *model.AdminUser) error
 	return nil
 }
 
+// SetPendingTOTPSecret stores the secret TOTP setup hands out.
+//
+// Conditional in the statement, not in the caller. TOTPSetup decides on the row
+// SessionAuth read at the start of the request, and used to write it back
+// whole through Update with totp_verified = FALSE. A setup from a second
+// password-only session that was already past SessionAuth when the owner's
+// enrolment committed therefore un-enrolled the account and replaced the
+// secret with one only that session knew. It also wrote username and role from
+// the stale read; this statement writes neither.
+func (r *AdminUserRepo) SetPendingTOTPSecret(ctx context.Context, id, secretEnc string) error {
+	tag, err := r.db.Pool.Exec(ctx, `
+		UPDATE auth.admin_users
+		SET totp_secret_enc = $2, updated_at = NOW()
+		WHERE id = $1 AND totp_verified = FALSE`, id, secretEnc)
+	if err != nil {
+		return fmt.Errorf("set pending admin totp secret: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return repository.ErrTOTPAlreadyVerified
+	}
+	return nil
+}
+
 // IncrementFailedLogin atomically increments the failed login counter and returns the new count.
 //
 // A lock that has run out takes the count with it. The counter used to be reset

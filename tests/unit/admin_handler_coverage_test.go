@@ -424,7 +424,7 @@ func TestAdminMiddleware_GetSession_NoneReturnsNil(t *testing.T) {
 // SessionAuth has many rejection branches; one test per branch reaches a
 // distinct error path. A passing handler downstream confirms the happy path.
 func sessionAuthGuard(sessions *mockAdminSessionRepo, admins *mockAdminUserRepo) http.Handler {
-	mw := adminapi.SessionAuth(sessions, admins, audit.NewLogger(&mocks.MockAuditRepo{}, 0))
+	mw := adminapi.SessionAuth(sessions, admins, audit.NewLogger(&mocks.MockAuditRepo{}, 0), nil)
 	return mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -569,7 +569,7 @@ func TestSeed_RunAdminsCreatesAndSkips(t *testing.T) {
 			{Username: "seeded-2", Password: "AnotherLongEnoughPassword!2", Role: string(rbac.RoleViewer)},
 		},
 	}
-	if err := seed.RunAdmins(context.Background(), sf, admins, ""); err != nil {
+	if err := seed.RunAdmins(context.Background(), sf, admins, &mocks.MockAdminConfigRepo{}, ""); err != nil {
 		t.Fatalf("RunAdmins (initial): %v", err)
 	}
 	got, _ := admins.List(context.Background())
@@ -577,7 +577,7 @@ func TestSeed_RunAdminsCreatesAndSkips(t *testing.T) {
 		t.Fatalf("admin count = %d, want 2", len(got))
 	}
 	// Re-run should be idempotent — both admins exist, no new inserts.
-	if err := seed.RunAdmins(context.Background(), sf, admins, ""); err != nil {
+	if err := seed.RunAdmins(context.Background(), sf, admins, &mocks.MockAdminConfigRepo{}, ""); err != nil {
 		t.Fatalf("RunAdmins (idempotent): %v", err)
 	}
 	got, _ = admins.List(context.Background())

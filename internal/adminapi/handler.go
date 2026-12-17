@@ -1049,9 +1049,14 @@ func (h *Handler) RotateClientSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client.SecretHash = secretHash
-	client.UpdatedAt = time.Now()
-	if err := h.clients.Update(r.Context(), client); err != nil {
+	// The hash alone, and only while the client is still active: a revoke that
+	// committed after the read above stands, and the rotation is refused rather
+	// than handing out a secret for a client that is no longer live.
+	if err := h.clients.RotateSecret(r.Context(), id, secretHash); err != nil {
+		if errors.Is(err, repository.ErrClientInactive) {
+			httputil.WriteError(w, http.StatusConflict, "client_not_active")
+			return
+		}
 		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}

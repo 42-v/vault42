@@ -108,7 +108,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		_, _ = vaultcrypto.VerifyPassword(req.Password, vaultcrypto.DummyHash, h.pepper)
 		_ = h.auditLog.Log(ctx, audit.AdminLoginFailure, "", "", clientIP, r.UserAgent(), "", "", map[string]interface{}{
 			"reason":   "user_not_found",
-			"username": req.Username,
+			"username": auditClamp(req.Username),
 		})
 		httputil.WriteError(w, http.StatusUnauthorized, "invalid_credentials")
 		return
@@ -333,12 +333,18 @@ func (h *AuthHandler) TOTPSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	admin.TOTPSecretEnc = encSecret
-	admin.TOTPVerified = false
-	if err := h.admins.Update(r.Context(), admin); err != nil {
+	// Only while the account is still unenrolled, decided by the statement: the
+	// check above read the row SessionAuth loaded, and an enrolment that
+	// committed since then must not be undone (see SetPendingTOTPSecret).
+	if err := h.admins.SetPendingTOTPSecret(r.Context(), admin.ID, encSecret); err != nil {
+		if errors.Is(err, repository.ErrTOTPAlreadyVerified) {
+			httputil.WriteError(w, http.StatusConflict, "totp_already_configured")
+			return
+		}
 		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
+	admin.TOTPSecretEnc = encSecret
 
 	// Build otpauth URI
 	otpauthURI := fmt.Sprintf("otpauth://totp/Vault%%20Admin:%s?secret=%s&issuer=Vault%%20Admin&algorithm=SHA1&digits=6&period=30",

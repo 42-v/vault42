@@ -93,6 +93,23 @@ func (m *mockAdminUserRepo) Update(_ context.Context, user *model.AdminUser) err
 	return nil
 }
 
+func (m *mockAdminUserRepo) SetPendingTOTPSecret(_ context.Context, id, secretEnc string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// An enrolled row is refused, as the statement refuses it. An absent row
+	// is accepted here, as Update accepted it: handler tests in this package
+	// put an admin in the context without storing one.
+	u, ok := m.users[id]
+	if !ok {
+		return nil
+	}
+	if u.TOTPVerified {
+		return repository.ErrTOTPAlreadyVerified
+	}
+	u.TOTPSecretEnc = secretEnc
+	return nil
+}
+
 func (m *mockAdminUserRepo) IncrementFailedLogin(_ context.Context, id string) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

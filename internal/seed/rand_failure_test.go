@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/42-v/vault42/internal/model"
+	"github.com/42-v/vault42/tests/mocks"
 )
 
 // Seeding mints IDs and client secrets straight from crypto/rand. If entropy
@@ -85,7 +86,7 @@ func TestSeedAdmin_EntropyFailure(t *testing.T) {
 		getByUsername: func(context.Context, string) (*model.AdminUser, error) { return nil, nil },
 	}
 
-	err := seedAdmin(context.Background(), as, repo, "")
+	err := seedAdmin(context.Background(), as, repo, &mocks.MockAdminConfigRepo{}, "")
 	if err == nil {
 		t.Fatal("expected an error when admin ID entropy fails")
 	}

@@ -5,12 +5,15 @@ package adminapi
 import (
 	"context"
 	"log"
+	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/42-v/vault42/internal/audit"
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
@@ -26,6 +29,27 @@ const (
 	adminSessionKey ctxKey = "admin_session"
 	adminUserKey    ctxKey = "admin_user"
 )
+
+// auditFieldMax bounds a caller-chosen string (a request path, a username) in
+// the metadata of an audit row the gateway writes before anyone is
+// authenticated, or for an admin who was refused. The path was stored whole,
+// and the server accepts 1 MiB of request line and headers, so each rejected
+// request could add up to 1 MiB to an append-only table in the vault's own
+// database. A few hundred bytes still say which route was probed.
+const auditFieldMax = 256
+
+// auditClamp cuts s to auditFieldMax bytes, on a UTF-8 boundary, and marks the
+// cut so a reader of the trail can tell the value was longer.
+func auditClamp(s string) string {
+	if len(s) <= auditFieldMax {
+		return s
+	}
+	cut := auditFieldMax
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "...(truncated)"
+}
 
 // proxyHeaders are HTTP headers that indicate a request was relayed through a proxy.
 // The admin gateway rejects any request carrying these headers to ensure only
@@ -76,7 +100,7 @@ func LocalOnly(killswitch bool, auditRepo repository.AuditRepository) func(http.
 						RiskScore: audit.Severity(audit.AdminKillswitchTriggered),
 						Metadata: map[string]interface{}{
 							"method": r.Method,
-							"path":   r.URL.Path,
+							"path":   auditClamp(r.URL.Path),
 						},
 					}
 					if id, idErr := vaultcrypto.RandomUUID(); idErr == nil {
@@ -126,8 +150,16 @@ func RejectProxyHeaders(next http.Handler) http.Handler {
 // auditLog may be nil, in which case the rejection is still enforced but not
 // recorded; the wired gateway always supplies one.
 //
+// rejections, when not nil, caps how many of those rows one source can cause
+// per window. Past the cap the request is still refused, with 429
+// rate_limited, and no row is written: every rejection was a row, a caller
+// with a client certificate needs no account to cause one, and a loop of them
+// was a way to fill the database the whole product runs on. The router passes
+// a limiter of its own; nil (tests that build the middleware directly) records
+// every rejection.
+//
 //nolint:gocognit // explicit branches for token-format check, hash lookup, expiry, revocation, killswitch — security boundary; flat is clearer than helpers
-func SessionAuth(sessions repository.AdminSessionRepository, admins repository.AdminUserRepository, auditLog *audit.Logger) func(http.Handler) http.Handler {
+func SessionAuth(sessions repository.AdminSessionRepository, admins repository.AdminUserRepository, auditLog *audit.Logger, rejections *LoginRateLimit) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// reject records an admin_session_rejected audit event naming the
@@ -140,11 +172,15 @@ func SessionAuth(sessions repository.AdminSessionRepository, admins repository.A
 			// context must not erase the row: the client that is probing can
 			// drop the connection the instant the gateway starts handling it.
 			reject := func(reason, actorID string) {
+				if rejections != nil && !rejections.allow(r) {
+					httputil.WriteError(w, http.StatusTooManyRequests, "rate_limited")
+					return
+				}
 				if auditLog != nil {
 					_ = auditLog.Log(context.WithoutCancel(r.Context()), audit.AdminSessionRejected, actorID, "", r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{
 						"reason": reason,
 						"method": r.Method,
-						"path":   r.URL.Path,
+						"path":   auditClamp(r.URL.Path),
 					})
 				}
 				httputil.WriteError(w, http.StatusUnauthorized, reason)
@@ -242,7 +278,7 @@ func RBACCheck(perm rbac.Permission, auditLog *audit.Logger) func(http.Handler) 
 						"role":       admin.Role,
 						"permission": string(perm),
 						"method":     r.Method,
-						"path":       r.URL.Path,
+						"path":       auditClamp(r.URL.Path),
 					})
 				}
 				httputil.WriteError(w, http.StatusForbidden, "insufficient_permissions")
@@ -282,7 +318,7 @@ func RecordMutation(auditLog *audit.Logger) func(http.Handler) http.Handler {
 			}
 			meta := map[string]interface{}{
 				"method": r.Method,
-				"path":   r.URL.Path,
+				"path":   auditClamp(r.URL.Path),
 			}
 			adminID := ""
 			if admin := GetAdmin(r.Context()); admin != nil {
@@ -390,6 +426,41 @@ func SecurityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// SameOriginJSON refuses a request that a page on another site could have made
+// the browser send without asking first. Login is the one admin route that
+// needs no bearer token, so an operator who holds the client certificate and
+// the tunnel could be made to post to it by any page they had open: a
+// text/plain form post needs no CORS preflight, and three of them locked the
+// account and spent the login budget every source shares. The dashboard sends
+// application/json from its own origin, which such a page cannot do without a
+// preflight the gateway never answers. So the body has to be declared JSON, a
+// browser that says the request is cross-site or same-site is refused, and an
+// Origin header, when there is one, has to name this host. Non-browser clients
+// send neither header and pass on the content type alone.
+func SameOriginJSON(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || mediaType != "application/json" {
+			httputil.WriteError(w, http.StatusUnsupportedMediaType, "unsupported_media_type")
+			return
+		}
+		switch r.Header.Get("Sec-Fetch-Site") {
+		case "", "same-origin", "none":
+		default:
+			httputil.WriteError(w, http.StatusForbidden, "cross_site_request")
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			u, err := url.Parse(origin)
+			if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
+				httputil.WriteError(w, http.StatusForbidden, "cross_site_request")
+				return
+			}
+		}
+		next(w, r)
+	}
+}
+
 // loginAttempt tracks login rate limiting state per IP.
 type loginAttempt struct {
 	count    int
@@ -398,6 +469,7 @@ type loginAttempt struct {
 
 // LoginRateLimit provides per-IP rate limiting for the login endpoint.
 // Allows maxAttempts per window period. Independent of account lockout.
+// SessionAuth uses a second instance to cap the rows its rejections write.
 type LoginRateLimit struct {
 	mu          sync.Mutex
 	attempts    map[string]*loginAttempt
@@ -417,23 +489,11 @@ func NewLoginRateLimit(maxAttempts int, window time.Duration) *LoginRateLimit {
 // Wrap wraps a handler with per-IP login rate limiting.
 func (rl *LoginRateLimit) Wrap(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			host = r.RemoteAddr
-		}
-
-		rl.mu.Lock()
-		now := time.Now()
-		a, ok := rl.attempts[host]
-		if !ok || now.After(a.windowAt) {
-			a = &loginAttempt{count: 0, windowAt: now.Add(rl.window)}
-			rl.attempts[host] = a
-		}
-		a.count++
-		exceeded := a.count > rl.maxAttempts
-		rl.mu.Unlock()
-
-		if exceeded {
+		if !rl.allow(r) {
+			host, _, err := net.SplitHostPort(r.RemoteAddr)
+			if err != nil {
+				host = r.RemoteAddr
+			}
 			log.Printf("admin-gateway: login rate limit exceeded for %s", httputil.SafeLogValue(host)) // #nosec G706 — sanitized
 			httputil.WriteError(w, http.StatusTooManyRequests, "rate_limited")
 			return
@@ -441,6 +501,26 @@ func (rl *LoginRateLimit) Wrap(next http.HandlerFunc) http.HandlerFunc {
 
 		next(w, r)
 	}
+}
+
+// allow counts one attempt from r's source and reports whether it is within
+// the limit.
+func (rl *LoginRateLimit) allow(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	now := time.Now()
+	a, ok := rl.attempts[host]
+	if !ok || now.After(a.windowAt) {
+		a = &loginAttempt{count: 0, windowAt: now.Add(rl.window)}
+		rl.attempts[host] = a
+	}
+	a.count++
+	return a.count <= rl.maxAttempts
 }
 
 // configKeyPattern validates config key names — alphanumeric, underscores, dots only.

@@ -33,7 +33,9 @@ public static class VaultBlazorExtensions
     /// </param>
     /// <returns>The same <paramref name="services"/>, for chaining.</returns>
     /// <exception cref="ArgumentException">
-    /// <c>Authority</c>, <c>ClientId</c> or <c>RedirectUri</c> is empty.
+    /// <c>Authority</c>, <c>ClientId</c> or <c>RedirectUri</c> is empty, or <c>Authority</c> or an
+    /// entry of <c>ApiOrigins</c> is not an absolute HTTPS URI (HTTP is accepted for a loopback host
+    /// only).
     /// </exception>
     /// <remarks>
     /// Registers an unauthenticated <see cref="HttpClient"/> for the token exchange itself.
@@ -54,6 +56,22 @@ public static class VaultBlazorExtensions
             throw new ArgumentException("ClientId is required", nameof(configure));
         if (string.IsNullOrEmpty(options.RedirectUri))
             throw new ArgumentException("RedirectUri is required", nameof(configure));
+        if (!VaultBlazorOptions.IsSecureEndpoint(options.Authority))
+        {
+            throw new ArgumentException(
+                "Authority must be an absolute https:// URI (http:// only for a loopback host, for development)",
+                nameof(configure));
+        }
+
+        foreach (var origin in options.ApiOrigins ?? [])
+        {
+            if (!VaultBlazorOptions.IsSecureEndpoint(origin))
+            {
+                throw new ArgumentException(
+                    $"ApiOrigins entry '{origin}' must be an absolute https:// URI (http:// only for a loopback host, for development)",
+                    nameof(configure));
+            }
+        }
 
         services.AddSingleton(options);
 
@@ -111,9 +129,9 @@ public static class VaultBlazorExtensions
     /// <param name="builder">The named-client builder to attach the handler to.</param>
     /// <returns>The same <paramref name="builder"/>, for chaining.</returns>
     /// <remarks>
-    /// The token is attached to every request the client makes, so scope the client to the Vault
-    /// origin. Pointing it at a third-party host would send the bearer there too. Requires
-    /// <see cref="AddVaultAuth"/> to have registered the handler.
+    /// The token is attached only to requests for the Authority's origin and the origins listed in
+    /// <see cref="VaultBlazorOptions.ApiOrigins"/>; a request to any other host goes out without it.
+    /// Requires <see cref="AddVaultAuth"/> to have registered the handler.
     /// </remarks>
     public static IHttpClientBuilder AddVaultAuthorization(this IHttpClientBuilder builder)
     {

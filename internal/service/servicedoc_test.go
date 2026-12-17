@@ -196,9 +196,10 @@ func (f *fakeSvcDocClients) GetByID(_ context.Context, id string) (*model.Client
 func (f *fakeSvcDocClients) GetByName(_ context.Context, name string) (*model.Client, error) {
 	return f.byName[name], nil
 }
-func (f *fakeSvcDocClients) List(context.Context) ([]*model.Client, error) { return nil, nil }
-func (f *fakeSvcDocClients) Update(context.Context, *model.Client) error   { return nil }
-func (f *fakeSvcDocClients) Deactivate(context.Context, string) error      { return nil }
+func (f *fakeSvcDocClients) List(context.Context) ([]*model.Client, error)      { return nil, nil }
+func (f *fakeSvcDocClients) Update(context.Context, *model.Client) error        { return nil }
+func (f *fakeSvcDocClients) Deactivate(context.Context, string) error           { return nil }
+func (f *fakeSvcDocClients) RotateSecret(context.Context, string, string) error { return nil }
 
 // unreachableSvcDocClients answers every lookup with a database failure, which
 // is the case the service has to tell apart from "no such client": one is a
@@ -213,9 +214,10 @@ func (unreachableSvcDocClients) GetByID(context.Context, string) (*model.Client,
 func (unreachableSvcDocClients) GetByName(context.Context, string) (*model.Client, error) {
 	return nil, errors.New("client directory unavailable")
 }
-func (unreachableSvcDocClients) List(context.Context) ([]*model.Client, error) { return nil, nil }
-func (unreachableSvcDocClients) Update(context.Context, *model.Client) error   { return nil }
-func (unreachableSvcDocClients) Deactivate(context.Context, string) error      { return nil }
+func (unreachableSvcDocClients) List(context.Context) ([]*model.Client, error)      { return nil, nil }
+func (unreachableSvcDocClients) Update(context.Context, *model.Client) error        { return nil }
+func (unreachableSvcDocClients) Deactivate(context.Context, string) error           { return nil }
+func (unreachableSvcDocClients) RotateSecret(context.Context, string, string) error { return nil }
 
 // fakeSvcDocMetrics counts what the service reports. Metrics are optional, so
 // the collector is an interface and every recording site is behind a nil check.

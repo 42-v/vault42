@@ -144,7 +144,7 @@ func main() {
 		if err != nil {
 			log.Printf("admin-gateway: seed load error: %v", err)
 		} else {
-			if err := seed.RunAdmins(ctx, sf, adminUserRepo, cfg.Pepper); err != nil {
+			if err := seed.RunAdmins(ctx, sf, adminUserRepo, adminConfigRepo, cfg.Pepper); err != nil {
 				log.Printf("admin-gateway: seed error: %v", err)
 			}
 		}

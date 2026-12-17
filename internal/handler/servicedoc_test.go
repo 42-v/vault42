@@ -166,9 +166,10 @@ func (r *memClientRepo) GetByID(_ context.Context, id string) (*model.Client, er
 func (r *memClientRepo) GetByName(_ context.Context, n string) (*model.Client, error) {
 	return r.byName[n], nil
 }
-func (r *memClientRepo) List(context.Context) ([]*model.Client, error) { return nil, nil }
-func (r *memClientRepo) Update(context.Context, *model.Client) error   { return nil }
-func (r *memClientRepo) Deactivate(context.Context, string) error      { return nil }
+func (r *memClientRepo) List(context.Context) ([]*model.Client, error)      { return nil, nil }
+func (r *memClientRepo) Update(context.Context, *model.Client) error        { return nil }
+func (r *memClientRepo) Deactivate(context.Context, string) error           { return nil }
+func (r *memClientRepo) RotateSecret(context.Context, string, string) error { return nil }
 
 // ---------------------------------------------------------------------------
 // Harness

@@ -220,6 +220,18 @@ var ErrSocialUnlinkFailed = errors.New("federated links could not be removed")
 // own replay check read the counter before that request committed.
 var ErrTOTPCounterNotAdvanced = errors.New("totp counter already at or past this time step")
 
+// ErrTOTPAlreadyVerified is returned by SetPendingTOTPSecret when the account
+// has enrolled its second factor since the caller read it. A setup request that
+// was already past its session check when the owner's enrolment committed
+// would otherwise replace the enrolled secret and clear totp_verified, which
+// opens password-only login again.
+var ErrTOTPAlreadyVerified = errors.New("admin totp already verified")
+
+// ErrClientInactive is returned by RotateSecret when the client is absent or
+// was revoked. A rotation that read the client before a revoke committed would
+// otherwise write the whole row back with active = TRUE.
+var ErrClientInactive = errors.New("client not found or not active")
+
 // RefreshTokenRepository manages refresh token persistence.
 type RefreshTokenRepository interface {
 	// Create inserts a new refresh token record. Returns ErrFamilyRevoked, and
@@ -362,6 +374,9 @@ type ClientRepository interface {
 	Update(ctx context.Context, client *model.Client) error
 	// Deactivate marks a client as inactive.
 	Deactivate(ctx context.Context, id string) error
+	// RotateSecret replaces an active client's secret hash and touches nothing
+	// else. It returns ErrClientInactive when no active client has that id.
+	RotateSecret(ctx context.Context, id, secretHash string) error
 }
 
 // TOTPRepository manages TOTP secret persistence.
@@ -764,6 +779,10 @@ type AdminUserRepository interface {
 	Count(ctx context.Context) (int, error)
 	// Update persists changes to an admin user's fields.
 	Update(ctx context.Context, user *model.AdminUser) error
+	// SetPendingTOTPSecret stores a new, unverified TOTP secret for an admin who
+	// has not enrolled yet, and touches nothing else. It returns
+	// ErrTOTPAlreadyVerified when the account is enrolled (or absent).
+	SetPendingTOTPSecret(ctx context.Context, id, secretEnc string) error
 	// IncrementFailedLogin atomically increments the failed login counter and returns the new count.
 	IncrementFailedLogin(ctx context.Context, id string) (int, error)
 	// ResetFailedLogin resets the failed login counter to zero and lifts any

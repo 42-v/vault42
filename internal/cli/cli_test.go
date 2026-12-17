@@ -75,6 +75,11 @@ func (m *mockClientRepo) Deactivate(ctx context.Context, id string) error {
 	return nil
 }
 
+// RotateSecret is not reached by the CLI; rotate-client-secret is a retired stub.
+func (m *mockClientRepo) RotateSecret(context.Context, string, string) error {
+	return nil
+}
+
 // mockUserRepo implements repository.UserRepository for tests.
 type mockUserRepo struct {
 	LockUntilFn func(ctx context.Context, id string, until time.Time) error

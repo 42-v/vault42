@@ -109,7 +109,7 @@ func TestSessionAuth_RejectedKnownSessionNamesTheAdmin(t *testing.T) {
 	}
 
 	reached := false
-	guarded := SessionAuth(sessions, newFakeAdminRepo(), logger)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	guarded := SessionAuth(sessions, newFakeAdminRepo(), logger, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		reached = true
 	}))
 
@@ -153,7 +153,7 @@ func TestSessionAuth_RejectionAuditSurvivesCanceledContext(t *testing.T) {
 	logger := audit.NewLogger(repo, 0)
 
 	reached := false
-	guarded := SessionAuth(nil, nil, logger)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	guarded := SessionAuth(nil, nil, logger, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		reached = true
 	}))
 

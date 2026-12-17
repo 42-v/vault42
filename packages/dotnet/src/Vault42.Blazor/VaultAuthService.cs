@@ -59,6 +59,12 @@ public sealed class VaultAuthService : IAsyncDisposable
     public string? AccessToken => _store.AccessToken;
 
     /// <summary>
+    /// Whether the access token may be attached to a request for <paramref name="requestUri"/>
+    /// (see <see cref="VaultBlazorOptions.ApiOrigins"/>).
+    /// </summary>
+    internal bool MaySendTokenTo(Uri? requestUri) => _options.MaySendTokenTo(requestUri);
+
+    /// <summary>
     /// Gets a value indicating whether whether the user has a valid (non-expired) access token.
     /// </summary>
     public bool IsAuthenticated => _store.IsAccessTokenValid;

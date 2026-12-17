@@ -3797,6 +3797,7 @@ The path is `/rotate`. It is **not** `/rotate-secret` -- that is the name of the
 |--------|-------|-------------|
 | 400 | `missing_id` | No client id in the path |
 | 404 | `client_not_found` | No such client |
+| 409 | `client_not_active` | The client is revoked, or was revoked while the rotation ran; nothing was written |
 | 500 | `internal_error` | Server error |
 
 Audited as `admin_client_rotate`.
@@ -4201,7 +4202,7 @@ Served by `cmd/admin-gateway` only, never by the main binary. `admin-gateway.md`
 
 | Method | Path | Auth | Permission | Mounted when | Description |
 |--------|------|------|------------|--------------|-------------|
-| `POST` | `/admin/auth/login` | None | -- | Always | Password + optional TOTP, 10/min/IP |
+| `POST` | `/admin/auth/login` | None | -- | Always | Password + optional TOTP, 10/min/IP. `Content-Type: application/json` required; a cross-site browser request is refused |
 | `POST` | `/admin/auth/logout` | Session | -- | Always | Revoke the current admin session |
 | `GET` | `/admin/status` | Session | -- | Always | Current admin identity and 2FA state |
 | `POST` | `/admin/admins/me/totp/setup` | Session | -- | Always | Provision the caller's TOTP secret |

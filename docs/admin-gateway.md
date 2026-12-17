@@ -93,7 +93,7 @@ All endpoints are prefixed with `/admin/`.
 
 | Method | Path | Auth | Permission | Description |
 |--------|------|------|------------|-------------|
-| `POST` | `/admin/auth/login` | None (rate-limited 10/min) | -- | Login with username + password + optional TOTP |
+| `POST` | `/admin/auth/login` | None (rate-limited 10/min) | -- | Login with username + password + optional TOTP. JSON body only (`415` otherwise); `Sec-Fetch-Site` other than `same-origin`/`none`, or a foreign `Origin`, is refused with `403` |
 | `POST` | `/admin/auth/logout` | Session | -- | Revoke current session |
 | `GET` | `/admin/status` | Session | -- | Current admin info + 2FA status |
 

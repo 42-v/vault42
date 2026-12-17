@@ -27,7 +27,12 @@ type RouterOpts struct {
 func NewRouter(auth *AuthHandler, api *Handler, opts ...RouterOpts) http.Handler {
 	mux := http.NewServeMux()
 
-	sessionAuth := SessionAuth(auth.sessions, auth.admins, api.auditLog)
+	// Every session rejection is an audit row, and the caller needs no account
+	// to cause one, so the rows a source can cause are capped like its logins
+	// are (see SessionAuth). Sixty a minute is far above what a dashboard with
+	// an expired token sends before it lands on the login page.
+	rejectRL := NewLoginRateLimit(60, time.Minute)
+	sessionAuth := SessionAuth(auth.sessions, auth.admins, api.auditLog, rejectRL)
 
 	// recordMutation writes the admin_request row a state-changing route must
 	// leave before it runs, and refuses the route when it cannot (see
@@ -48,9 +53,11 @@ func NewRouter(auth *AuthHandler, api *Handler, opts ...RouterOpts) http.Handler
 		return sessionAuth(RBACCheck(perm, api.auditLog)(h))
 	}
 
-	// Public: login (rate-limited — 10 attempts per minute per IP)
+	// Public: login (rate-limited — 10 attempts per minute per IP). The
+	// same-origin check runs first, so a request a web page could have sent
+	// neither reaches Login nor spends the shared budget (see SameOriginJSON).
 	loginRL := NewLoginRateLimit(10, time.Minute)
-	mux.HandleFunc("POST /admin/auth/login", loginRL.Wrap(auth.Login))
+	mux.HandleFunc("POST /admin/auth/login", SameOriginJSON(loginRL.Wrap(auth.Login)))
 
 	// Authenticated (session only, no RBAC)
 	// Logout is not behind recordMutation (R5-PLAT-7). Ending one's own

@@ -99,6 +99,20 @@ func (m *fakeAdminRepo) Update(_ context.Context, u *model.AdminUser) error {
 	return nil
 }
 
+// SetPendingTOTPSecret keeps the production statement's condition: an enrolled
+// (or absent) account is not written.
+func (m *fakeAdminRepo) SetPendingTOTPSecret(_ context.Context, id, secretEnc string) error {
+	if m.errUpdate != nil {
+		return m.errUpdate
+	}
+	u, ok := m.users[id]
+	if !ok || u.TOTPVerified {
+		return repository.ErrTOTPAlreadyVerified
+	}
+	u.TOTPSecretEnc = secretEnc
+	return nil
+}
+
 func (m *fakeAdminRepo) IncrementFailedLogin(_ context.Context, id string) (int, error) {
 	if m.errIncr != nil {
 		return 0, m.errIncr
@@ -418,7 +432,10 @@ func TestRotateClientSecret_SuccessRotatesHash(t *testing.T) {
 	var updated *model.Client
 	clients := &mocks.MockClientRepo{
 		GetByIDFn: func(_ context.Context, _ string) (*model.Client, error) { return existing, nil },
-		UpdateFn:  func(_ context.Context, c *model.Client) error { updated = c; return nil },
+		RotateSecretFn: func(_ context.Context, id, hash string) error {
+			updated = &model.Client{ID: id, SecretHash: hash}
+			return nil
+		},
 	}
 	h := newTestHandler(nil, nil, clients, nil)
 	r := withActor(httptest.NewRequest(http.MethodPost, "/admin/clients/c1/rotate", nil))
@@ -438,7 +455,7 @@ func TestRotateClientSecret_UpdateError500(t *testing.T) {
 		GetByIDFn: func(_ context.Context, _ string) (*model.Client, error) {
 			return &model.Client{ID: "c1"}, nil
 		},
-		UpdateFn: func(_ context.Context, _ *model.Client) error { return errors.New("update failed") },
+		RotateSecretFn: func(context.Context, string, string) error { return errors.New("update failed") },
 	}
 	h := newTestHandler(nil, nil, clients, nil)
 	r := withActor(httptest.NewRequest(http.MethodPost, "/admin/clients/c1/rotate", nil))
@@ -842,7 +859,7 @@ func (c *countErrAdminRepo) Count(_ context.Context) (int, error) {
 // ---------------------------------------------------------------------------
 
 func sessionAuthHandler(sessions repository.AdminSessionRepository, admins repository.AdminUserRepository) http.Handler {
-	return SessionAuth(sessions, admins, testAuditLog())(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	return SessionAuth(sessions, admins, testAuditLog(), nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 }
@@ -964,7 +981,7 @@ func TestSessionAuth_HappyPathLoadsAdmin(t *testing.T) {
 		ExpiresAt: time.Now().Add(time.Hour),
 	}
 	var sawAdmin *model.AdminUser
-	mw := SessionAuth(sessions, admins, testAuditLog())(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mw := SessionAuth(sessions, admins, testAuditLog(), nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sawAdmin = GetAdmin(r.Context())
 		w.WriteHeader(http.StatusOK)
 	}))

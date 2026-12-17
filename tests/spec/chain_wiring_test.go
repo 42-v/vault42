@@ -1014,7 +1014,7 @@ func TestTheAdminLoginRouteKeepsItsRateLimiter(t *testing.T) {
 	src := commentFreeSource(t, filepath.Join(root, chainAdminSource))
 	for _, want := range []string{
 		"loginRL := NewLoginRateLimit(10, time.Minute)",
-		`mux.HandleFunc("POST /admin/auth/login", loginRL.Wrap(auth.Login))`,
+		`mux.HandleFunc("POST /admin/auth/login", SameOriginJSON(loginRL.Wrap(auth.Login)))`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("%s no longer contains %q. Admin login is an Argon2id verification reachable "+

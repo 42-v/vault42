@@ -164,19 +164,30 @@ func TestAdminChain_CapsAnUnauthenticatedLoginBodyAt64KiB(t *testing.T) {
 // lockout, so lockout does not substitute. Mutating the limiter's internals
 // fails three tests, because all three build their own; removing it from the
 // deployed route failed nothing.
+//
+// The attempts are JSON, as a real login is: SameOriginJSON refuses anything
+// else before the limiter, and a refusal there is not an attempt.
 func TestAdminChain_TheLoginRouteEnforcesItsRateLimit(t *testing.T) {
 	h := adminRouterUnderTest(t)
+	login := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/admin/auth/login", strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "127.0.0.1:54321"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
 
 	const budget = 10
 	for i := 1; i <= budget; i++ {
-		rec := hitAdminRoute(t, h, http.MethodPost, "/admin/auth/login", "")
+		rec := login()
 		if rec.Code == http.StatusTooManyRequests {
 			t.Fatalf("attempt %d of %d was rate limited; the deployed budget is smaller than the "+
 				"one the register pins", i, budget)
 		}
 	}
 
-	rec := hitAdminRoute(t, h, http.MethodPost, "/admin/auth/login", "")
+	rec := login()
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("attempt %d = %d, want 429. Admin password guessing is unbounded per source, and "+
 			"so is the Argon2id work an unauthenticated caller can make this plane do: body=%s",

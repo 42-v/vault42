@@ -105,7 +105,7 @@ func TestRotateClientSecret(t *testing.T) {
 				GetByIDFn: func(context.Context, string) (*model.Client, error) {
 					return &model.Client{ID: "c1", Name: "frontend"}, nil
 				},
-				UpdateFn: func(context.Context, *model.Client) error { updated = true; return nil },
+				RotateSecretFn: func(context.Context, string, string) error { updated = true; return nil },
 			},
 			auditLog: testAuditLogger(),
 		}
