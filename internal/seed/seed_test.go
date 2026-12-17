@@ -553,6 +553,10 @@ func (m *mockAdminUserRepo) SetPendingTOTPSecret(context.Context, string, string
 	return nil
 }
 
+func (m *mockAdminUserRepo) UpdatePassword(context.Context, string, string, string) error {
+	return nil
+}
+
 func (m *mockAdminUserRepo) IncrementFailedLogin(context.Context, string) (int, error) {
 	return 0, nil
 }

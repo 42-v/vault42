@@ -234,6 +234,12 @@ var ErrTOTPCounterNotAdvanced = errors.New("totp counter already at or past this
 // opens password-only login again.
 var ErrTOTPAlreadyVerified = errors.New("admin totp already verified")
 
+// ErrAdminPasswordStale is returned by UpdatePassword when the stored hash is no
+// longer the one the caller verified the current password against: another
+// change committed first, or the account is gone. The caller must refuse,
+// because the password it checked is not the account's password any more.
+var ErrAdminPasswordStale = errors.New("admin password changed since it was verified")
+
 // ErrClientInactive is returned by RotateSecret when the client is absent or
 // was revoked. A rotation that read the client before a revoke committed would
 // otherwise write the whole row back with active = TRUE.
@@ -790,6 +796,9 @@ type AdminUserRepository interface {
 	// has not enrolled yet, and touches nothing else. It returns
 	// ErrTOTPAlreadyVerified when the account is enrolled (or absent).
 	SetPendingTOTPSecret(ctx context.Context, id, secretEnc string) error
+	// UpdatePassword replaces the password hash of an admin whose stored hash is
+	// still currentHash, and returns ErrAdminPasswordStale when it is not.
+	UpdatePassword(ctx context.Context, id, currentHash, newHash string) error
 	// IncrementFailedLogin atomically increments the failed login counter and returns the new count.
 	IncrementFailedLogin(ctx context.Context, id string) (int, error)
 	// ResetFailedLogin resets the failed login counter to zero and lifts any

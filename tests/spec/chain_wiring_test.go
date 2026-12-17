@@ -860,12 +860,15 @@ func TestTheAdminRouterPinsTheMaxBodyCap(t *testing.T) {
 // /admin/admins and mints a new super-admin.
 //
 // An empty value means the route is authenticated by session only, with no
-// permission gate; those four are deliberate and named rather than absent.
+// permission gate; those five are deliberate and named rather than absent. The
+// password change acts on the caller's own account only and asks for the
+// current password and a TOTP code itself.
 var chainAdminRoutePerms = map[string]string{ // #nosec G101 -- route to RBAC permission names, no credentials
 	"POST /admin/auth/logout":           "",
 	"GET /admin/status":                 "",
 	"POST /admin/admins/me/totp/setup":  "",
 	"POST /admin/admins/me/totp/verify": "",
+	"POST /admin/admins/me/password":    "",
 
 	"GET /admin/keys":                               "rbac.KeysList",
 	"POST /admin/keys/rotate":                       "rbac.KeysRotate",

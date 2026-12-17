@@ -113,6 +113,19 @@ func (m *fakeAdminRepo) SetPendingTOTPSecret(_ context.Context, id, secretEnc st
 	return nil
 }
 
+// UpdatePassword mirrors the repository's compare-and-set on the old hash.
+func (m *fakeAdminRepo) UpdatePassword(_ context.Context, id, currentHash, newHash string) error {
+	if m.errUpdate != nil {
+		return m.errUpdate
+	}
+	u, ok := m.users[id]
+	if !ok || u.PasswordHash != currentHash {
+		return repository.ErrAdminPasswordStale
+	}
+	u.PasswordHash = newHash
+	return nil
+}
+
 func (m *fakeAdminRepo) IncrementFailedLogin(_ context.Context, id string) (int, error) {
 	if m.errIncr != nil {
 		return 0, m.errIncr

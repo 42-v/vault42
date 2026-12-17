@@ -137,6 +137,24 @@ func (r *AdminUserRepo) SetPendingTOTPSecret(ctx context.Context, id, secretEnc 
 	return nil
 }
 
+// UpdatePassword is the write behind POST /admin/admins/me/password (V42C-7).
+// The old hash is part of the condition, so of two changes that verified the
+// same current password only the first commits; the second finds a different
+// hash and is told so rather than silently overwriting it.
+func (r *AdminUserRepo) UpdatePassword(ctx context.Context, id, currentHash, newHash string) error {
+	tag, err := r.db.Pool.Exec(ctx, `
+		UPDATE auth.admin_users
+		SET password_hash = $3, updated_at = NOW()
+		WHERE id = $1 AND password_hash = $2`, id, currentHash, newHash)
+	if err != nil {
+		return fmt.Errorf("update admin password: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return repository.ErrAdminPasswordStale
+	}
+	return nil
+}
+
 // IncrementFailedLogin atomically increments the failed login counter and returns the new count.
 //
 // A lock that has run out takes the count with it. The counter used to be reset

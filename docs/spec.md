@@ -1475,6 +1475,7 @@ The dev, embedded and honeypot profiles keep the memory fallback, reported as `c
 | `admin_login_failure` | `AdminLoginFailure` | Admin gateway login failure |
 | `admin_logout` | `AdminLogout` | Admin gateway logout |
 | `admin_2fa_setup` | `AdminTwoFASetup` | Admin enrolled their own second factor on the admin gateway |
+| `admin_password_change` | `AdminPasswordChange` | Admin changed their own password on the admin gateway; their other sessions were ended |
 | `admin_session_revoke` | `AdminSessionRevoke` | Admin session revoked |
 | `admin_user_lock` | `AdminUserLock` | User locked by admin |
 | `admin_user_unlock` | `AdminUserUnlock` | User unlocked by admin |
@@ -2159,7 +2160,7 @@ Threat observation deployment. Extends production with auto-migration, embedded 
 
 ## 16. Endpoint Inventory
 
-**111 API routes: 63 on the main binary, 48 on the admin gateway.** This inventory is the complete
+**112 API routes: 63 on the main binary, 49 on the admin gateway.** This inventory is the complete
 set. `tests/spec/route_drift_test.go` parses `internal/server/server.go` and
 `internal/adminapi/router.go` with `go/ast` and fails the build if a route here does not exist, or
 if a route exists that is not here. Adding an endpoint without a row is not possible.
@@ -2288,6 +2289,7 @@ role must hold. Section 21 describes the behaviour.
 | `GET` | `/admin/status` | Session | -- | Always | Current admin identity and 2FA state |
 | `POST` | `/admin/admins/me/totp/setup` | Session | -- | Always | Provision the caller's TOTP secret |
 | `POST` | `/admin/admins/me/totp/verify` | Session | -- | Always | Verify and enable the caller's TOTP |
+| `POST` | `/admin/admins/me/password` | Session | -- | Always | Change the caller's own password (current password + current TOTP code); revokes the caller's other sessions |
 | `GET` | `/admin/keys` | Session | `keys:list` | Always | Signing key metadata |
 | `POST` | `/admin/keys/rotate` | Session | `keys:rotate` | Always | Generate a key, retire the old one |
 | `DELETE` | `/admin/keys/{kid}` | Session | `keys:revoke` | Always | Remove a key from the JWKS immediately |

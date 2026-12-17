@@ -1111,6 +1111,38 @@
             case 'refresh-admins':
                 refreshAdmins();
                 break;
+
+            // ---- Own account ----
+            case 'change-password': {
+                const cur = document.getElementById('pwCurrent');
+                const nxt = document.getElementById('pwNew');
+                const code = document.getElementById('pwTotp');
+                if (!cur.value || !nxt.value || !code.value.trim()) { showToast('All three fields required', 'error'); break; }
+                if (nxt.value.length < 20) { showToast('Password must be at least 20 characters', 'error'); break; }
+                setLoading(btn, true);
+                api('POST', '/admin/admins/me/password', {
+                    current_password: cur.value,
+                    new_password: nxt.value,
+                    totp_code: code.value.trim()
+                }).then(function(d) {
+                    setLoading(btn, false);
+                    code.value = '';
+                    if (d && d.error) {
+                        const why = {
+                            invalid_credentials: 'Current password or code not accepted',
+                            password_too_short: 'Password must be at least 20 characters',
+                            password_unchanged: 'New password must differ from the current one',
+                            server_busy: 'Server busy, retry'
+                        };
+                        showToast(why[d.error] || ('Error: ' + d.error), 'error');
+                        return;
+                    }
+                    cur.value = '';
+                    nxt.value = '';
+                    showToast('Password changed; other sessions signed out', 'success');
+                }).catch(function() { setLoading(btn, false); });
+                break;
+            }
             case 'revoke-admin':
                 confirmModal('Revoke admin account? This is irreversible.').then(function(yes) {
                     if (!yes) return;

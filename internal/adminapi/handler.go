@@ -1326,8 +1326,8 @@ func (h *Handler) CreateAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Password minimum length for admin accounts
-	if len(req.Password) < 20 {
+	// Password minimum length for admin accounts, shared with ChangePassword.
+	if len(req.Password) < minAdminPasswordLen {
 		httputil.WriteError(w, http.StatusBadRequest, "password_too_short")
 		return
 	}

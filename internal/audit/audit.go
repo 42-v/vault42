@@ -163,6 +163,10 @@ const (
 	// admin-plane, which made GET /admin/audit?event_type=2fa_setup an admin
 	// enumeration for anyone holding audit:read.
 	AdminTwoFASetup = "admin_2fa_setup"
+	// AdminPasswordChange records an admin changing their own password on the
+	// admin gateway (V42C-7), after proving the current password and a current
+	// TOTP code. The account's other sessions are ended with it.
+	AdminPasswordChange = "admin_password_change"
 	// AdminSessionRevoke records an admin revoking sessions.
 	AdminSessionRevoke = "admin_session_revoke"
 	// AdminUserLock records an admin locking a user account.

@@ -4112,7 +4112,7 @@ curl https://vault42.example.com/.well-known/openid-configuration
 
 ## Endpoint Summary
 
-**111 API routes: 63 on the main binary, 48 on the admin gateway.** This table is the complete set. `tests/spec/route_drift_test.go` parses the route registrations in `internal/server/server.go` and `internal/adminapi/router.go` with `go/ast` and fails the build if a row here has no route behind it, or if a route exists with no row. Adding an endpoint without a row is not possible.
+**112 API routes: 63 on the main binary, 49 on the admin gateway.** This table is the complete set. `tests/spec/route_drift_test.go` parses the route registrations in `internal/server/server.go` and `internal/adminapi/router.go` with `go/ast` and fails the build if a row here has no route behind it, or if a route exists with no row. Adding an endpoint without a row is not possible.
 
 The **Mounted when** column is the answer to "why does this endpoint 404 in production". A route in a group that is not mounted does not exist, and `net/http.ServeMux` answers `404` in `text/plain` -- not the JSON error envelope.
 
@@ -4211,6 +4211,7 @@ Served by `cmd/admin-gateway` only, never by the main binary. `admin-gateway.md`
 | `GET` | `/admin/status` | Session | -- | Always | Current admin identity and 2FA state |
 | `POST` | `/admin/admins/me/totp/setup` | Session | -- | Always | Provision the caller's TOTP secret |
 | `POST` | `/admin/admins/me/totp/verify` | Session | -- | Always | Verify and enable the caller's TOTP |
+| `POST` | `/admin/admins/me/password` | Session | -- | Always | Change the caller's own password (current password + current TOTP code); revokes the caller's other sessions |
 | `GET` | `/admin/keys` | Session | `keys:list` | Always | List signing key metadata |
 | `POST` | `/admin/keys/rotate` | Session | `keys:rotate` | Always | Generate a key, retire the old one |
 | `DELETE` | `/admin/keys/{kid}` | Session | `keys:revoke` | Always | Remove a key from the JWKS |

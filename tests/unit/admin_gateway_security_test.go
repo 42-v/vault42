@@ -93,6 +93,17 @@ func (m *mockAdminUserRepo) Update(_ context.Context, user *model.AdminUser) err
 	return nil
 }
 
+func (m *mockAdminUserRepo) UpdatePassword(_ context.Context, id, currentHash, newHash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.users[id]
+	if !ok || u.PasswordHash != currentHash {
+		return repository.ErrAdminPasswordStale
+	}
+	u.PasswordHash = newHash
+	return nil
+}
+
 func (m *mockAdminUserRepo) SetPendingTOTPSecret(_ context.Context, id, secretEnc string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -96,6 +96,7 @@ All endpoints are prefixed with `/admin/`.
 | `POST` | `/admin/auth/login` | None (rate-limited 10/min) | -- | Login with username + password + optional TOTP. JSON body only (`415` otherwise); `Sec-Fetch-Site` other than `same-origin`/`none`, or a foreign `Origin`, is refused with `403` |
 | `POST` | `/admin/auth/logout` | Session | -- | Revoke current session |
 | `GET` | `/admin/status` | Session | -- | Current admin info + 2FA status |
+| `POST` | `/admin/admins/me/password` | Session (TOTP enrolled) | -- | Change your own password. Body `current_password`, `new_password` (20-char min, must differ), `totp_code` (a current, unused code). A wrong password or code is `403 invalid_credentials` and counts against the lockout budget; a locked account is refused. On success every other session of the account is revoked and an `admin_password_change` row is written |
 
 ### TOTP (Two-Factor)
 
@@ -240,10 +241,10 @@ Migration `001_initial_schema.sql` creates (among other tables):
 On first startup, if no admin accounts exist, the gateway automatically creates a `super_admin` account named `admin` with a random 64-character hex password. The password is delivered through `VAULT_FIRST_BOOT_CREDENTIAL_FILE` (or to a terminal), never to the process log. The log records only that a password was written and where:
 
 ```text
-FIRST BOOT: super_admin "admin" created; its password was written to /run/first-boot/credentials and is not in this log.
+FIRST BOOT: super_admin "admin" created; its password was written to /run/first-boot/credentials and is not in this log. Log in, enroll TOTP (required before anything else), then change it with POST /admin/admins/me/password or the dashboard's Change password form.
 ```
 
-Without a credential file and without a terminal, first boot refuses rather than storing the hash of a password nobody holds. Change this password immediately after first login. TOTP enrolment is required after that login.
+Without a credential file and without a terminal, first boot refuses rather than storing the hash of a password nobody holds. Log in, enroll TOTP (the dashboard sends an unenrolled session to the setup page and allows nothing else but logout), then change the password: the dashboard's Change password form calls `POST /admin/admins/me/password` with the current password, the new one and a current TOTP code. The change revokes every other session of the account.
 
 ---
 

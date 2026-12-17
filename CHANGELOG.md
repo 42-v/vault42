@@ -48,6 +48,18 @@ change the public surface without a major bump.
 
 ### Fixed -- security
 
+* **No admin could change their own password (V42C-7).** The first-boot log
+  line and `docs/admin-gateway.md` told the operator to rotate the bootstrap
+  `super_admin` password, and nothing on the admin plane could. `POST
+  /admin/admins/me/password` (session, TOTP enrolled) and a form on the
+  dashboard now change the caller's own password on the current password plus
+  a current, unused TOTP code, with the 20-character floor `POST /admin/admins`
+  uses. A wrong password or code is `403 invalid_credentials` and counts
+  against the lockout budget; a locked account is refused. The change revokes
+  every other session of the account, and a login that verified the old
+  password but had not created its session yet is withdrawn. Audited as
+  `admin_password_change`.
+
 * **The app role could erase any account with no escrow (M-14).** `vault_app`
   and `vault_admin` hold `EXECUTE` on `auth.erase_user_identity()`, and 1.2.0's
   form (migration 046) still accepted a NULL escrow, so one statement per

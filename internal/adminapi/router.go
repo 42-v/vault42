@@ -70,6 +70,12 @@ func NewRouter(auth *AuthHandler, api *Handler, opts ...RouterOpts) http.Handler
 	mux.Handle("POST /admin/admins/me/totp/setup", sessionAuth(recordMutation(http.HandlerFunc(auth.TOTPSetup))))
 	mux.Handle("POST /admin/admins/me/totp/verify", sessionAuth(recordMutation(http.HandlerFunc(auth.TOTPVerify))))
 
+	// Self-service password change (V42C-7). Session only, no RBAC: every
+	// admin may change their own password, and only their own. SessionAuth
+	// keeps an unenrolled session out, and the handler asks for the current
+	// password and a current TOTP code on top of the session.
+	mux.Handle("POST /admin/admins/me/password", sessionAuth(recordMutation(http.HandlerFunc(auth.ChangePassword))))
+
 	// Key management
 	mux.Handle("GET /admin/keys", withPerm(sessionAuth, rbac.KeysList, api.ListKeys))
 	mux.Handle("POST /admin/keys/rotate", withPerm(sessionAuth, rbac.KeysRotate, api.RotateKey))

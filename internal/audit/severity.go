@@ -122,6 +122,7 @@ var severityByEvent = map[string]int{
 	AdminLogin:             SeverityElevated,
 	AdminLoginFailure:      SeverityElevated,
 	AdminTwoFASetup:        SeverityElevated,
+	AdminPasswordChange:    SeverityElevated,
 	AdminSessionRevoke:     SeverityElevated,
 	AdminUserLock:          SeverityElevated,
 	AdminUserUnlock:        SeverityElevated,
