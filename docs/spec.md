@@ -363,10 +363,10 @@ The product is two binaries. `cmd/vault` serves the 62-route public API. `cmd/ad
 
 **Providers:** Google (OIDC + PKCE S256), GitHub (OAuth2 + PKCE S256), Facebook (OAuth2 + PKCE S256)
 
-**Authorize:** `GET /auth/oauth2/authorize?provider=google|github|facebook`
+**Authorize:** `GET /auth/oauth2/authorize?provider=google|github|facebook[&app_state=...][&code_challenge=...&code_challenge_method=S256]`
 
 1. PKCE code verifier generated, challenge computed
-2. State parameter constructed: `provider.nonce.expiry` + HMAC-SHA256 signature
+2. State parameter constructed: `provider.nonce.expiry.csrfHash.appState.codeChallenge` + HMAC-SHA256 signature. `appState` and `codeChallenge` are the app's optional binding of the browser leg (V42C-16), empty when not sent; a four-part state minted before them is still accepted for its ten minutes
 3. PKCE verifier stored in cache keyed by nonce (10-minute TTL)
 4. Client redirected to provider's authorization URL
 
@@ -384,13 +384,13 @@ The product is two binaries. `cmd/vault` serves the 62-route public API. `cmd/ad
    - No match: create new user (reached only for a provider that proved ownership, so the account is created verified)
 7. MFA check (same as email/password login)
 8. A one-time exchange code generated, token data cached (`oauth_code:{hash}:{fingerprint}`, 60s TTL)
-9. Redirect to `{origin}/oauth/callback#code={exchangeCode}`
+9. Redirect to `{origin}/oauth/callback#code={exchangeCode}`. Every fragment redirect of the callback (`code`, `error`, `requires_2fa`) carries `state={appState}` when the flow had one; the app refuses a callback whose state is not the one it kept
 
 **Exchange:** `POST /auth/oauth2/exchange` (rate-limited 10/min/IP)
 
-1. Client submits `code` from the callback fragment
+1. Client submits `code` from the callback fragment, plus `code_verifier` when the flow carried a `code_challenge`
 2. Code hashed and looked up in cache (keyed by hash + fingerprint)
-3. Atomically deleted after retrieval (single-use)
+3. Atomically deleted after retrieval (single-use); a stored challenge then requires a verifier whose S256 matches it (constant time), else `400 invalid_code_verifier`
 4. Access + refresh tokens returned, refresh token set as cookie
 
 **Source:** `internal/handler/oauth.go`, `internal/oauth2/google.go`, `internal/oauth2/github.go`, `internal/oauth2/facebook.go`

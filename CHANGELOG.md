@@ -96,6 +96,20 @@ change the public surface without a major bump.
   `admin_session_revoke`, `admin_action`), with `actor: "cli"`, and exit
   non-zero when it cannot be written.
 
+* **The app had no way to bind its own OAuth leg (V42C-16).** The server ran
+  state and PKCE against the provider, but the leg from its callback back to
+  the app carried neither, so an app could not tell a callback it started from
+  one planted by a link (login CSRF), and a code read from the fragment was
+  exchangeable by anyone on the same fingerprint. `GET /auth/oauth2/authorize`
+  now takes an optional `app_state` (base64url, at most 128 characters), signed
+  into the server state and echoed as `state` in every callback fragment, and
+  an optional `code_challenge` with `code_challenge_method=S256` (`plain` is
+  refused), stored with the exchange code; `POST /auth/oauth2/exchange` then
+  requires the matching `code_verifier` and answers `400 invalid_code_verifier`
+  otherwise, with the code spent. Both are optional: a client that sends
+  neither gets the flow it had. The Blazor SDK sends and checks both. The Vue
+  SDK and the bundled web app do not use them yet.
+
 * **The app role could erase any account with no escrow (M-14).** `vault_app`
   and `vault_admin` hold `EXECUTE` on `auth.erase_user_identity()`, and 1.2.0's
   form (migration 046) still accepted a NULL escrow, so one statement per

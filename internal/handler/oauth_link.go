@@ -155,10 +155,13 @@ func (h *OAuthHandler) mayOfferLink(provider string) bool {
 // redirectOAuthOutcome sends the browser to the SPA callback route with one
 // error code in the fragment, the shape the first-time-unverified refusal
 // already uses.
+//
+// Inside the callback it echoes the app's state (redirectToAppCallback); on
+// the link-confirmation route there is no app flow and nothing to echo.
 func (h *OAuthHandler) redirectOAuthOutcome(w http.ResponseWriter, r *http.Request, code string) {
 	fragment := url.Values{}
 	fragment.Set("error", code)
-	http.Redirect(w, r, h.origin+"/oauth/callback#"+fragment.Encode(), http.StatusFound)
+	h.redirectToAppCallback(w, r, fragment)
 }
 
 func setOAuthLinkCookie(w http.ResponseWriter, value string, secure bool) {

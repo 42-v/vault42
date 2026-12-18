@@ -30,7 +30,21 @@ const testOAuthCSRFToken = "test-csrf-token-fixed"
 func signedOAuthState(provider, nonce, expiry string, hmacSecret []byte) string {
 	csrfHash := vaultcrypto.SHA256Hex(testOAuthCSRFToken)
 	payload := fmt.Sprintf("%s.%s.%s.%s", provider, nonce, expiry, csrfHash)
+	if testOAuthBinding != (oauthClientBinding{}) {
+		payload += "." + testOAuthBinding.AppState + "." + testOAuthBinding.CodeChallenge
+	}
 	return payload + "." + vaultcrypto.HMACSign([]byte(payload), hmacSecret)
+}
+
+// testOAuthBinding is the app binding signedOAuthState signs into the state.
+// Zero (the default) mints the four-part state of a flow without one, which is
+// also the shape minted before V42C-16. Set it with withTestOAuthBinding.
+var testOAuthBinding oauthClientBinding
+
+func withTestOAuthBinding(t *testing.T, b oauthClientBinding) {
+	t.Helper()
+	testOAuthBinding = b
+	t.Cleanup(func() { testOAuthBinding = oauthClientBinding{} })
 }
 
 // testOAuthCookie returns the browser-binding cookie matching signedOAuthState.

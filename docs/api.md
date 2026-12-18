@@ -2931,6 +2931,11 @@ Initiate an OAuth2 social login flow. Redirects the user to the provider's autho
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `provider` | Yes | OAuth2 provider name (e.g., `google`, `github`, `facebook`) |
+| `app_state` | No | The app's own state for this flow: base64url, 1 to 128 characters. Carried inside the signed server state and echoed as `state` in every `{origin}/oauth/callback#...` fragment the flow ends in. The app keeps the value and refuses a callback whose `state` differs |
+| `code_challenge` | No | PKCE for the browser leg (RFC 7636): the base64url S256 of a verifier the app keeps (43 characters). Requires `code_challenge_method=S256`. When given, `POST /auth/oauth2/exchange` requires the matching `code_verifier` |
+| `code_challenge_method` | With `code_challenge` | `S256` only; `plain` (and an absent method, which RFC 7636 reads as `plain`) is refused |
+
+Both bindings are optional (V42C-16). A client that sends neither gets the flow it always had: no `state` in the fragment and no verifier on the exchange.
 
 **Response:** `302 Found` redirect to the provider's authorization URL.
 
@@ -2939,6 +2944,9 @@ Initiate an OAuth2 social login flow. Redirects the user to the provider's autho
 | Status | Error | Description |
 |--------|-------|-------------|
 | 400 | `unknown_provider` | Provider not configured |
+| 400 | `invalid_app_state` | `app_state` present but empty, longer than 128 characters, or outside the base64url alphabet |
+| 400 | `invalid_code_challenge_method` | `code_challenge` or `code_challenge_method` given with a method other than `S256` |
+| 400 | `invalid_code_challenge` | `code_challenge` missing or not 43 base64url characters |
 | 500 | `internal_error` | Server error |
 
 **curl example:**
@@ -2976,7 +2984,7 @@ If the user has MFA enabled, redirects to `{origin}/oauth/callback#requires_2fa=
 | `state` | HMAC-signed state parameter |
 | `code` | Authorization code |
 
-**Success response:** `302 Found` redirect to `{origin}/oauth/callback#code=...`
+**Success response:** `302 Found` redirect to `{origin}/oauth/callback#code=...`. When the flow was started with `app_state`, every fragment this route redirects to (`code`, `error`, `requires_2fa` with `challenge_token`) also carries `state=<app_state>`.
 
 Also sets the `__Host-refresh_token` HttpOnly cookie. The `code` is a one-time exchange code (60-second TTL) -- call `POST /auth/oauth2/exchange` to retrieve the access token.
 
@@ -3049,9 +3057,12 @@ Exchange a one-time code from the OAuth2 callback redirect for the access token.
 
 ```json
 {
-  "code": "abc123..."
+  "code": "abc123...",
+  "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 }
 ```
+
+`code_verifier` is required when the flow was started with a `code_challenge`, and ignored otherwise. It is the RFC 7636 verifier (43 to 128 unreserved characters) whose base64url S256 is the challenge, compared in constant time.
 
 **Success response:** `200 OK`
 
@@ -3069,6 +3080,7 @@ Exchange a one-time code from the OAuth2 callback redirect for the access token.
 |--------|-------|-------------|
 | 400 | `invalid_request` | Missing or malformed request body |
 | 400 | `invalid_or_expired_code` | Code not found, expired, or already used |
+| 400 | `invalid_code_verifier` | The flow was started with a `code_challenge` and `code_verifier` is missing, malformed or does not match. The code is consumed: start the flow again |
 | 500 | `internal_error` | The stored exchange payload could not be decoded. The code is already consumed at this point, so the callback must be repeated rather than the exchange retried |
 
 **curl example:**

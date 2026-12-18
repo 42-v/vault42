@@ -83,6 +83,12 @@ const errorKeys: Record<string, string> = {
   oauth_failed: 'error.oauth_failed',
   provider_denied: 'error.oauth_failed',
   provider_error: 'error.oauth_failed',
+  // V42C-16: the app's own binding of the OAuth leg was malformed or did not
+  // answer. Only a client that sends app_state or code_challenge can see these.
+  invalid_app_state: 'error.oauth_failed',
+  invalid_code_challenge: 'error.oauth_failed',
+  invalid_code_challenge_method: 'error.oauth_failed',
+  invalid_code_verifier: 'error.oauth_failed',
   provider_not_configured: 'error.provider_not_configured',
   unknown_provider: 'error.provider_not_configured',
   invalid_state: 'error.request_expired',

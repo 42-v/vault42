@@ -83,6 +83,12 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The app's own binding of this flow (V42C-16), optional.
+	binding, ok := readOAuthClientBinding(w, r.URL.Query())
+	if !ok {
+		return
+	}
+
 	// Generate PKCE challenge
 	verifier, err := vaultcrypto.RandomHex(32)
 	if err != nil {
@@ -111,7 +117,10 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	csrfHash := vaultcrypto.SHA256Hex(csrfToken)
 
-	statePayload := fmt.Sprintf("%s.%s.%s.%s", providerName, nonce, expiry, csrfHash)
+	// app_state and the app's code_challenge ride inside the signed payload,
+	// so the callback reads them back exactly as the app sent them. Both are
+	// base64url (no '.'), and empty when the app sent none.
+	statePayload := fmt.Sprintf("%s.%s.%s.%s.%s.%s", providerName, nonce, expiry, csrfHash, binding.AppState, binding.CodeChallenge)
 	sig := vaultcrypto.HMACSign([]byte(statePayload), h.hmacSecret)
 	state := fmt.Sprintf("%s.%s", statePayload, sig)
 
@@ -328,13 +337,18 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Parse payload parts: "provider.nonce.expiry.csrfHash"
-	parts := strings.SplitN(payload, ".", 4)
-	if len(parts) != 4 || parts[0] != providerName {
+	// Parse payload parts: "provider.nonce.expiry.csrfHash.appState.codeChallenge".
+	// A four-part state was minted before V42C-16 and carries no client
+	// binding; it is accepted for its ten-minute life across an upgrade.
+	parts := strings.Split(payload, ".")
+	if (len(parts) != 4 && len(parts) != 6) || parts[0] != providerName {
 		WriteError(w, http.StatusBadRequest, "invalid_state")
 		return
 	}
 	nonce := parts[1]
+	if len(parts) == 6 {
+		r = withOAuthClientBinding(r, oauthClientBinding{AppState: parts[4], CodeChallenge: parts[5]})
+	}
 
 	// Verify the flow completes in the same browser that started it (audit M3):
 	// the state embeds the hash of a CSRF token mirrored in a host-only cookie.
@@ -488,7 +502,7 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			log.Printf("oauth: refusing first-time sign-in from unverified provider %s (no per-address ownership proof)", httputil.SafeLogValue(providerName)) // #nosec G706 -- sanitized via SafeLogValue
 			fragment := url.Values{}
 			fragment.Set("error", "verification_required")
-			http.Redirect(w, r, h.origin+"/oauth/callback#"+fragment.Encode(), http.StatusFound)
+			h.redirectToAppCallback(w, r, fragment)
 			return
 		}
 		// A provider restricted to a set of domains is not believed about an
@@ -712,8 +726,7 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			if methods := h.federatedChallengeMethods(r.Context(), acct.ID, acct.Email, challengeID); len(methods) > 0 {
 				fragment.Set("mfa_methods", strings.Join(methods, ","))
 			}
-			redirectURL := h.origin + "/oauth/callback#" + fragment.Encode()
-			http.Redirect(w, r, redirectURL, http.StatusFound)
+			h.redirectToAppCallback(w, r, fragment)
 			return
 		}
 	}
@@ -871,10 +884,13 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	exchangeCodeHash := vaultcrypto.SHA256Hex(exchangeCode)
-	exchangeData, _ := json.Marshal(OAuthExchangeData{ // #nosec G117 -- OAuth2 response field name per RFC 6749
-		AccessToken: pair.AccessToken,
-		TokenType:   "Bearer",
-		ExpiresIn:   int(h.tokenSvc.AccessTokenTTL().Seconds()),
+	exchangeData, _ := json.Marshal(oauthExchangeRecord{
+		OAuthExchangeData: OAuthExchangeData{ // #nosec G117 -- OAuth2 response field name per RFC 6749
+			AccessToken: pair.AccessToken,
+			TokenType:   "Bearer",
+			ExpiresIn:   int(h.tokenSvc.AccessTokenTTL().Seconds()),
+		},
+		CodeChallenge: oauthClientBindingFrom(r.Context()).CodeChallenge,
 	})
 	// A-5: fp is part of the cache key (not just a payload field) so a wrong-
 	// fingerprint Exchange call returns the same "invalid_or_expired_code"
@@ -885,8 +901,7 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 
 	fragment := url.Values{}
 	fragment.Set("code", exchangeCode)
-	redirectURL := h.origin + "/oauth/callback#" + fragment.Encode()
-	http.Redirect(w, r, redirectURL, http.StatusFound)
+	h.redirectToAppCallback(w, r, fragment)
 }
 
 // Exchange handles POST /auth/oauth2/exchange.
@@ -899,6 +914,11 @@ func (h *OAuthHandler) Exchange(w http.ResponseWriter, r *http.Request) {
 		// fingerprint change is 400 invalid_or_expired_code so the two
 		// cases cannot be distinguished.
 		Code string `json:"code"`
+		// CodeVerifier answers the code_challenge the app sent to
+		// /auth/oauth2/authorize (V42C-16). Required when one was sent, and
+		// then its S256 must equal the challenge: 400 invalid_code_verifier
+		// otherwise, with the code spent. Ignored for a flow without one.
+		CodeVerifier string `json:"code_verifier,omitempty"`
 	}
 	decodeErr := decodeJSON(r, &input)
 	if refusedMediaType(w, decodeErr) {
@@ -922,13 +942,19 @@ func (h *OAuthHandler) Exchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var tokenData OAuthExchangeData
-	if err := json.Unmarshal([]byte(data), &tokenData); err != nil {
+	var record oauthExchangeRecord
+	if err := json.Unmarshal([]byte(data), &record); err != nil {
 		WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
+	// The code was deleted by the read above, so a wrong verifier spends it:
+	// there is no second guess.
+	if record.CodeChallenge != "" && !verifierAnswers(record.CodeChallenge, input.CodeVerifier) {
+		WriteError(w, http.StatusBadRequest, "invalid_code_verifier")
+		return
+	}
 
-	WriteJSON(w, http.StatusOK, tokenData)
+	WriteJSON(w, http.StatusOK, record.OAuthExchangeData)
 }
 
 // federatedChallengeMethods names the second factors that can complete a challenge this

@@ -154,7 +154,7 @@
       "accepted_by": "Project maintainer (vault42)",
       "accepted_on": "2026-08-10",
       "security_md": "Register-scoped. docs/security.md owns the AR-nn namespace and defines a different risk under this number; the two lists are deliberately disjoint.",
-      "rationale": "A federated session is bound to vault42's own lifetime. The ID token verifier at internal/oauth2/oidc_idtoken.go reads iss, aud, exp, nonce, sub, the profile claims and auth_time; sid appears nowhere in internal/oauth2, so there is no handle on the provider's session. The authentication instant is no longer the callback's own clock: internal/oauth2/oidc_idtoken.go reads the OIDC auth_time claim and internal/handler/oauth.go:665 passes it into the AuthContext, falling back to the callback instant only when the issuer asserted none. What is still missing is the enforcement half -- the IdP instant is not persisted on the refresh family, so no deadline is derived from it -- and the whole of termination, in either direction.\n\nClosing the lifetime half needs the IdP instant persisted on the refresh family, because rotation re-derives every deadline from the family origin -- clamping the first token's expiry would be undone at the first refresh. Closing the termination half needs an OIDC back-channel logout endpoint, which is a feature rather than a fix.",
+      "rationale": "A federated session is bound to vault42's own lifetime. The ID token verifier at internal/oauth2/oidc_idtoken.go reads iss, aud, exp, nonce, sub, the profile claims and auth_time; sid appears nowhere in internal/oauth2, so there is no handle on the provider's session. The authentication instant is no longer the callback's own clock: internal/oauth2/oidc_idtoken.go reads the OIDC auth_time claim and internal/handler/oauth.go:679 passes it into the AuthContext, falling back to the callback instant only when the issuer asserted none. What is still missing is the enforcement half -- the IdP instant is not persisted on the refresh family, so no deadline is derived from it -- and the whole of termination, in either direction.\n\nClosing the lifetime half needs the IdP instant persisted on the refresh family, because rotation re-derives every deadline from the family origin -- clamping the first token's expiry would be undone at the first refresh. Closing the termination half needs an OIDC back-channel logout endpoint, which is a feature rather than a fix.",
       "compensating_control": "The vault42 session is independently bounded by its own refresh TTL, is revocable by the user and by an administrator, and re-checks account state on every rotation.",
       "residual_risk": "Termination is unhandled in both directions, and the earlier wording named only one. A user whose IdP session was terminated upstream keeps their vault42 session until it expires or is revoked, which with the shipped defaults is up to 720 hours for a session that rotates at least hourly. In the other direction, AuthService.Logout revokes only vault42's own tokens, so a vault42 logout leaves the upstream IdP session live and the next federated sign-in completes without a prompt. V7.6.1 covers lifetime and termination between relying parties and identity providers without picking a direction.",
       "revisit_when": "A deployment federates to an IdP whose session policy is the authoritative one, such as a corporate SSO with mandatory reauthentication.",
@@ -1010,7 +1010,7 @@
         "TestASVS_V2_3_4_ConcurrentSessionCapIsLocked",
         "TestASVS_V2_3_4_EveryFamilyCreatingPathIsNamedByTheRegister"
       ],
-      "notes": "The concurrent-session cap is enforced as one unit of work on the paths that go through AuthService.storeRefreshToken: the new-family insert is issued through RefreshTokenRepository.CreateWithinCap, which counts the user's active families and inserts under a single per-user advisory lock, so simultaneous logins cannot each read the same free slot and overshoot the cap. A count-only pre-check still fails fast, and a login that loses the race is refused with the same too-many-sessions outcome. The path this row previously did not name is the social-login callback: internal/handler/oauth.go:701 calls CheckSessionLimit, a soft pre-check, and then inserts at :657 through the plain Create rather than CreateWithinCap, so two OAuth callbacks racing could each pass the pre-check and both insert. Two independent reviewers found the same gap; the evidence now names the path that was short rather than the two that were always fine. TestASVS_V2_3_4_EveryFamilyCreatingPathIsNamedByTheRegister enumerates every family-creating insert and requires this row to name any that does not use the capped insert, so the next one cannot be discovered by a reviewer instead of by CI."
+      "notes": "The concurrent-session cap is enforced as one unit of work on the paths that go through AuthService.storeRefreshToken: the new-family insert is issued through RefreshTokenRepository.CreateWithinCap, which counts the user's active families and inserts under a single per-user advisory lock, so simultaneous logins cannot each read the same free slot and overshoot the cap. A count-only pre-check still fails fast, and a login that loses the race is refused with the same too-many-sessions outcome. The path this row previously did not name is the social-login callback: internal/handler/oauth.go:715 calls CheckSessionLimit, a soft pre-check, and then inserts at :657 through the plain Create rather than CreateWithinCap, so two OAuth callbacks racing could each pass the pre-check and both insert. Two independent reviewers found the same gap; the evidence now names the path that was short rather than the two that were always fine. TestASVS_V2_3_4_EveryFamilyCreatingPathIsNamedByTheRegister enumerates every family-creating insert and requires this row to name any that does not use the capped insert, so the next one cannot be discovered by a reviewer instead of by CI."
     },
     {
       "standard": "OWASP ASVS",
@@ -1417,7 +1417,7 @@
       "tests": [
         "TestASVS_V3_7_2_EveryRedirectTargetIsServerControlled"
       ],
-      "notes": "Met: every http.Redirect in the shipped tree is in internal/handler/oauth.go, and every target is either the operator-configured origin plus a literal path, or the upstream provider authorize URL built from a static provider map and gated on isSafeAuthorizeRedirect (internal/handler/oauth.go:128, defined at :172), which requires an absolute https URL. No redirect_uri, next or return_to parameter is read anywhere. TestASVS_V3_7_2_EveryRedirectTargetIsServerControlled resolves each target through its assignments and fails on a new redirect whose target is request-derived. Previously Not Applicable."
+      "notes": "Met: every http.Redirect in the shipped tree is in internal/handler/oauth.go, oauth_link.go or oauth_client_binding.go, and every target is either the operator-configured origin plus a literal path (the callback fragment, app_state included, cannot move it off that path), or the upstream provider authorize URL built from a static provider map and gated on isSafeAuthorizeRedirect (internal/handler/oauth.go:145, defined at :191), which requires an absolute https URL. No redirect_uri, next or return_to parameter is read anywhere. TestASVS_V3_7_2_EveryRedirectTargetIsServerControlled resolves each target through its assignments and fails on a new redirect whose target is request-derived. Previously Not Applicable."
     },
     {
       "standard": "OWASP ASVS",
@@ -2692,7 +2692,7 @@
       "tests": [
         "TestASVS_V6_8_4_FederatedLoginAssumesTheMinimumAuthenticationStrength"
       ],
-      "notes": "Met on the fallback clause, which is the operative one here. vault42 consumes an upstream identity provider and asks it nothing about how the user was authenticated: no acr, amr or auth_time is read from any ID token. The requirement's final sentence prescribes exactly that case, and internal/handler/oauth.go:664 applies it -- the callback issues through NewAuthContext with MethodFederated as the only method and the user-verification flag clear. AALForMethods treats a provider assertion as a first factor and never as the possession factor that completes AAL2 (internal/service/mfa.go:104), so a federated-only session is stamped at the floor, urn:vault42:aal:1, and emits no amr value because RFC 8176 registers none for an assertion from another issuer. Strength above the floor has to be earned by a factor vault42 verified itself: an MFA-enrolled user still goes through IssueChallengeToken (internal/handler/oauth.go:606), which carries the federated first factor across rather than claiming a password. Previously an accepted risk, CR-21, on the sentence \"no acr, amr or aal claim is issued and AALForMethods has no non-test caller\"; both halves stopped being true in af780d7 and the row was not moved. What remains true and bounds the claim: vault42 does not verify an upstream acr even when the provider supplies one, which is safe only because the value it substitutes is always the minimum."
+      "notes": "Met on the fallback clause, which is the operative one here. vault42 consumes an upstream identity provider and asks it nothing about how the user was authenticated: no acr, amr or auth_time is read from any ID token. The requirement's final sentence prescribes exactly that case, and internal/handler/oauth.go:678 applies it -- the callback issues through NewAuthContext with MethodFederated as the only method and the user-verification flag clear. AALForMethods treats a provider assertion as a first factor and never as the possession factor that completes AAL2 (internal/service/mfa.go:104), so a federated-only session is stamped at the floor, urn:vault42:aal:1, and emits no amr value because RFC 8176 registers none for an assertion from another issuer. Strength above the floor has to be earned by a factor vault42 verified itself: an MFA-enrolled user still goes through IssueChallengeToken (internal/handler/oauth.go:620), which carries the federated first factor across rather than claiming a password. Previously an accepted risk, CR-21, on the sentence \"no acr, amr or aal claim is issued and AALForMethods has no non-test caller\"; both halves stopped being true in af780d7 and the row was not moved. What remains true and bounds the claim: vault42 does not verify an upstream acr even when the provider supplies one, which is safe only because the value it substitutes is always the minimum."
     },
     {
       "standard": "OWASP ASVS",
@@ -3041,7 +3041,7 @@
       "requirement": "Verify that creation of a session requires either the user's consent or an explicit action, preventing the creation of new application sessions without user interaction.",
       "status": "Met",
       "evidence": [
-        "internal/handler/oauth.go#statePayload := fmt.Sprintf(\"%s.%s.%s.%s\", providerName, nonce, expiry, csrfHash)"
+        "internal/handler/oauth.go#statePayload := fmt.Sprintf(\"%s.%s.%s.%s.%s.%s\", providerName, nonce, expiry, csrfHash, binding.AppState, binding.CodeChallenge)"
       ],
       "tests": [
         "TestASVS_V10_2_1_StateIsIntegrityProtectedAndSessionBound"
@@ -3365,7 +3365,7 @@
       "requirement": "Verify that, if the code flow is used, the OAuth client has protection against browser-based request forgery attacks, commonly known as cross-site request forgery (CSRF), which trigger token requests, either by using proof key for code exchange (PKCE) functionality or checking the 'state' parameter that was sent in the authorization request.",
       "status": "Met",
       "evidence": [
-        "internal/handler/oauth.go#statePayload := fmt.Sprintf(\"%s.%s.%s.%s\", providerName, nonce, expiry, csrfHash)",
+        "internal/handler/oauth.go#statePayload := fmt.Sprintf(\"%s.%s.%s.%s.%s.%s\", providerName, nonce, expiry, csrfHash, binding.AppState, binding.CodeChallenge)",
         "internal/handler/oauth.go#return \"\""
       ],
       "tests": [
@@ -3569,7 +3569,7 @@
         "TestASVS_V10_4_6_EveryProviderSendsAnS256Challenge",
         "TestRFC9700_2_1_1_PKCEOnAllAuthorizeURLs"
       ],
-      "notes": "S256 on every provider: the challenge is SHA256Base64URL over a 32-byte verifier (internal/handler/oauth.go:92), and plain is never offered."
+      "notes": "S256 on every provider: the challenge is SHA256Base64URL over a 32-byte verifier (internal/handler/oauth.go:98), and plain is never offered."
     },
     {
       "standard": "OWASP ASVS",
@@ -4639,14 +4639,14 @@
       ],
       "status": "Met",
       "evidence": [
-        "internal/handler/oauth.go#^\tredirectURL := h.origin + \"/oauth/callback#\" + fragment.Encode()"
+        "internal/handler/oauth_client_binding.go#http.Redirect(w, r, h.origin+\"/oauth/callback#\"+fragment.Encode(), http.StatusFound)"
       ],
       "tests": [
         "TestASVS_V14_2_1_NoRouteCarriesACredentialInItsPath",
         "TestNIST_TokenNotInURL",
         "TestASVS_V3_1_1_RefreshTokenNotInURL"
       ],
-      "notes": "No credential appears in any route pattern or query string. The OAuth callback carries a single-use exchange code in the URL fragment (internal/handler/oauth.go:774), which browsers do not send to the server and no proxy or access log records; the access token itself is never in the redirect at all, it is held in the cache under the hash of that code and collected by POST /auth/oauth2/exchange."
+      "notes": "No credential appears in any route pattern or query string. The OAuth callback carries a single-use exchange code in the URL fragment (internal/handler/oauth.go:787), which browsers do not send to the server and no proxy or access log records; the access token itself is never in the redirect at all, it is held in the cache under the hash of that code and collected by POST /auth/oauth2/exchange."
     },
     {
       "standard": "OWASP ASVS",
@@ -6933,7 +6933,7 @@
         "TestRFC9700_2_1_1_PKCEOnAllAuthorizeURLs",
         "TestASVS_V10_4_6_EveryProviderSendsAnS256Challenge"
       ],
-      "notes": "PKCE is applied to every authorization-code flow, with S256 as the only challenge method (internal/handler/oauth.go:92). Also ASVS 5.0.0 V10.4.6."
+      "notes": "PKCE is applied to every authorization-code flow, with S256 as the only challenge method (internal/handler/oauth.go:98). Also ASVS 5.0.0 V10.4.6."
     },
     {
       "standard": "IETF RFC / OpenID Connect",
@@ -6943,12 +6943,12 @@
       "requirement": "OAuth 2.0 Security BCP: CSRF protection on the redirect endpoint",
       "status": "Met",
       "evidence": [
-        "internal/handler/oauth.go#statePayload := fmt.Sprintf(\"%s.%s.%s.%s\", providerName, nonce, expiry, csrfHash)"
+        "internal/handler/oauth.go#statePayload := fmt.Sprintf(\"%s.%s.%s.%s.%s.%s\", providerName, nonce, expiry, csrfHash, binding.AppState, binding.CodeChallenge)"
       ],
       "tests": [
         "TestIETF_RFC9700_s411_StateIntegrityAndSessionBinding"
       ],
-      "notes": "Also ASVS 5.0.0 V10.2.1. Test repointed in the register-integrity pass to a case that exercises the clause directly."
+      "notes": "Authorize HMAC-signs statePayload (provider, nonce, expiry, the hash of the __Host-oauth_state cookie value and, since V42C-16, the app's app_state and code_challenge), and the callback refuses a state whose signature, cookie hash or expiry does not check. The app_state comes back as state in every callback fragment, so the app can bind its own leg too. Also ASVS 5.0.0 V10.2.1. Test repointed in the register-integrity pass to a case that exercises the clause directly."
     },
     {
       "standard": "IETF RFC / OpenID Connect",
@@ -7075,7 +7075,7 @@
         "TestNIST_OAuth2_PKCE_S256",
         "TestASVS_V10_4_6_EveryProviderSendsAnS256Challenge"
       ],
-      "notes": "PKCE with S256. The authorize handler derives the challenge from a 32-byte random verifier through SHA256Base64URL (internal/handler/oauth.go:92); plain is not implemented, so there is no downgrade to refuse."
+      "notes": "PKCE with S256. The authorize handler derives the challenge from a 32-byte random verifier through SHA256Base64URL (internal/handler/oauth.go:98); plain is not implemented, so there is no downgrade to refuse."
     },
     {
       "standard": "IETF RFC / OpenID Connect",

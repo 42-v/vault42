@@ -47,6 +47,7 @@ import (
 type exchangeFingerprintFlow struct {
 	handler *OAuthHandler
 	code    string
+	rec     *httptest.ResponseRecorder
 }
 
 // callbackHeaders is one browser: the values ComputeFingerprint reads.
@@ -135,7 +136,7 @@ func runCallbackForCode(t *testing.T, browser callbackHeaders) *exchangeFingerpr
 		t.Fatalf("callback fragment %q carried no exchange code", fragment)
 	}
 
-	return &exchangeFingerprintFlow{handler: h, code: code}
+	return &exchangeFingerprintFlow{handler: h, code: code, rec: rec}
 }
 
 // exchange redeems the code as the given browser would.
