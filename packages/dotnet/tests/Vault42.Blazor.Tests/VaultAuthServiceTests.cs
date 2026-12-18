@@ -166,6 +166,23 @@ public class VaultAuthServiceTests
         Assert.Single(h.Http.Requests);
     }
 
+    // A storage read that throws (an interop failure) still clears the kept flow, and the
+    // callback is a refusal rather than an exception, as HandleCallbackAsync promises.
+    [Theory]
+    [InlineData("vault_oauth_state")]
+    [InlineData("vault_oauth_verifier")]
+    public async Task HandleCallback_AStorageReadThatThrows_ClearsTheFlowAndIsRefused(string brokenKey)
+    {
+        var h = new Harness();
+        var state = await h.StartLoginAsync();
+        h.Js.ThrowOnGet = brokenKey;
+
+        Assert.False(await h.Service.HandleCallbackAsync($"{CallbackPage}#code=one-time-code&state={state}"));
+        Assert.Empty(h.Http.Requests);
+        Assert.False(h.Js.Session.ContainsKey("vault_oauth_state"));
+        Assert.False(h.Js.Session.ContainsKey("vault_oauth_verifier"));
+    }
+
     // The kept state alone is not enough: a flow whose verifier went missing
     // cannot answer the challenge, so it is not exchanged.
     [Fact]

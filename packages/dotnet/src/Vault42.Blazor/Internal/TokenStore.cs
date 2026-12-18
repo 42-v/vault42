@@ -121,15 +121,22 @@ internal class TokenStore
 
     /// <summary>
     /// Returns the kept state and verifier and removes both, so a callback can be checked against
-    /// them once and never again, whatever its outcome.
+    /// them once and never again, whatever its outcome. The removal is in a <c>finally</c>: a read
+    /// that throws still clears both, and the exception reaches the caller.
     /// </summary>
     internal async Task<(string? State, string? Verifier)> TakeLoginFlowAsync()
     {
-        var state = await GetSessionStorageAsync(KeyFlowState);
-        var verifier = await GetSessionStorageAsync(KeyFlowVerifier);
-        await RemoveSessionStorageAsync(KeyFlowState);
-        await RemoveSessionStorageAsync(KeyFlowVerifier);
-        return (state, verifier);
+        try
+        {
+            var state = await GetSessionStorageAsync(KeyFlowState);
+            var verifier = await GetSessionStorageAsync(KeyFlowVerifier);
+            return (state, verifier);
+        }
+        finally
+        {
+            await RemoveSessionStorageAsync(KeyFlowState);
+            await RemoveSessionStorageAsync(KeyFlowVerifier);
+        }
     }
 
     private async Task SetSessionStorageAsync(string key, string value)

@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Components;
+using Microsoft.JSInterop;
 using Vault42.Blazor.Internal;
 
 namespace Vault42.Blazor;
@@ -141,8 +142,17 @@ public sealed class VaultAuthService : IAsyncDisposable
     public async Task<bool> HandleCallbackAsync(string callbackUri)
     {
         // Taken, and so cleared, before anything else: a callback is checked against the flow
-        // once, whatever it turns out to be.
-        var (expectedState, verifier) = await _store.TakeLoginFlowAsync();
+        // once, whatever it turns out to be. A storage read that throws has still cleared it, and
+        // is a refusal like any other failure here.
+        string? expectedState, verifier;
+        try
+        {
+            (expectedState, verifier) = await _store.TakeLoginFlowAsync();
+        }
+        catch (JSException)
+        {
+            return false;
+        }
 
         var uri = new Uri(callbackUri);
         var fragment = System.Web.HttpUtility.ParseQueryString(uri.Fragment.TrimStart('#'));

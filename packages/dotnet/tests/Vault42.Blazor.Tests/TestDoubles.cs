@@ -19,6 +19,9 @@ internal sealed class FakeJsRuntime : IJSRuntime
 
     internal List<string> Calls { get; } = new ();
 
+    /// <summary>Gets or sets a key whose getItem throws, as a broken interop call does.</summary>
+    internal string? ThrowOnGet { get; set; }
+
     public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args)
     {
         Calls.Add(identifier);
@@ -33,6 +36,8 @@ internal sealed class FakeJsRuntime : IJSRuntime
                 Session.Remove((string)a[0]!);
                 break;
             case "sessionStorage.getItem":
+                if ((string)a[0]! == ThrowOnGet)
+                    throw new JSException("sessionStorage is unavailable");
                 if (Session.TryGetValue((string)a[0]!, out var stored) && stored is TValue typed)
                     return ValueTask.FromResult(typed);
                 break;
