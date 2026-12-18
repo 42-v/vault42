@@ -1149,6 +1149,10 @@
                     }
                     cur.value = '';
                     nxt.value = '';
+                    if (d && d.other_sessions_revoked === false) {
+                        showToast('Password changed; other sessions could not be signed out, revoke them on the Sessions page', 'error');
+                        return;
+                    }
                     showToast('Password changed; other sessions signed out', 'success');
                 }).catch(function() { setLoading(btn, false); });
                 break;

@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -266,19 +267,57 @@ func TestChangePassword_ServerSideFailures(t *testing.T) {
 	if rec := call(f, &admin, f.sessions.sessions["own"]); rec.Code != http.StatusInternalServerError {
 		t.Errorf("update failure: status = %d, want 500", rec.Code)
 	}
-
-	f = newPWChangeFixture(t)
-	admin = *f.admins.users[f.admin.ID]
-	f.auth.sessions = failingSessionList{f.sessions}
-	if rec := call(f, &admin, f.sessions.sessions["own"]); rec.Code != http.StatusInternalServerError {
-		t.Errorf("session sweep failure: status = %d, want 500", rec.Code)
-	}
 }
 
-type failingSessionList struct{ *fakeSessionRepo }
+// flakySessionList fails the first `fail` session listings, then answers.
+type flakySessionList struct {
+	*fakeSessionRepo
+	fail  int
+	calls int
+}
 
-func (failingSessionList) ListByAdmin(context.Context, string) ([]*model.AdminSession, error) {
-	return nil, errors.New("db down")
+func (f *flakySessionList) ListByAdmin(ctx context.Context, id string) ([]*model.AdminSession, error) {
+	f.calls++
+	if f.calls <= f.fail {
+		return nil, errors.New("db down")
+	}
+	return f.fakeSessionRepo.ListByAdmin(ctx, id)
+}
+
+// The sweep runs after the change has committed, so a failing sweep is never
+// a 500: it is retried once, and a second failure is a 200 that says the other
+// sessions still stand, in the answer and in the audit row.
+func TestChangePassword_AFailedSweepIsRetriedThenReported(t *testing.T) {
+	for _, tc := range []struct {
+		fail    int
+		revoked bool
+	}{{fail: 1, revoked: true}, {fail: 2, revoked: false}} {
+		f := newPWChangeFixture(t)
+		sweep := &flakySessionList{fakeSessionRepo: f.sessions, fail: tc.fail}
+		f.auth.sessions = sweep
+		before := f.admin.PasswordHash
+		rec := f.callDirect(t)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("fail=%d: status = %d body = %s, want 200", tc.fail, rec.Code, rec.Body.String())
+		}
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body["other_sessions_revoked"] != tc.revoked {
+			t.Fatalf("fail=%d: body = %s, want other_sessions_revoked %v", tc.fail, rec.Body.String(), tc.revoked)
+		}
+		if f.admins.users[f.admin.ID].PasswordHash == before {
+			t.Fatalf("fail=%d: the password did not change", tc.fail)
+		}
+		if sweep.calls != 2 {
+			t.Fatalf("fail=%d: sweeps = %d, want the retry", tc.fail, sweep.calls)
+		}
+		if got := f.sessions.sessions["other"].Revoked; got != tc.revoked {
+			t.Fatalf("fail=%d: other session revoked = %v, want %v", tc.fail, got, tc.revoked)
+		}
+		rows := f.rows(audit.AdminPasswordChange)
+		if len(rows) != 1 || rows[0].Metadata["other_sessions_revoked"] != tc.revoked {
+			t.Fatalf("fail=%d: rows = %+v", tc.fail, rows)
+		}
+	}
 }
 
 // A login that verified the old password but created its session after the

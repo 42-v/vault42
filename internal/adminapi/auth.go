@@ -660,16 +660,24 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	// Whoever else held a session of this account held it on the old
 	// password. A login that verified the old hash and has not created its
 	// session yet is caught by loginSessionStands, which re-reads the hash.
-	if err := h.revokeOtherSessions(ctx, admin.ID, session); err != nil {
-		log.Printf("admin-gateway: password changed for %s but its other sessions could not be revoked: %v", admin.Username, err)
-		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
-		return
+	//
+	// The change has committed by now, so a sweep that fails is tried once
+	// more and then reported rather than answered with a 500: the caller must
+	// learn that the password did change, and that the other sessions still
+	// stand (they can be revoked from the sessions page).
+	revoked := h.revokeOtherSessions(ctx, admin.ID, session) == nil
+	if !revoked {
+		if err := h.revokeOtherSessions(ctx, admin.ID, session); err != nil {
+			log.Printf("admin-gateway: password changed for %s but its other sessions could not be revoked: %v", admin.Username, err)
+		} else {
+			revoked = true
+		}
 	}
 
 	if err := h.auditLog.Log(audit.Required(ctx), audit.AdminPasswordChange, admin.ID, "", ip, ua, "", "", map[string]interface{}{
 		"outcome":                "changed",
 		"username":               admin.Username,
-		"other_sessions_revoked": true,
+		"other_sessions_revoked": revoked,
 	}); err != nil {
 		// The change has committed and cannot be taken back here; the
 		// admin_request row RecordMutation wrote before the handler ran still
@@ -677,7 +685,7 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		log.Printf("admin-gateway: password changed for %s but the audit row was not written: %v", admin.Username, err)
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "password_changed"})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "password_changed", "other_sessions_revoked": revoked})
 }
 
 // refusePasswordChange writes the refused admin_password_change row and

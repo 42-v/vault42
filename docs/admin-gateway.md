@@ -96,7 +96,7 @@ All endpoints are prefixed with `/admin/`.
 | `POST` | `/admin/auth/login` | None (rate-limited 10/min) | -- | Login with username + password + optional TOTP. JSON body only (`415` otherwise); `Sec-Fetch-Site` other than `same-origin`/`none`, or a foreign `Origin`, is refused with `403` |
 | `POST` | `/admin/auth/logout` | Session | -- | Revoke current session (allowed before TOTP enrolment) |
 | `GET` | `/admin/status` | Session | -- | Current admin info + 2FA status |
-| `POST` | `/admin/admins/me/password` | Session (TOTP enrolled) | -- | Change your own password. Body `current_password`, `new_password` (20-char min, must differ), `totp_code` (a current, unused code). A wrong password or code is `403 invalid_credentials` and counts against the lockout budget; a locked account is refused. On success every other session of the account is revoked and an `admin_password_change` row is written |
+| `POST` | `/admin/admins/me/password` | Session (TOTP enrolled) | -- | Change your own password. Body `current_password`, `new_password` (20-char min, must differ), `totp_code` (a current, unused code). A wrong password or code is `403 invalid_credentials` and counts against the lockout budget; a locked account is refused. On success every other session of the account is revoked and an `admin_password_change` row is written. The answer is `200 {"status":"password_changed","other_sessions_revoked":true}`; if the sweep fails twice after the change has committed it is still 200, with `other_sessions_revoked: false` (in the audit row too), and the remaining sessions are revoked from the sessions page |
 
 ### TOTP (Two-Factor)
 

@@ -57,7 +57,9 @@ change the public surface without a major bump.
   uses. A wrong password or code is `403 invalid_credentials` and counts
   against the lockout budget; a locked account is refused. The change revokes
   every other session of the account, and a login that verified the old
-  password but had not created its session yet is withdrawn. Audited as
+  password but had not created its session yet is withdrawn. A sweep that
+  fails after the change has committed is retried once and then reported as
+  `200` with `other_sessions_revoked: false` rather than a 500. Audited as
   `admin_password_change`.
 
 * **Small admin-plane gaps (V42C-20, part).** Admin usernames are now
