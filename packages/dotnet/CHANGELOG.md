@@ -2,6 +2,17 @@
 
 ## 1.3.0 — 2026-12-12
 
+### Fixed -- security
+
+- **`VaultAuthService` now binds the login to the tab that started it (V42C-16).**
+  `LoginAsync` keeps 32 random bytes of state and a 32-byte PKCE verifier in
+  `sessionStorage` and sends `app_state` and the verifier's S256 `code_challenge`;
+  `HandleCallbackAsync` refuses a callback whose `state` is missing or differs (constant-time
+  compare), clears both whatever the outcome, and sends `code_verifier` on the exchange. A
+  code planted by a link the user did not start is no longer exchanged. This needs a Vault
+  server that echoes `app_state` (1.3.0 and later); an older one never returns `state`, so
+  every callback is refused.
+
 ### Changed -- read before upgrading the Vault server past 1.2.0
 
 - **Client-credentials tokens are no longer accepted by default.** The server now issues them

@@ -154,12 +154,13 @@ public class VaultBlazorOptions
     /// Default: "/auth/oauth2/authorize".
     /// </summary>
     /// <remarks>
-    /// The server redirects this straight on to the upstream IdP named by <see cref="Provider"/>.
-    /// It reads no other query parameter: <c>client_id</c>, <c>redirect_uri</c>,
-    /// <c>code_challenge</c>, <c>scope</c> and <c>state</c> are all ignored, because the server
-    /// mints its own PKCE verifier and its own HMAC-signed state and binds the flow to the
-    /// initiating browser with a <c>__Host-oauth_state</c> cookie. Client-side PKCE sent here
-    /// would prove nothing to anybody, which is why this SDK no longer generates any.
+    /// The server redirects this straight on to the upstream IdP named by <see cref="Provider"/>,
+    /// with its own PKCE verifier and HMAC-signed state for that leg. Besides <c>provider</c> it
+    /// reads the app's binding of the browser leg (V42C-16): <c>app_state</c>, echoed back as
+    /// <c>state</c> in the callback fragment, and <c>code_challenge</c> with
+    /// <c>code_challenge_method=S256</c>, which the exchange then holds to the verifier.
+    /// <see cref="VaultAuthService.LoginAsync"/> sends both. <c>client_id</c>,
+    /// <c>redirect_uri</c> and <c>scope</c> are not read.
     /// </remarks>
     public string AuthorizePath { get; set; } = "/auth/oauth2/authorize";
 

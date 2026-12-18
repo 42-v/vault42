@@ -31,13 +31,18 @@ internal sealed class TokenResponse
 /// The entire request body <c>POST /auth/oauth2/exchange</c> accepts.
 /// </summary>
 /// <remarks>
-/// The server decodes it with unknown fields disallowed, so this type must carry exactly one
-/// property. Adding a <c>grant_type</c>, <c>client_id</c>, <c>redirect_uri</c> or
-/// <c>code_verifier</c> alongside the code -- the shape a normal OAuth2 token request has -- turns
-/// every exchange into a 400 <c>invalid_request</c>.
+/// The server decodes it with unknown fields disallowed, so this type carries exactly the two
+/// fields it reads: the code, and the PKCE verifier for a flow started with a challenge
+/// (V42C-16). Adding a <c>grant_type</c>, <c>client_id</c> or <c>redirect_uri</c> -- the rest of
+/// the shape a normal OAuth2 token request has -- turns every exchange into a 400
+/// <c>invalid_request</c>.
 /// </remarks>
 internal sealed class ExchangeRequest
 {
     [JsonPropertyName("code")]
     public string Code { get; set; } = string.Empty;
+
+    [JsonPropertyName("code_verifier")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CodeVerifier { get; set; }
 }
