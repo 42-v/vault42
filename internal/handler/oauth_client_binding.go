@@ -22,7 +22,8 @@ import (
 //   - code_challenge (with code_challenge_method=S256): the S256 of a verifier
 //     the app kept. It travels the same way, is stored with the exchange code,
 //     and POST /auth/oauth2/exchange then requires code_verifier and compares
-//     its S256 in constant time.
+//     its S256 in constant time. A verifier sent for a flow without a
+//     challenge is refused too: it is the downgrade RFC 9700 4.8.2 names.
 //
 // Both are optional. A client that sends neither gets today's flow unchanged.
 
@@ -102,13 +103,27 @@ func (h *OAuthHandler) redirectToAppCallback(w http.ResponseWriter, r *http.Requ
 type oauthExchangeRecord struct {
 	OAuthExchangeData
 	CodeChallenge string `json:"code_challenge,omitempty"`
+	// UserID names the account in the audit row of a refused exchange.
+	UserID string `json:"user_id,omitempty"`
 }
 
-// verifierAnswers reports whether verifier is a well-formed RFC 7636 verifier
-// whose S256 is challenge, compared in constant time.
-func verifierAnswers(challenge, verifier string) bool {
-	if !codeVerifierRe.MatchString(verifier) {
-		return false
+// verifierRefusal is why the exchange's code_verifier does not answer the
+// flow's challenge, or "" when it does. A flow without a challenge takes no
+// verifier: one sent anyway is refused rather than ignored (RFC 9700 4.8.2),
+// because a client that sends one believes its flow is bound, and an
+// attacker's unbound code planted in its tab must not be redeemed on that
+// belief.
+func verifierRefusal(challenge, verifier string) string {
+	switch {
+	case challenge == "" && verifier == "":
+		return ""
+	case challenge == "":
+		return "verifier_without_challenge"
+	case verifier == "":
+		return "verifier_missing"
+	case !codeVerifierRe.MatchString(verifier),
+		!vaultcrypto.SecureCompare(vaultcrypto.SHA256Base64URL(verifier), challenge):
+		return "verifier_mismatch"
 	}
-	return vaultcrypto.SecureCompare(vaultcrypto.SHA256Base64URL(verifier), challenge)
+	return ""
 }

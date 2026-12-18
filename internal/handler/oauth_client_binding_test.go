@@ -2,12 +2,14 @@ package handler
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/42-v/vault42/internal/audit"
 	vaultcrypto "github.com/42-v/vault42/internal/crypto"
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/oauth2"
@@ -161,10 +163,16 @@ func TestOAuthExchange_RequiresTheVerifierWhenAChallengeWasGiven(t *testing.T) {
 		"plain":     testChallenge, // the challenge itself, as a "plain" client would send
 	} {
 		f := runCallbackForCode(t, originalBrowser)
+		rows := captureOAuthAudit(f.handler)
 		rec := exchange(t, f, `{"code":"`+f.code+`","code_verifier":"`+verifier+`"}`)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_code_verifier") {
 			t.Errorf("%s verifier: status = %d body = %s, want 400 invalid_code_verifier", name, rec.Code, rec.Body.String())
 		}
+		want := "verifier_mismatch"
+		if verifier == "" {
+			want = "verifier_missing"
+		}
+		assertRefusalRow(t, *rows, want)
 		// The code is spent by the failed attempt.
 		if rec := exchange(t, f, `{"code":"`+f.code+`","code_verifier":"`+testVerifier+`"}`); rec.Code == http.StatusOK {
 			t.Errorf("%s verifier: the code survived a failed verifier", name)
@@ -181,15 +189,68 @@ func TestOAuthExchange_RequiresTheVerifierWhenAChallengeWasGiven(t *testing.T) {
 	}
 }
 
-// Without a challenge the exchange is today's: no verifier needed, one ignored.
-func TestOAuthExchange_NoChallengeKeepsTodaysBehaviour(t *testing.T) {
-	for _, body := range []string{`{"code":"%s"}`, `{"code":"%s","code_verifier":"anything-at-all"}`} {
-		f := runCallbackForCode(t, originalBrowser)
-		req := newJSONRequest(http.MethodPost, "/auth/oauth2/exchange", strings.NewReader(strings.Replace(body, "%s", f.code, 1)))
-		rec := httptest.NewRecorder()
-		f.handler.Exchange(rec, originalBrowser.apply(req))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("body %s: status = %d %s", body, rec.Code, rec.Body.String())
+// Without a challenge the exchange needs no verifier, and refuses one: a
+// client that sends one believes its flow is bound, and an unbound code
+// planted in its tab must not be redeemed on that belief (RFC 9700 4.8.2).
+func TestOAuthExchange_NoChallengeTakesNoVerifier(t *testing.T) {
+	f := runCallbackForCode(t, originalBrowser)
+	req := newJSONRequest(http.MethodPost, "/auth/oauth2/exchange", strings.NewReader(`{"code":"`+f.code+`"}`))
+	rec := httptest.NewRecorder()
+	f.handler.Exchange(rec, originalBrowser.apply(req))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("no verifier: status = %d %s", rec.Code, rec.Body.String())
+	}
+
+	f = runCallbackForCode(t, originalBrowser)
+	rows := captureOAuthAudit(f.handler)
+	rec = exchangeWith(t, f, `{"code":"`+f.code+`","code_verifier":"`+testVerifier+`"}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_code_verifier") {
+		t.Fatalf("verifier without a challenge: status = %d %s, want 400 invalid_code_verifier", rec.Code, rec.Body.String())
+	}
+	if rec := exchangeWith(t, f, `{"code":"`+f.code+`"}`); rec.Code == http.StatusOK {
+		t.Fatal("the code survived the refused downgrade")
+	}
+	assertRefusalRow(t, *rows, "verifier_without_challenge")
+}
+
+func exchangeWith(t *testing.T, f *exchangeFingerprintFlow, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := newJSONRequest(http.MethodPost, "/auth/oauth2/exchange", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	f.handler.Exchange(rec, originalBrowser.apply(req))
+	return rec
+}
+
+// captureOAuthAudit gives the handler a synchronous audit log and returns the
+// rows it writes.
+func captureOAuthAudit(h *OAuthHandler) *[]*model.AuditEntry {
+	var rows []*model.AuditEntry
+	h.auditLog = audit.NewLogger(&mocks.MockAuditRepo{InsertFn: func(_ context.Context, e *model.AuditEntry) error {
+		cp := *e
+		rows = append(rows, &cp)
+		return nil
+	}}, 0)
+	return &rows
+}
+
+// assertRefusalRow checks the attack signal: one oauth2_exchange_refused row
+// naming the account and the reason, and no verifier anywhere in it.
+func assertRefusalRow(t *testing.T, rows []*model.AuditEntry, reason string) {
+	t.Helper()
+	var refused []*model.AuditEntry
+	for _, e := range rows {
+		if e.EventType == audit.OAuth2ExchangeRefused {
+			refused = append(refused, e)
 		}
+	}
+	if len(refused) != 1 {
+		t.Fatalf("refusal rows = %d, want 1", len(refused))
+	}
+	e := refused[0]
+	if e.Metadata["reason"] != reason || e.UserID == "" {
+		t.Fatalf("row = user %q metadata %v, want the account and reason %q", e.UserID, e.Metadata, reason)
+	}
+	if strings.Contains(fmt.Sprint(e.Metadata), testVerifier) {
+		t.Fatal("the refusal row carries the verifier")
 	}
 }

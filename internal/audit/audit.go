@@ -123,6 +123,11 @@ const (
 	OAuth2Authorize = "oauth2_authorize"
 	// OAuth2Callback records an OAuth2 callback processing result.
 	OAuth2Callback = "oauth2_callback"
+	// OAuth2ExchangeRefused records a one-time OAuth2 exchange code refused
+	// for its PKCE binding (V42C-16): a verifier missing or wrong for the
+	// challenge the flow was started with, or a verifier for a flow started
+	// without one. The code is spent either way. Never carries the verifier.
+	OAuth2ExchangeRefused = "oauth2_exchange_refused"
 	// AdminAction records an administrative CLI action.
 	AdminAction = "admin_action"
 	// DataExport records a user exporting their personal data (GDPR Articles 15/20).

@@ -269,7 +269,9 @@ func normalizedProviderEmail(raw string) string {
 // provider's profile; the earlier registrant's password, its history and its
 // verification link are gone. The caller then links the identity and signs in.
 func (h *OAuthHandler) takeOverPendingSignup(r *http.Request, providerName string, userInfo *oauth2.UserInfo, existing *model.User) (bool, error) {
-	if !userInfo.EmailVerified || existing.EmailVerified {
+	// The same trust rule a link offer has (mayOfferLink): a generic provider
+	// that may assert any address does not get to evict a registrant from it.
+	if !userInfo.EmailVerified || existing.EmailVerified || !h.mayOfferLink(providerName) {
 		return false, nil
 	}
 	taken, err := h.users.SupersedePendingRegistration(r.Context(), existing.ID,
@@ -891,6 +893,7 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			ExpiresIn:   int(h.tokenSvc.AccessTokenTTL().Seconds()),
 		},
 		CodeChallenge: oauthClientBindingFrom(r.Context()).CodeChallenge,
+		UserID:        userID,
 	})
 	// A-5: fp is part of the cache key (not just a payload field) so a wrong-
 	// fingerprint Exchange call returns the same "invalid_or_expired_code"
@@ -917,7 +920,8 @@ func (h *OAuthHandler) Exchange(w http.ResponseWriter, r *http.Request) {
 		// CodeVerifier answers the code_challenge the app sent to
 		// /auth/oauth2/authorize (V42C-16). Required when one was sent, and
 		// then its S256 must equal the challenge: 400 invalid_code_verifier
-		// otherwise, with the code spent. Ignored for a flow without one.
+		// otherwise, with the code spent. Refused the same way for a flow
+		// without one (RFC 9700 4.8.2).
 		CodeVerifier string `json:"code_verifier,omitempty"`
 	}
 	decodeErr := decodeJSON(r, &input)
@@ -947,9 +951,15 @@ func (h *OAuthHandler) Exchange(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
-	// The code was deleted by the read above, so a wrong verifier spends it:
-	// there is no second guess.
-	if record.CodeChallenge != "" && !verifierAnswers(record.CodeChallenge, input.CodeVerifier) {
+	// The code was deleted by the read above, so a refused verifier spends
+	// it: there is no second guess.
+	if reason := verifierRefusal(record.CodeChallenge, input.CodeVerifier); reason != "" {
+		if h.auditLog != nil {
+			h.auditLog.Log(r.Context(), audit.OAuth2ExchangeRefused, record.UserID, "", middleware.ClientIP(r), // #nosec G104 -- audit is best-effort, never blocks auth flow
+				r.Header.Get("User-Agent"), fp, "", map[string]interface{}{
+					"reason": reason,
+				})
+		}
 		WriteError(w, http.StatusBadRequest, "invalid_code_verifier")
 		return
 	}

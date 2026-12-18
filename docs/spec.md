@@ -381,6 +381,7 @@ The product is two binaries. `cmd/vault` serves the 62-route public API. `cmd/ad
    - Existing social account link found: use that user
    - Provider does not prove address ownership (no per-address signal, e.g. Facebook, or `email_verified:false`): a first-time sign-in is refused with a neutral `{origin}/oauth/callback#error=verification_required` redirect **before** any directory lookup -- no account created, no mail, and identical whether or not the address is registered (prevents mailbox squatting and directory enumeration)
    - Email matches existing user: link only if **both** OAuth provider confirms email verified AND existing account email is verified (prevents takeover via unverified OAuth emails)
+   - Email matches a never-verified pending signup: a provider trusted to offer a link (first-party, or generic with `ALLOWED_EMAIL_DOMAINS`) takes the row over; any other provider gets `409 email_already_registered`
    - No match: create new user (reached only for a provider that proved ownership, so the account is created verified)
 7. MFA check (same as email/password login)
 8. A one-time exchange code generated, token data cached (`oauth_code:{hash}:{fingerprint}`, 60s TTL)
@@ -390,7 +391,7 @@ The product is two binaries. `cmd/vault` serves the 62-route public API. `cmd/ad
 
 1. Client submits `code` from the callback fragment, plus `code_verifier` when the flow carried a `code_challenge`
 2. Code hashed and looked up in cache (keyed by hash + fingerprint)
-3. Atomically deleted after retrieval (single-use); a stored challenge then requires a verifier whose S256 matches it (constant time), else `400 invalid_code_verifier`
+3. Atomically deleted after retrieval (single-use); a stored challenge then requires a verifier whose S256 matches it (constant time), and a flow without one refuses any verifier (RFC 9700 4.8.2); either refusal is `400 invalid_code_verifier` with an `oauth2_exchange_refused` audit row
 4. Access + refresh tokens returned, refresh token set as cookie
 
 **Source:** `internal/handler/oauth.go`, `internal/oauth2/google.go`, `internal/oauth2/github.go`, `internal/oauth2/facebook.go`
@@ -1468,6 +1469,7 @@ The dev, embedded and honeypot profiles keep the memory fallback, reported as `c
 | `fingerprint_anomaly` | `FingerprintAnomaly` | Fingerprint mismatch on refresh |
 | `oauth2_authorize` | `OAuth2Authorize` | OAuth2 redirect initiated |
 | `oauth2_callback` | `OAuth2Callback` | OAuth2 callback processed |
+| `oauth2_exchange_refused` | `OAuth2ExchangeRefused` | OAuth2 exchange code refused for its PKCE binding (`reason`: `verifier_missing`, `verifier_mismatch`, `verifier_without_challenge`); the code is spent |
 | `admin_action` | `AdminAction` | CLI admin operation |
 | `honeypot_trigger` | `HoneypotTrigger` | Trap credential used in honeypot mode |
 | `honeypot_alert` | `HoneypotAlert` | Webhook alert dispatched in honeypot mode |

@@ -243,6 +243,9 @@ describe('useOAuth', () => {
       expect(init.method).toBe('POST')
       expect(init.credentials).toBe('include')
       expect(init.headers['X-Requested-With']).toBe('XMLHttpRequest')
+      // Exactly the code: this SDK starts its flows without a code_challenge,
+      // and the server refuses a code_verifier for such a flow (V42C-16,
+      // RFC 9700 4.8.2), so a verifier here would fail every sign-in.
       expect(JSON.parse(init.body)).toEqual({ code: 'one-time-code' })
     })
 

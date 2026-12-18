@@ -90,8 +90,11 @@ var severityByEvent = map[string]int{
 	// any authentication service; what matters about it is the rate, which is
 	// what the alert rule watches.
 	LoginFailure: SeverityNotable,
-	TwoFAVerify:  SeverityNotable,
-	AdminLogout:  SeverityNotable,
+	// A refused PKCE binding is an attack signal, but its rate is the
+	// caller's to choose, so it is buffered like LoginFailure.
+	OAuth2ExchangeRefused: SeverityNotable,
+	TwoFAVerify:           SeverityNotable,
+	AdminLogout:           SeverityNotable,
 	// The honeypot's own dispatch record. The trigger beside it is critical; the
 	// note that a webhook went out is bookkeeping.
 	HoneypotAlert: SeverityNotable,

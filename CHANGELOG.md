@@ -106,9 +106,11 @@ change the public surface without a major bump.
   an optional `code_challenge` with `code_challenge_method=S256` (`plain` is
   refused), stored with the exchange code; `POST /auth/oauth2/exchange` then
   requires the matching `code_verifier` and answers `400 invalid_code_verifier`
-  otherwise, with the code spent. Both are optional: a client that sends
-  neither gets the flow it had. The Blazor SDK sends and checks both. The Vue
-  SDK and the bundled web app do not use them yet.
+  otherwise, with the code spent; a verifier sent for a flow started without a
+  challenge is refused the same way (RFC 9700 4.8.2), and every refusal writes
+  an `oauth2_exchange_refused` audit row. Both are optional: a client that
+  sends neither gets the flow it had. The Blazor SDK sends and checks both. The
+  Vue SDK and the bundled web app do not use them yet.
 
 * **The app role could erase any account with no escrow (M-14).** `vault_app`
   and `vault_admin` hold `EXECUTE` on `auth.erase_user_identity()`, and 1.2.0's
@@ -151,8 +153,12 @@ change the public surface without a major bump.
   now yields: the row is taken over in place in one conditional statement
   (password removed, address verified, the earlier registrant's password
   history and verification link gone), the identity is linked, and a
-  `registration` audit row records it. A verified account still gets the
-  owner's link confirmation, and any other unverified row still gets the 409.
+  `registration` audit row records it. Only a provider trusted to offer a link
+  takes a row over: a first-party one, or a generic OIDC provider restricted
+  with `VAULT_OIDC_<NAME>_ALLOWED_EMAIL_DOMAINS`; an unrestricted generic
+  provider, which can assert any address, still gets the 409. A verified
+  account still gets the owner's link confirmation, and any other unverified
+  row still gets the 409.
 
 * **One escrow row blinded `cmd/recover` (L-43).** A `deleted_at` of
   `infinity` or past year 9999, insertable by either app role and deletable by

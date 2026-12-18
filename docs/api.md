@@ -2935,7 +2935,7 @@ Initiate an OAuth2 social login flow. Redirects the user to the provider's autho
 | `code_challenge` | No | PKCE for the browser leg (RFC 7636): the base64url S256 of a verifier the app keeps (43 characters). Requires `code_challenge_method=S256`. When given, `POST /auth/oauth2/exchange` requires the matching `code_verifier` |
 | `code_challenge_method` | With `code_challenge` | `S256` only; `plain` (and an absent method, which RFC 7636 reads as `plain`) is refused |
 
-Both bindings are optional (V42C-16). A client that sends neither gets the flow it always had: no `state` in the fragment and no verifier on the exchange.
+Both bindings are optional (V42C-16). A client that sends neither gets the flow it always had: no `state` in the fragment and no verifier on the exchange. Such a flow must not send a verifier either: the exchange refuses one (below).
 
 **Response:** `302 Found` redirect to the provider's authorization URL.
 
@@ -3062,7 +3062,7 @@ Exchange a one-time code from the OAuth2 callback redirect for the access token.
 }
 ```
 
-`code_verifier` is required when the flow was started with a `code_challenge`, and ignored otherwise. It is the RFC 7636 verifier (43 to 128 unreserved characters) whose base64url S256 is the challenge, compared in constant time.
+`code_verifier` is required when the flow was started with a `code_challenge`, and refused when it was not (RFC 9700 4.8.2: a client that sends one believes its flow is bound, so an unbound code planted in its tab must not be redeemed). It is the RFC 7636 verifier (43 to 128 unreserved characters) whose base64url S256 is the challenge, compared in constant time. Every refusal writes an `oauth2_exchange_refused` audit row naming the account and the reason, never the verifier.
 
 **Success response:** `200 OK`
 
@@ -3080,7 +3080,7 @@ Exchange a one-time code from the OAuth2 callback redirect for the access token.
 |--------|-------|-------------|
 | 400 | `invalid_request` | Missing or malformed request body |
 | 400 | `invalid_or_expired_code` | Code not found, expired, or already used |
-| 400 | `invalid_code_verifier` | The flow was started with a `code_challenge` and `code_verifier` is missing, malformed or does not match. The code is consumed: start the flow again |
+| 400 | `invalid_code_verifier` | The flow was started with a `code_challenge` and `code_verifier` is missing, malformed or does not match, or the flow was started without one and a `code_verifier` was sent. The code is consumed: start the flow again |
 | 500 | `internal_error` | The stored exchange payload could not be decoded. The code is already consumed at this point, so the callback must be repeated rather than the exchange retried |
 
 **curl example:**
