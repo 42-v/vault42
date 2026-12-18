@@ -346,7 +346,7 @@ BASELINE_TOTAL_STATEMENTS = 13132
 # existed when 50 was measured, so it is a like-for-like move rather than a
 # loosened bar, and the pair is named in the set with the argument that fstat
 # fails only with EBADF or EFAULT and this call site can produce neither.
-# Lowered from 52 to 51 by covering internal/crypto/jwt.go:169, the modulus
+# Lowered from 52 to 51 by covering internal/crypto/jwt.go:182, the modulus
 # fallback in KIDFromPublicKey. Its exclusion argued that reaching it "would need
 # the standard library to stop understanding RSA public keys", and that is not
 # so: x509.MarshalPKIXPublicKey understands *rsa.PublicKey perfectly well and

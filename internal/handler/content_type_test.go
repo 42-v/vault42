@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,9 @@ import (
 
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	vaultcrypto "github.com/42-v/vault42/internal/crypto"
+	"github.com/42-v/vault42/internal/middleware"
+	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/tests/mocks"
 )
 
@@ -114,19 +118,50 @@ func TestRefusedMediaTypeAnswers415(t *testing.T) {
 // second-factor route and a WebAuthn finish route (whose body go-webauthn
 // parses, not decodeJSON).
 func TestJSONRoutesAnswer415WithoutTheLabel(t *testing.T) {
+	liveUser := &mocks.MockUserRepo{GetByIDFn: func(_ context.Context, id string) (*model.User, error) {
+		return &model.User{ID: id}, nil
+	}}
+	ownDevice := &mocks.MockDeviceRepo{GetByIDFn: func(_ context.Context, id string) (*model.Device, error) {
+		return &model.Device{ID: id, UserID: "user-123"}, nil
+	}}
+	asClient := func(req *http.Request) *http.Request {
+		claims := &vaultcrypto.VaultClaims{TokenType: vaultcrypto.TokenTypeClient, ClientID: "svc"}
+		return req.WithContext(context.WithValue(req.Context(), middleware.ClaimsKey, claims))
+	}
 	for _, tc := range []struct {
 		name string
 		h    http.HandlerFunc
+		prep func(*http.Request) *http.Request
 	}{
-		{"POST /auth/login", (&AuthHandler{}).Login},
-		{"POST /auth/password/reset", (&PasswordHandler{}).ResetRequest},
-		{"POST /auth/2fa/webauthn/register/finish", newWebAuthnHandler(&webauthn.WebAuthn{}, nil, &mocks.MockUserRepo{}, &mocks.MockCache{}).RegisterFinish},
-		{"POST /auth/2fa/webauthn/verify/finish", newWebAuthnHandler(&webauthn.WebAuthn{}, nil, &mocks.MockUserRepo{}, &mocks.MockCache{}).VerifyFinish},
+		{"POST /auth/login", (&AuthHandler{}).Login, nil},
+		{"POST /auth/password/reset", (&PasswordHandler{}).ResetRequest, nil},
+		{"POST /auth/2fa/webauthn/register/finish", newWebAuthnHandler(&webauthn.WebAuthn{}, nil, &mocks.MockUserRepo{}, &mocks.MockCache{}).RegisterFinish, nil},
+		{"POST /auth/2fa/webauthn/verify/finish", newWebAuthnHandler(&webauthn.WebAuthn{}, nil, &mocks.MockUserRepo{}, &mocks.MockCache{}).VerifyFinish, nil},
+		// Every other caller of refusedMediaType, each driven to its decode.
+		{"POST /auth/2fa/totp/verify", (&TOTPHandler{}).Verify, nil},
+		{"POST /auth/2fa/email-otp/verify", (&EmailOTPHandler{}).Verify, nil},
+		{"POST /auth/2fa/backup-code/verify", (&BackupCodeHandler{}).Verify, nil},
+		{"POST /auth/confirm", (&AuthHandler{}).ConfirmPassword, nil},
+		{"POST /user/password", (&PasswordHandler{}).ChangePassword, nil},
+		{"DELETE /user/account", (&AccountHandler{}).Delete, nil},
+		{"PUT /user/identity", (&IdentityHandler{}).Put, nil},
+		{"PUT /user/profile", (&UserHandler{users: liveUser}).UpdateProfile, nil},
+		{"PATCH /user/devices/{id}", (&UserHandler{devices: ownDevice}).RenameDevice, func(req *http.Request) *http.Request {
+			req.SetPathValue("id", "device-1")
+			return setAuthContext(req, "user-123")
+		}},
+		{"POST /auth/oauth2/exchange", (&OAuthHandler{}).Exchange, nil},
+		{"POST /mint", (&MintHandler{}).Mint, asClient},
+		{"POST /kms/unwrap", (&KMSHandler{}).Unwrap, asClient},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"email":"a@b.test","password":"pw"}`))
 			req.Header.Set("Content-Type", "text/plain")
-			req = setAuthContext(req, "user-123")
+			if tc.prep != nil {
+				req = tc.prep(req)
+			} else {
+				req = setAuthContext(req, "user-123")
+			}
 			rec := httptest.NewRecorder()
 			tc.h(rec, req)
 			if rec.Code != http.StatusUnsupportedMediaType {

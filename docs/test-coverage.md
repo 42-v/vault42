@@ -1,6 +1,6 @@
 # Test Coverage Report
 
-Generated: 2026-12-12 | Tests: 5483 | Total: 99.66% statement coverage
+Generated: 2026-12-18 | Tests: 5557 | Total: 99.67% statement coverage
 
 Measured across the full suite (unit + attack + fuzz + integration +
 compliance) against `./internal/...`. Regenerate with `scripts/coverage.sh`.
@@ -35,18 +35,18 @@ compliance) against `./internal/...`. Regenerate with `scripts/coverage.sh`.
 | `internal/audit` | 100.00% |
 | `internal/alert` | 100.00% |
 | `internal/repository/postgres` | 99.93% |
-| `internal/adminapi` | 99.86% |
+| `internal/adminapi` | 99.88% |
 | `internal/oauth2` | 99.75% |
-| `internal/handler` | 99.73% |
+| `internal/handler` | 99.75% |
 | `cmd/admin-gateway` | 99.73% |
 | `cmd/bridge` | 99.70% |
 | `internal/email` | 99.64% |
 | `internal/keystore` | 99.63% |
-| `internal/jwt` | 99.36% |
 | `internal/service` | 99.36% |
+| `internal/jwt` | 99.36% |
 | `cmd/recover` | 98.56% |
 | `cmd/vault` | 98.55% |
-| `internal/crypto` | 98.39% |
+| `internal/crypto` | 98.41% |
 | `internal/firstboot` | 96.88% |
 
 ## Uncovered Functions

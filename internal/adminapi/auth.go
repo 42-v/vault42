@@ -638,13 +638,11 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	h.refundAttempt(ctx, admin)
 
+	// HashPassword's one error is a full Argon2 semaphore (ErrArgon2Overloaded,
+	// internal/crypto/argon2.go:294-295): the salt read cannot fail.
 	newHash, err := vaultcrypto.HashPassword(req.NewPassword, h.pepper)
-	if errors.Is(err, vaultcrypto.ErrArgon2Overloaded) {
-		httputil.WriteError(w, http.StatusServiceUnavailable, "server_busy")
-		return
-	}
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+		httputil.WriteError(w, http.StatusServiceUnavailable, "server_busy")
 		return
 	}
 
