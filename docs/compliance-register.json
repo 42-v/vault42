@@ -2126,7 +2126,7 @@
       "tests": [
         "TestOWASP_A02_2025_ProductionProfileRefusesInsecureDefaults"
       ],
-      "notes": "No default account exists. EnsureFirstAdmin (internal/adminapi/auth.go:457) creates the first-boot super admin with a 32-byte CSPRNG password (:497), delivered through firstboot.Deliver rather than the process log, and the dev seed file is loaded only when VAULT_SEED_FILE names it explicitly."
+      "notes": "No default account exists. EnsureFirstAdmin (internal/adminapi/auth.go:465) creates the first-boot super admin with a 32-byte CSPRNG password (:505), delivered through firstboot.Deliver rather than the process log, and the dev seed file is loaded only when VAULT_SEED_FILE names it explicitly."
     },
     {
       "standard": "OWASP ASVS",
@@ -2274,7 +2274,7 @@
         "TestNIST_PasswordResetSingleUse",
         "TestASVS_V2_5_6_ResetTokenSingleUse"
       ],
-      "notes": "System-generated credentials are CSPRNG-derived, single-use and short-lived; the first-boot admin password is 32 bytes from vaultcrypto.RandomBytes (internal/adminapi/auth.go:497)."
+      "notes": "System-generated credentials are CSPRNG-derived, single-use and short-lived; the first-boot admin password is 32 bytes from vaultcrypto.RandomBytes (internal/adminapi/auth.go:505)."
     },
     {
       "standard": "OWASP ASVS",
