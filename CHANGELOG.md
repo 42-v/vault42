@@ -193,7 +193,9 @@ before the upgrade. See `docs/UPGRADING.md`.
 
 * **vite 8.4.2.** The nightly security scan had failed since 2026-12-17 on
   CVE-2026-140097 (critical) in vite 8.3.5, the build tool of the web app and
-  the Vue SDK. vite is not in the image or in the published package.
+  the Vue SDK. vite is not in the image or in the published package. The same
+  job scans the Helm chart again: it had skipped it since the chart began to
+  require `trustedProxies`.
 * The Go module, npm, GitHub Actions and base image updates that were queued.
   The npm versions are the newest that were at least 12 days old.
 * Not taken: StyleCop.Analyzers 1.3.180, whose new rules the code base does not

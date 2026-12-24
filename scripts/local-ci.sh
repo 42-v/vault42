@@ -276,6 +276,7 @@ gate "Trivy source" trivy bash -c '
   trap "rm -rf $tmp" EXIT
   git archive HEAD | tar -x -C "$tmp" || exit 1
   TRIVY_FILE_PATTERNS=dockerfile:Dockerfile.goreleaser.admin-gateway,dockerfile:Dockerfile.goreleaser.bridge \
+  TRIVY_HELM_SET=trustedProxies=none \
   trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL \
     --ignorefile .trivyignore.yaml --exit-code 1 --quiet "$tmp"'
 
