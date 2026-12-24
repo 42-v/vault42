@@ -25,6 +25,11 @@ func NewRevocationFeedRepo(db *DB) *RevocationFeedRepo {
 // An erasure does not write sessions_valid_after, so deleted_at stands in for
 // it, rounded up to the next whole second as 048's trigger rounds. All times
 // are the database's clock.
+//
+// An account that is refused whatever its token's iat (revocation.Admits) gets
+// the end of the current second instead, so the instant moves with every poll.
+// The stamp alone let through a token signed just after it: by a login that was
+// in flight, or by a server whose clock runs ahead of the database's.
 func (r *RevocationFeedRepo) ListRevoked(ctx context.Context, window time.Duration, after string, limit int) (*model.RevocationPage, error) {
 	page := &model.RevocationPage{}
 	if err := r.db.Pool.QueryRow(ctx,
@@ -34,7 +39,9 @@ func (r *RevocationFeedRepo) ListRevoked(ctx context.Context, window time.Durati
 	}
 
 	rows, err := r.db.Pool.Query(ctx, `
-		SELECT id, GREATEST(sessions_valid_after, date_trunc('second', deleted_at) + interval '1 second')
+		SELECT id, GREATEST(sessions_valid_after, date_trunc('second', deleted_at) + interval '1 second',
+		                    CASE WHEN deleted OR banned OR disabled OR locked_until > now()
+		                         THEN date_trunc('second', now()) + interval '1 second' END)
 		  FROM auth.users
 		 WHERE (sessions_valid_after > now() - make_interval(secs => $1)
 		        OR deleted_at > now() - make_interval(secs => $1))

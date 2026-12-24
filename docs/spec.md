@@ -985,7 +985,9 @@ can refuse them without a call to vault42 per request. `api.md` is authoritative
   scope `revocations:read` whose client is still active.
 - **What it reads.** The instants vault42's own account gate reads: `auth.users.sessions_valid_after`
   (migration 048) and `auth.global_session_epoch` (051), plus `deleted_at` for an erased account,
-  whose erasure writes no stamp. A token counts when its `iat` is not earlier than the instant.
+  whose erasure writes no stamp. A token counts when its `iat` is not earlier than the instant. While
+  an account is locked, banned, disabled or erased the instant is the end of the current second, so
+  it moves with every poll: such an account has no token that counts.
 - **The window** is `VAULT_ACCESS_TOKEN_TTL` plus a minute. A token issued before that has expired.
   After lowering the lifetime, tokens issued under the longer one are not covered until they expire.
 - **Paging** is by account id, 1000 to a page. There is no "since" parameter: a revocation commits
