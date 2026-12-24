@@ -53,6 +53,7 @@ func (f *fakeAdminUsers) List(context.Context) ([]*model.AdminUser, error) { ret
 func (f *fakeAdminUsers) Count(context.Context) (int, error)                         { return len(f.byID), nil }
 func (f *fakeAdminUsers) Update(context.Context, *model.AdminUser) error             { return nil }
 func (f *fakeAdminUsers) SetPendingTOTPSecret(context.Context, string, string) error { return nil }
+func (f *fakeAdminUsers) EnrollTOTP(context.Context, string, string) error           { return nil }
 func (f *fakeAdminUsers) UpdatePassword(context.Context, string, string, string) error {
 	return nil
 }

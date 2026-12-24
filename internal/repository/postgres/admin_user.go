@@ -137,6 +137,26 @@ func (r *AdminUserRepo) SetPendingTOTPSecret(ctx context.Context, id, secretEnc 
 	return nil
 }
 
+// EnrollTOTP completes the enrolment SetPendingTOTPSecret began.
+//
+// The secret is part of the condition, so the code that was checked and the
+// secret that becomes the second factor are the same one. TOTPVerify used to
+// write its copy of the row back through Update: a verify held open while the
+// owner enrolled put the intruder's secret over the owner's.
+func (r *AdminUserRepo) EnrollTOTP(ctx context.Context, id, secretEnc string) error {
+	tag, err := r.db.Pool.Exec(ctx, `
+		UPDATE auth.admin_users
+		SET totp_verified = TRUE, updated_at = NOW()
+		WHERE id = $1 AND totp_verified = FALSE AND totp_secret_enc = $2`, id, secretEnc)
+	if err != nil {
+		return fmt.Errorf("enroll admin totp: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return repository.ErrTOTPAlreadyVerified
+	}
+	return nil
+}
+
 // UpdatePassword is the write behind POST /admin/admins/me/password (V42C-7).
 // The old hash is part of the condition, so of two changes that verified the
 // same current password only the first commits; the second finds a different

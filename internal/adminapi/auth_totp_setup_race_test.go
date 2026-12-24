@@ -3,8 +3,10 @@ package adminapi
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,5 +87,93 @@ func TestTOTPSetup_InFlightSetupCannotUndoAnEnrolment(t *testing.T) {
 	h.Login(rec, jsonReq(http.MethodPost, "/admin/auth/login", `{"username":"root","password":"`+pw+`"}`))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("password-only login after enrolment = %d, want 401", rec.Code)
+	}
+}
+
+// ownerEnrolsFirst is a request body that lets the owner's enrolment commit
+// while the request it belongs to is already past SessionAuth. A caller can
+// hold that window open by sending the headers and keeping the body back.
+type ownerEnrolsFirst struct {
+	enrol func()
+	body  io.Reader
+}
+
+func (b *ownerEnrolsFirst) Read(p []byte) (int, error) {
+	if b.enrol != nil {
+		b.enrol()
+		b.enrol = nil
+	}
+	return b.body.Read(p)
+}
+
+// The other half of V42C-9: the verify step wrote the whole row back from the
+// copy SessionAuth had read, so an intruder's verify that was in flight when the
+// owner enrolled put the intruder's secret over the owner's.
+func TestTOTPVerify_InFlightVerifyCannotReplaceAnEnrolment(t *testing.T) {
+	const pw = "the-real-admin-password-0003"
+	repo := newFakeAdminRepo()
+	row := seedAdmin(t, repo, "root", pw)
+	row.Role = string(rbac.RoleSuperAdmin)
+	sessions := newFakeSessionRepo()
+	h := NewAuthHandler(repo, sessions, testAuditLog(), make([]byte, 32), "", time.Hour, 5, 30*time.Minute)
+	guard := SessionAuth(sessions, repo, nil, nil)
+
+	field := func(rec *httptest.ResponseRecorder, key string) string {
+		t.Helper()
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("status %d body %q: %v", rec.Code, rec.Body.String(), err)
+		}
+		return out[key].(string)
+	}
+	login := func() string {
+		rec := httptest.NewRecorder()
+		h.Login(rec, jsonReq(http.MethodPost, "/admin/auth/login", `{"username":"root","password":"`+pw+`"}`))
+		return field(rec, "token")
+	}
+	call := func(token, path string, body io.Reader, fn http.HandlerFunc) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, body)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		guard(fn).ServeHTTP(rec, req)
+		return rec
+	}
+	codeBody := func(secret string, at time.Time) io.Reader {
+		code, err := vaultcrypto.GenerateTOTPCode(secret, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.NewReader(`{"code":"` + code + `"}`)
+	}
+
+	ownerTok, intruderTok := login(), login()
+	intruderSecret := field(call(intruderTok, "/admin/admins/me/totp/setup", nil, h.TOTPSetup), "secret")
+
+	var ownerSecretEnc string
+	// The next time step, which the one-step window accepts and the owner's
+	// code has not used up.
+	now := time.Now()
+	rec := call(intruderTok, "/admin/admins/me/totp/verify", &ownerEnrolsFirst{
+		enrol: func() {
+			ownerSecret := field(call(ownerTok, "/admin/admins/me/totp/setup", nil, h.TOTPSetup), "secret")
+			ownerSecretEnc = repo.users[row.ID].TOTPSecretEnc
+			if rec := call(ownerTok, "/admin/admins/me/totp/verify", codeBody(ownerSecret, now), h.TOTPVerify); rec.Code != http.StatusOK {
+				t.Fatalf("owner verify = %d %s", rec.Code, rec.Body.String())
+			}
+		},
+		body: codeBody(intruderSecret, now.Add(30*time.Second)),
+	}, h.TOTPVerify)
+
+	if rec.Code != http.StatusConflict {
+		t.Errorf("in-flight verify after the owner enrolled = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	if got := repo.users[row.ID]; !got.TOTPVerified || got.TOTPSecretEnc != ownerSecretEnc {
+		t.Fatalf("the intruder's authenticator replaced the owner's: totp_verified=%v, secret replaced=%v",
+			got.TOTPVerified, got.TOTPSecretEnc != ownerSecretEnc)
+	}
+	session, _ := sessions.GetByTokenHash(context.Background(), hashSessionToken(ownerTok))
+	if session == nil || session.Revoked {
+		t.Error("the refused verify ended the owner's session")
 	}
 }

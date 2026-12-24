@@ -227,8 +227,8 @@ var ErrSocialUnlinkFailed = errors.New("federated links could not be removed")
 // own replay check read the counter before that request committed.
 var ErrTOTPCounterNotAdvanced = errors.New("totp counter already at or past this time step")
 
-// ErrTOTPAlreadyVerified is returned by SetPendingTOTPSecret when the account
-// has enrolled its second factor since the caller read it. A setup request that
+// ErrTOTPAlreadyVerified is returned by SetPendingTOTPSecret and EnrollTOTP when
+// the account has enrolled its second factor since the caller read it. A setup request that
 // was already past its session check when the owner's enrolment committed
 // would otherwise replace the enrolled secret and clear totp_verified, which
 // opens password-only login again.
@@ -805,6 +805,10 @@ type AdminUserRepository interface {
 	// has not enrolled yet, and touches nothing else. It returns
 	// ErrTOTPAlreadyVerified when the account is enrolled (or absent).
 	SetPendingTOTPSecret(ctx context.Context, id, secretEnc string) error
+	// EnrollTOTP marks the pending secret as the account's second factor while
+	// it is still secretEnc and the account is not enrolled, and touches
+	// nothing else. It returns ErrTOTPAlreadyVerified otherwise.
+	EnrollTOTP(ctx context.Context, id, secretEnc string) error
 	// UpdatePassword replaces the password hash of an admin whose stored hash is
 	// still currentHash, and returns ErrAdminPasswordStale when it is not.
 	UpdatePassword(ctx context.Context, id, currentHash, newHash string) error

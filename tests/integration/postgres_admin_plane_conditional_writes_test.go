@@ -29,11 +29,16 @@ func TestPostgresAdminUserRepo_SetPendingTOTPSecretRefusesAnEnrolledAccount(t *t
 		t.Fatalf("SetPendingTOTPSecret on an unenrolled account: %v", err)
 	}
 
+	// A verify whose secret has been replaced since does not enroll it.
+	if err := repo.EnrollTOTP(ctx, admin.ID, "replaced-secret"); !errors.Is(err, repository.ErrTOTPAlreadyVerified) {
+		t.Fatalf("EnrollTOTP for another secret = %v, want ErrTOTPAlreadyVerified", err)
+	}
 	// The owner's enrolment commits.
-	got, _ := repo.GetByID(ctx, admin.ID)
-	got.TOTPVerified = true
-	if err := repo.Update(ctx, got); err != nil {
-		t.Fatalf("Update: %v", err)
+	if err := repo.EnrollTOTP(ctx, admin.ID, "pending-secret"); err != nil {
+		t.Fatalf("EnrollTOTP: %v", err)
+	}
+	if err := repo.EnrollTOTP(ctx, admin.ID, "pending-secret"); !errors.Is(err, repository.ErrTOTPAlreadyVerified) {
+		t.Fatalf("EnrollTOTP on an enrolled account = %v, want ErrTOTPAlreadyVerified", err)
 	}
 
 	// A setup that read the row before that commit now writes.

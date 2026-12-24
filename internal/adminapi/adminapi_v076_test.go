@@ -131,6 +131,22 @@ func (m *fakeAdminRepo) SetPendingTOTPSecret(_ context.Context, id, secretEnc st
 	return nil
 }
 
+// EnrollTOTP keeps the production statement's condition: the pending secret is
+// the one named, and the account is not enrolled.
+func (m *fakeAdminRepo) EnrollTOTP(_ context.Context, id, secretEnc string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.errUpdate != nil {
+		return m.errUpdate
+	}
+	u, ok := m.users[id]
+	if !ok || u.TOTPVerified || u.TOTPSecretEnc != secretEnc {
+		return repository.ErrTOTPAlreadyVerified
+	}
+	u.TOTPVerified = true
+	return nil
+}
+
 // UpdatePassword mirrors the repository's compare-and-set on the old hash.
 func (m *fakeAdminRepo) UpdatePassword(_ context.Context, id, currentHash, newHash string) error {
 	m.mu.Lock()

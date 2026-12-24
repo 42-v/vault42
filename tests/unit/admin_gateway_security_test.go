@@ -121,6 +121,21 @@ func (m *mockAdminUserRepo) SetPendingTOTPSecret(_ context.Context, id, secretEn
 	return nil
 }
 
+func (m *mockAdminUserRepo) EnrollTOTP(_ context.Context, id, secretEnc string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// An absent row is accepted, as SetPendingTOTPSecret above accepts it.
+	u, ok := m.users[id]
+	if !ok {
+		return nil
+	}
+	if u.TOTPVerified || u.TOTPSecretEnc != secretEnc {
+		return repository.ErrTOTPAlreadyVerified
+	}
+	u.TOTPVerified = true
+	return nil
+}
+
 func (m *mockAdminUserRepo) IncrementFailedLogin(_ context.Context, id string) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

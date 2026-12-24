@@ -388,11 +388,19 @@ func (h *AuthHandler) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	admin.TOTPVerified = true
-	if err := h.admins.Update(r.Context(), admin); err != nil {
+	// Only for the secret this code was checked against, and only while the
+	// account is still unenrolled, decided by the statement for the reason
+	// TOTPSetup gives: this row was read before the body, and the caller
+	// chooses when the body arrives.
+	if err := h.admins.EnrollTOTP(r.Context(), admin.ID, admin.TOTPSecretEnc); err != nil {
+		if errors.Is(err, repository.ErrTOTPAlreadyVerified) {
+			httputil.WriteError(w, http.StatusConflict, "totp_already_verified")
+			return
+		}
 		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
+	admin.TOTPVerified = true
 
 	// Every other session of this account predates the second factor: it was
 	// opened with the password alone. SessionAuth reads totp_verified off the
