@@ -29,7 +29,8 @@
   gateway request stored up to 1 MiB of caller-chosen path per audit row, without
   a limit; it is cut to 256 bytes and capped at 60 rows a minute per source
   (V42C-4). A revoked admin named in `VAULT_SEED_FILE` came back at the next
-  restart with the seed password (V42C-6). The login refuses cross-site posts
+  restart with the seed password (V42C-6); its marker rows are written by the
+  admin plane only (migration 054). The login refuses cross-site posts
   (V42C-8). A TOTP setup in flight could undo the owner's enrollment (V42C-9). A
   locked account answered without the Argon2 work, which told it apart from an
   unknown one (V42C-10). Rotating a client secret could undo a revoke that landed

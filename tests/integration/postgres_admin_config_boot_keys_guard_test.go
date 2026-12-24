@@ -1,6 +1,6 @@
 package integration_test
 
-// Migration 050, under the roles the services connect as.
+// Migrations 050 and 054, under the roles the services connect as.
 //
 // 001 grants vault_app INSERT and UPDATE on the whole of auth.admin_config,
 // because the main binary writes admin_token_hash and claims the cross-plane
@@ -86,6 +86,29 @@ func TestTheApplicationRoleCannotRewriteTheBootKeysOfAdminConfig(t *testing.T) {
 		}
 		if got, _ := gateway.Get(ctx, marker); got != "2026-02-02T00:00:00Z" {
 			t.Fatalf("%s = %q after the refused write", marker, got)
+		}
+	})
+
+	// Migration 054. A marker that vault_app could blank or rename away brought a
+	// revoked seeded admin back at the next gateway restart (V42C-6).
+	t.Run("the application role can neither plant nor rewrite a seeded-admin marker", func(t *testing.T) {
+		const seeded = "seed_admin_created:0f1e2d"
+		if err := app.Set(ctx, seeded, "2026-01-01T00:00:00Z"); !refusedWith(err, "boot key denied") {
+			t.Fatalf("vault_app planted %s: err = %v", seeded, err)
+		}
+		got, err := gateway.ClaimIfAbsent(ctx, seeded, "2026-02-02T00:00:00Z")
+		if err != nil || got != "2026-02-02T00:00:00Z" {
+			t.Fatalf("vault_admin can no longer claim %s: got %q, err %v", seeded, got, err)
+		}
+		if err := app.Set(ctx, seeded, ""); !refusedWith(err, "boot key denied") {
+			t.Fatalf("vault_app blanked %s: err = %v", seeded, err)
+		}
+		if _, err := appPool.Exec(ctx,
+			`UPDATE auth.admin_config SET key = 'renamed-seed' WHERE key = $1`, seeded); !refusedWith(err, "boot key denied") {
+			t.Fatalf("vault_app renamed %s away: err = %v", seeded, err)
+		}
+		if got, _ := gateway.Get(ctx, seeded); got != "2026-02-02T00:00:00Z" {
+			t.Fatalf("%s = %q after the refused writes", seeded, got)
 		}
 	})
 
