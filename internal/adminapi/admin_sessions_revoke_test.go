@@ -143,6 +143,51 @@ func TestRevokeAdminSessions_AFailedSweepIsReportedAndAudited(t *testing.T) {
 	}
 }
 
+// anySpellingRepo reads an id the way PostgreSQL reads a UUID: case does not
+// matter, and the row that comes back carries the canonical form.
+type anySpellingRepo struct{ *fakeAdminRepo }
+
+func (r anySpellingRepo) GetByID(ctx context.Context, id string) (*model.AdminUser, error) {
+	return r.fakeAdminRepo.GetByID(ctx, strings.ToLower(id))
+}
+
+func (r anySpellingRepo) Revoke(ctx context.Context, id string) error {
+	return r.fakeAdminRepo.Revoke(ctx, strings.ToLower(id))
+}
+
+// Both routes compared the caller's id with the path as it was typed. Your own
+// id in upper case was somebody else's: it ended the session in use, and it
+// deleted the account that cannot_revoke_self protects.
+func TestYourOwnAccountIsRecognizedInAnySpellingOfItsID(t *testing.T) {
+	const self = "aaaaaaaa-0000-4000-8000-00000000000a"
+	h, admins, sessions, _ := adminSessionsFixture(t)
+	admins.users[self] = &model.AdminUser{ID: self, Username: "root"}
+	h.admins = anySpellingRepo{admins}
+	current := &model.AdminSession{ID: "root-current", AdminID: self, ExpiresAt: time.Now().Add(time.Hour)}
+	sessions.sessions["root-current"] = current
+
+	call := func(fn http.HandlerFunc) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/admin/admins/x/revoke", nil)
+		r = r.WithContext(WithSession(WithAdmin(r.Context(), admins.users[self]), current))
+		r.SetPathValue("id", strings.ToUpper(self))
+		rec := httptest.NewRecorder()
+		fn(rec, r)
+		return rec
+	}
+	if rec := call(h.RevokeAdminSessions); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"current_session_kept":true`) {
+		t.Errorf("sessions/revoke on yourself = %d %s", rec.Code, rec.Body.String())
+	}
+	if sessions.sessions["root-current"].Revoked {
+		t.Error("the session making the request was ended")
+	}
+	if rec := call(h.RevokeAdmin); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "cannot_revoke_self") {
+		t.Errorf("revoke on yourself = %d %s, want cannot_revoke_self", rec.Code, rec.Body.String())
+	}
+	if admins.users[self] == nil {
+		t.Error("the caller deleted their own account")
+	}
+}
+
 func assertAdminSessionsRow(t *testing.T, collected *adminapiCollectedAudit, outcome string) {
 	t.Helper()
 	for _, e := range collected.snapshot() {

@@ -1502,6 +1502,10 @@ func (h *Handler) RevokeAdminSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// From here on the row's own id: the path may spell the same UUID in upper
+	// case, and that one is not equal to the caller's.
+	id = target.ID
+
 	actor := GetAdmin(r.Context())
 	keptCurrent := actor.ID == id
 	if keptCurrent {
@@ -1560,6 +1564,12 @@ func (h *Handler) RevokeAdmin(w http.ResponseWriter, r *http.Request) {
 	// revoke proceeds with the field absent rather than refusing.
 	var revokedCreatedBy string
 	if target, err := h.admins.GetByID(r.Context(), id); err == nil && target != nil {
+		// Again on the row's own id: PostgreSQL reads a UUID in any case, so
+		// the path can name the caller without being equal to actor.ID.
+		if target.ID == actor.ID {
+			httputil.WriteError(w, http.StatusBadRequest, "cannot_revoke_self")
+			return
+		}
 		revokedCreatedBy = target.CreatedBy
 	}
 
