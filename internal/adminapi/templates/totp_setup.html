@@ -7,7 +7,7 @@
         <p>Click below to generate your TOTP secret.</p>
         <button class="btn btn-primary" data-action="generate-totp">Generate Secret</button>
     </div>
-    <div id="totpStep2" style="display:none">
+    <div id="totpStep2" class="start-hidden">
         <p>Add this secret to your authenticator app:</p>
         <div class="totp-secret-box">
             <code id="totpSecret"></code>
@@ -17,15 +17,15 @@
         <div class="totp-secret-box">
             <code id="totpUri" class="totp-uri"></code>
         </div>
-        <div class="form-group" style="margin-top:1.5rem">
+        <div class="form-group totp-verify">
             <label for="totpVerifyCode">Enter the 6-digit code from your app to verify:</label>
             <div class="toolbar">
-                <input type="text" id="totpVerifyCode" pattern="[0-9]{6}" maxlength="6" inputmode="numeric" placeholder="000000" class="search-input" style="max-width:160px">
+                <input type="text" id="totpVerifyCode" pattern="[0-9]{6}" maxlength="6" inputmode="numeric" placeholder="000000" class="search-input totp-code">
                 <button class="btn btn-primary" data-action="verify-totp">Verify</button>
             </div>
         </div>
     </div>
-    <div id="totpStep3" style="display:none">
+    <div id="totpStep3" class="start-hidden">
         <p class="text-success">Two-factor authentication has been configured successfully.</p>
         <a href="/admin/" class="btn btn-primary">Continue to Dashboard</a>
     </div>

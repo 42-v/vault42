@@ -746,3 +746,22 @@ input.input-error {
         margin-left: 0;
     }
 }
+
+/* The CSP drops style attributes, so the templates use these classes.
+   .start-hidden stays last: admin.js shows an element with an inline display,
+   and the rule has to win over the element's own class until then. */
+.user-actions {
+    margin-top: 1rem;
+}
+
+.totp-verify {
+    margin-top: 1.5rem;
+}
+
+.totp-code {
+    max-width: 160px;
+}
+
+.start-hidden {
+    display: none;
+}
