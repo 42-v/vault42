@@ -26,22 +26,52 @@ executed, it says so.
 
 ---
 
-## 1.3.0 to the next release
+## 1.3.0 to 1.4.0
 
-No migration and no configuration change. Two things an operator can see:
+Read the first three items before the upgrade: a script, a .NET app or a seed file may need a
+change.
 
-1. **Signup verification links minted by 1.3.0 stop verifying.** A link now
+1. **JSON bodies must be labeled (breaking for some clients).** Every route that reads a JSON
+   body (the user plane's, the two WebAuthn finish routes, and `POST /admin/auth/login`)
+   answers `415 unsupported_media_type` unless the request carries
+   `Content-Type: application/json` (parameters such as `; charset=utf-8` are fine). A body
+   with no Content-Type used to be read. `curl -d '{...}'` without
+   `-H 'Content-Type: application/json'` sends a form type and is refused. The SPA,
+   `@vault42/vue`, Vault42.Blazor and the admin dashboard already send the header.
+   `POST /client/token` stays a form post, and blob and service-document uploads are unchanged.
+2. **Vault42.Blazor sends the token to fewer hosts (breaking for some apps).** The handler
+   attaches it only to the Authority's origin and to those in `ApiOrigins`. List every other API
+   the app calls through it. The Authority must be https, except on a loopback host. The new
+   package also needs a server on 1.4.0: it refuses a callback without the `state` an older
+   server never returns. Upgrade the server first.
+3. **Remove revoked admins from `VAULT_SEED_FILE` first.** From this release on a revoked seeded
+   admin stays revoked, but one revoked before the upgrade has no marker yet and comes back once.
+4. **Signup verification links minted by 1.3.0 stop verifying.** A link now
    carries an HMAC-SHA-256 of the account's stored password hash, keyed with
    `HMAC_SECRET_FILE`, instead of an unkeyed SHA-256 of it. A 1.3.0 link answers
    `400 invalid_or_expired_token` and changes nothing (it fails closed). Links
    live at most 24 hours; a user holding one registers the address again, which
    mails a new link. Rotating `HMAC_SECRET_FILE` has the same effect on
    outstanding links, as it already had through the cache seal.
-2. **The startup line `Configuration loaded:` changed shape.** Secrets read
+5. **The startup line `Configuration loaded:` changed shape.** Secrets read
    `set` or `<not set>` instead of `<redacted>`, and a new `password_min_length=`
    field reports the minimum against its profile floor (`15 (the floor)`,
    `above 15`), not as the number configured. A log alert matching the old text
    needs updating.
+6. **A never-verified password signup yields to a verified provider.** The owner's first
+   federated sign-in with that address takes the pending row over (password removed, address
+   verified) and signs in, where it used to get `409 email_already_registered`.
+7. **Codes and links in flight.** An e-mail login code mailed before the upgrade, and a pending
+   provider-link confirmation, read as absent afterwards. Ask for a new one.
+
+**Schema.** v1.3.0 shipped 51 migrations; this release ships 52, so an upgrade applies 1: 053.
+
+053 (V42C-12) revokes `EXECUTE` from `PUBLIC` on 026's two `SECURITY DEFINER` trigger functions,
+`auth.record_signing_key_tombstone()` and `auth.deny_tombstoned_signing_kid_insert()`. Neither
+app role can call them or attach them to a table of its own any more, which is how a role holder
+could write a signing-key tombstone for any kid. The triggers on `auth.signing_keys` fire as
+before, so rotation, import and the reaper are unchanged. No row changes. A tombstone written
+that way before the upgrade looks like any other; the migration role can delete one.
 
 ---
 
@@ -78,8 +108,8 @@ requires the `clientAuth` extended key usage on client certificates: reissue the
 `scripts/generate-admin-certs.sh`, or set `ADMIN_GW_ALLOW_CLIENT_CERT_WITHOUT_EKU=true` for
 leaves that carry no EKU at all.
 
-**Schema.** v1.2.0 shipped 45 migrations; this release ships 52, so an upgrade applies 7: 047
-to 053 below. A deployment still on 1.1.3 has 43 and applies 9, with 045 and 046 from 1.2.0
+**Schema.** v1.2.0 shipped 45 migrations; this release ships 51, so an upgrade applies 6: 047
+to 052 below. A deployment still on 1.1.3 has 43 and applies 8, with 045 and 046 from 1.2.0
 (next section) first. Apply them before the new binaries start: both planes read
 `sessions_valid_after` and `auth.global_session_epoch` on every user lookup.
 
@@ -126,13 +156,6 @@ operator, as the migration role, runs `UPDATE auth.erasure_policy SET escrow_req
 (neither app role can). The 1.2.0 binary passes the same arguments, so it runs unchanged on the
 052 schema, under the same refusal. Rows written before 052 have no claim and read as
 `unverified` in `cmd/recover`.
-
-053 (V42C-12) revokes `EXECUTE` from `PUBLIC` on 026's two `SECURITY DEFINER` trigger functions,
-`auth.record_signing_key_tombstone()` and `auth.deny_tombstoned_signing_kid_insert()`. Neither
-app role can call them or attach them to a table of its own any more, which is how a role holder
-could write a signing-key tombstone for any kid. The triggers on `auth.signing_keys` fire as
-before, so rotation, import and the reaper are unchanged. No row changes. A tombstone written
-that way before the upgrade looks like any other; the migration role can delete one.
 
 `cmd/recover` (M-15) reads two more tables: run it as a role with SELECT on
 `auth.erasure_escrow_claims` and `auth.users` (the migration role has both). Every output line
@@ -297,18 +320,6 @@ One admin route is new: `POST /admin/users/{id}/reset-mfa` (`users:unenroll`, `s
 * **A request carrying a forwarding header that vault42 does not read** is counted in
   `vault_unread_forwarding_headers_total`; a steady rate means a proxy is in front of a
   deployment configured with `TRUSTED_PROXIES=none`.
-* **A never-verified password signup yields to a verified provider.** The owner's first
-  federated sign-in with that address takes the pending row over (password removed, address
-  verified) and signs in, where it used to get `409 email_already_registered`.
-
-**JSON bodies must be labeled (breaking for some clients).** Every route that reads a JSON body
-(the user plane's, the two WebAuthn finish routes, and `POST /admin/auth/login`) answers
-`415 unsupported_media_type` unless the request carries `Content-Type: application/json`
-(parameters such as `; charset=utf-8` are fine). A body with no Content-Type used to be read.
-Check scripts and service clients: `curl -d '{...}'` without `-H 'Content-Type:
-application/json'` sends a form type and is refused. The SPA, `@vault42/vue`, Vault42.Blazor
-(`PostAsJsonAsync`) and the admin dashboard already send the header. `POST /client/token` stays
-a form post, and blob and service-document uploads are unchanged.
 
 ---
 

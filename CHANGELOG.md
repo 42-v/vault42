@@ -4,49 +4,46 @@
 
 ### Fixed -- security
 
-* **A verification link stored an unkeyed hash of the password hash.** 1.3.0
-  bound each signup verification link to the password it was minted for by
-  storing the SHA-256 of the stored Argon2id string in the cache: a fast,
-  unkeyed function of password-derived material. The link now stores an
-  HMAC-SHA-256 of that string under the server's HMAC secret, checked in
-  constant time; the database update stays conditional on the exact hash that
-  was checked, so a replaced password still verifies nothing. **Links minted by
-  1.3.0 stop verifying on upgrade** and answer `invalid_or_expired_token` (they
-  fail closed); they live at most 24 hours, and registering the address again
-  mails a new link. See `docs/UPGRADING.md`.
+* **A blob upload could be replayed as a signing key (V42C-1).** Blobs and
+  signing keys are sealed under one master key, so whoever could write
+  `auth.signing_keys` as an application role could insert a row whose
+  ciphertext was a blob they had uploaded, and JWKS published the key in it.
+  `Refresh` now loads a row only when its kid is the one derived from its public
+  key, and the PEM loader refuses bytes around the block. An active row that
+  fails stops the refresh; a retired one is skipped and logged.
 
-* **Configuration refusals printed the values they refused.** The
-  `VAULT_PASSWORD_MIN_LENGTH` floor refusal printed the configured minimum, and
-  the `HMAC_SECRET_FILE`, `VAULT_PEPPER_FILE`, `MASTER_KEY_FILE` and
-  `ADMIN_TOKEN_FILE` refusals printed the length of the secret. Each now states
-  the setting and the rule in fixed text ("not set", "too short",
-  "not 32 bytes"), and these errors end in the startup `log.Fatalf`.
+* **Cache entries that grant something were not all sealed (V42C-2, V42C-21).**
+  A writer on the cache backend could plant an `oauth_link:` record and attach
+  their own provider identity to any account, or keep a banned user's token
+  working through `acctstate:` and `clientactive:`. All three families are
+  sealed under the server's HMAC secret like the reset and verification links.
+  Links and entries written before the upgrade read as absent.
 
-### Changed
+* **A mailed login code verified for another account (V42C-5).** The stored
+  value covered the code alone, so a cache writer could copy their own entry
+  over the victim's. It now covers the account and the challenge. A code mailed
+  in the five minutes before an upgrade has to be sent again.
 
-* **The startup configuration line is an allow-list.** `cmd/vault` logs
-  `Config.Summary()` instead of formatting the whole `Config`. Secrets appear as
-  `set` or `<not set>` (previously `<redacted>` or `<not set>`), and a new
-  `password_min_length=` field reports the minimum against its profile floor
-  (`15 (the floor)`, `above 15`), not as the configured number.
-  `Config.String()` still redacts for its other callers.
+* **Smaller admin-plane findings.** The dashboard's "Revoke All" said admin
+  sessions and signed out every user; it says so now (V42C-3). A rejected
+  gateway request stored up to 1 MiB of caller-chosen path per audit row, without
+  a limit; it is cut to 256 bytes and capped at 60 rows a minute per source
+  (V42C-4). A revoked admin named in `VAULT_SEED_FILE` came back at the next
+  restart with the seed password (V42C-6). The login refuses cross-site posts
+  (V42C-8). A TOTP setup in flight could undo the owner's enrollment (V42C-9). A
+  locked account answered without the Argon2 work, which told it apart from an
+  unknown one (V42C-10). Rotating a client secret could undo a revoke that landed
+  during it; it answers `409 client_not_active` (V42C-11).
 
-## 1.3.0 (2026-12-12)
+* **`POST /client/token` refused a DPoP proof sent with HTTP Basic (V42C-13).**
+  The client secret was read as an access token and the proof was asked for its
+  hash. A standard proof now binds the token with either client authentication.
 
-Fixes from the security review of 1.1.3, carried onto 1.2.0. Seven migrations (047 to 053), new
-error codes and admin routes, and several changes a client, relying party or
-operator can see; five of them are breaking (client-credentials tokens have
-their own `token_type`, `DELETE /user/account` requires step-up, the
-production profile requires `TRUSTED_PROXIES`, a deployment without a
-recovery key erases no account until its operator sets the erasure policy,
-and every JSON route, the admin login included, answers 415 to a body not
-labeled `application/json`). See `docs/UPGRADING.md`.
-
-A minor release although those five break: each is the fix for a finding, and
-`SECURITY.md` ("Versioning and compatibility") now says when a security fix may
-change the public surface without a major bump.
-
-### Fixed -- security
+* **Vault42.Blazor sent the bearer token to any host (V42C-14, V42C-15).** The
+  handler attaches it only to the Authority's origin and to those listed in the
+  new `ApiOrigins` option, and `AddVaultAuth` refuses an authority that is not
+  https (http on a loopback host stays allowed). **Breaking for an app that
+  calls another API through the handler:** list its origin.
 
 * **No admin could change their own password (V42C-7).** The first-boot log
   line and `docs/admin-gateway.md` told the operator to rotate the bootstrap
@@ -111,24 +108,7 @@ change the public surface without a major bump.
   otherwise, with the code spent; a verifier sent for a flow started without a
   challenge is refused the same way (RFC 9700 4.8.2), and every refusal writes
   an `oauth2_exchange_refused` audit row. Both are optional: a client that
-  sends neither gets the flow it had. The Blazor SDK sends and checks both. The
-  Vue SDK and the bundled web app do not use them yet.
-
-* **The app role could erase any account with no escrow (M-14).** `vault_app`
-  and `vault_admin` hold `EXECUTE` on `auth.erase_user_identity()`, and 1.2.0's
-  form (migration 046) still accepted a NULL escrow, so one statement per
-  account retired it with no recoverable copy. Migration 052 makes the function
-  refuse an erasure without an escrow record while `auth.erasure_policy` says
-  one is required (the default, and neither app role can change it), and
-  records each escrow row against the account it was written for. Breaking for
-  deployments without a recovery key: see `docs/UPGRADING.md`.
-
-* **`cmd/recover` called a forged escrow record verified (M-15).** The escrow
-  is sealed with a public key, so a `bound` record proves only that it was not
-  moved between rows. Every output line now carries `attribution`, `verified`
-  only when the database shows the row was written by the erasure of the account
-  it names (migration 052) and that account is tombstoned; `--require-verified`
-  drops the rest.
+  sends neither gets the flow it had. The Blazor SDK sends and checks both.
 
 * **An app role could tombstone any signing-key kid (V42C-12).** 026's two
   `SECURITY DEFINER` tombstone trigger functions kept `EXECUTE` for `PUBLIC`,
@@ -161,6 +141,65 @@ change the public surface without a major bump.
   provider, which can assert any address, still gets the 409. A verified
   account still gets the owner's link confirmation, and any other unverified
   row still gets the 409.
+
+* **A verification link stored an unkeyed hash of the password hash.** 1.3.0
+  bound each signup verification link to the password it was minted for by
+  storing the SHA-256 of the stored Argon2id string in the cache: a fast,
+  unkeyed function of password-derived material. The link now stores an
+  HMAC-SHA-256 of that string under the server's HMAC secret, checked in
+  constant time; the database update stays conditional on the exact hash that
+  was checked, so a replaced password still verifies nothing. **Links minted by
+  1.3.0 stop verifying on upgrade** and answer `invalid_or_expired_token` (they
+  fail closed); they live at most 24 hours, and registering the address again
+  mails a new link. See `docs/UPGRADING.md`.
+
+* **Configuration refusals printed the values they refused.** The
+  `VAULT_PASSWORD_MIN_LENGTH` floor refusal printed the configured minimum, and
+  the `HMAC_SECRET_FILE`, `VAULT_PEPPER_FILE`, `MASTER_KEY_FILE` and
+  `ADMIN_TOKEN_FILE` refusals printed the length of the secret. Each now states
+  the setting and the rule in fixed text ("not set", "too short",
+  "not 32 bytes"), and these errors end in the startup `log.Fatalf`.
+
+### Changed
+
+* **The startup configuration line is an allow-list.** `cmd/vault` logs
+  `Config.Summary()` instead of formatting the whole `Config`. Secrets appear as
+  `set` or `<not set>` (previously `<redacted>` or `<not set>`), and a new
+  `password_min_length=` field reports the minimum against its profile floor
+  (`15 (the floor)`, `above 15`), not as the configured number.
+  `Config.String()` still redacts for its other callers.
+
+## 1.3.0 (2026-12-12)
+
+Fixes from the security review of 1.1.3, carried onto 1.2.0. Six migrations (047 to 052), new
+error codes and admin routes, and several changes a client, relying party or
+operator can see; four of them are breaking (client-credentials tokens have
+their own `token_type`, `DELETE /user/account` requires step-up, the
+production profile requires `TRUSTED_PROXIES`, and a deployment without a
+recovery key erases no account until its operator sets the erasure policy).
+See `docs/UPGRADING.md`.
+
+A minor release although those four break: each is the fix for a finding, and
+`SECURITY.md` ("Versioning and compatibility") now says when a security fix may
+change the public surface without a major bump.
+
+### Fixed -- security
+
+* **The app role could erase any account with no escrow (M-14).** `vault_app`
+  and `vault_admin` hold `EXECUTE` on `auth.erase_user_identity()`, and 1.2.0's
+  form (migration 046) still accepted a NULL escrow, so one statement per
+  account retired it with no recoverable copy. Migration 052 makes the function
+  refuse an erasure without an escrow record while `auth.erasure_policy` says
+  one is required (the default, and neither app role can change it), and
+  records each escrow row against the account it was written for. Breaking for
+  deployments without a recovery key: see `docs/UPGRADING.md`.
+
+* **`cmd/recover` called a forged escrow record verified (M-15).** The escrow
+  is sealed with a public key, so a `bound` record proves only that it was not
+  moved between rows. Every output line now carries `attribution`, `verified`
+  only when the database shows the row was written by the erasure of the account
+  it names (migration 052) and that account is tombstoned; `--require-verified`
+  drops the rest.
 
 * **One escrow row blinded `cmd/recover` (L-43).** A `deleted_at` of
   `infinity` or past year 9999, insertable by either app role and deletable by

@@ -1,6 +1,6 @@
 # Vault42 .NET SDK — Changelog
 
-## 1.3.0 — 2026-12-12
+## 1.4.0 — unreleased
 
 ### Fixed -- security
 
@@ -10,8 +10,15 @@
   `HandleCallbackAsync` refuses a callback whose `state` is missing or differs (constant-time
   compare), clears both whatever the outcome, and sends `code_verifier` on the exchange. A
   code planted by a link the user did not start is no longer exchanged. This needs a Vault
-  server that echoes `app_state` (1.3.0 and later); an older one never returns `state`, so
+  server that echoes `app_state` (1.4.0 and later); an older one never returns `state`, so
   every callback is refused.
+- **The bearer token goes only to listed origins (V42C-15).** `AddVaultAuthorization`'s handler
+  attaches the token, and refreshes on a 401, only for the Authority's origin and those in the new
+  `ApiOrigins` option. An app that calls another API through it must list that origin.
+- **The authority must be https (V42C-14).** `AddVaultAuth` throws for http, a bare host or any
+  other scheme; http stays allowed on a loopback host.
+
+## 1.3.0 — 2026-12-12
 
 ### Changed -- read before upgrading the Vault server past 1.2.0
 

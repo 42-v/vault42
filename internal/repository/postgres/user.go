@@ -407,7 +407,7 @@ func (r *UserRepo) ReplacePendingPassword(ctx context.Context, id, passwordHash 
 // predicate): the password becomes the "!oauth" sentinel, the address is marked
 // verified, the profile becomes the provider's, and the earlier registrant's
 // password history is deleted. Their verification link dies with the password
-// (VerifyEmailForPassword compares its digest). vault_app may not DELETE from
+// (the link is checked against the stored hash). vault_app may not DELETE from
 // auth.users (migration 041), so the row is taken over rather than removed;
 // a pending row has never signed in, so nothing else hangs off it. It reports
 // false when the row was verified, signed in to or otherwise claimed meanwhile.

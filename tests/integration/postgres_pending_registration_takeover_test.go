@@ -7,7 +7,6 @@ import (
 
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/repository/postgres"
-	"github.com/42-v/vault42/internal/service"
 )
 
 // V42C-19 against a real PostgreSQL, as vault_app: SupersedePendingRegistration
@@ -47,7 +46,7 @@ func TestSupersedePendingRegistrationTakesOnlyAPendingRow(t *testing.T) {
 			t.Errorf("the earlier registrant's password history survived: %d rows, %v", len(h), err)
 		}
 		// The stranger's verification link was minted for their password.
-		if ok, err := app.VerifyEmailForPassword(ctx, u.ID, service.PasswordDigest(u.PasswordHash)); err != nil || ok {
+		if ok, err := app.VerifyEmailForPassword(ctx, u.ID, u.PasswordHash); err != nil || ok {
 			t.Errorf("the earlier registrant's link still verifies: ok=%v err=%v", ok, err)
 		}
 		// A second takeover finds the row verified and changes nothing.
