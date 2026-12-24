@@ -3,10 +3,11 @@
 ## 1.4.0 (2026-12-24)
 
 The fixes from the security review of 1.3.0, two additions, and the queued
-dependency updates. Three migrations (053 to 055). Three changes can need work
+dependency updates. Three migrations (053 to 055). Four changes can need work
 from an operator or a client: JSON bodies must be labeled, Vault42.Blazor sends
-the token only to listed origins, and a revoked admin has to leave the seed file
-before the upgrade. See `docs/UPGRADING.md`.
+the token only to listed origins, `SIGNING_KEY_FILE` may hold nothing but the
+key, and a revoked admin has to leave the seed file before the upgrade. See
+`docs/UPGRADING.md`.
 
 ### Added
 
@@ -28,7 +29,8 @@ before the upgrade. See `docs/UPGRADING.md`.
   ciphertext was a blob they had uploaded, and JWKS published the key in it.
   `Refresh` now loads a row only when its kid is the one derived from its public
   key, and the PEM loader refuses bytes around the block. An active row that
-  fails stops the refresh; a retired one is skipped and logged.
+  fails stops the refresh; a retired one is skipped and logged. **Breaking for a
+  `SIGNING_KEY_FILE` with text around the key:** it stops the start.
 
 * **Cache entries that grant something were not all sealed (V42C-2, V42C-21).**
   A writer on the cache backend could plant an `oauth_link:` record and attach
@@ -49,7 +51,9 @@ before the upgrade. See `docs/UPGRADING.md`.
   (V42C-4). A revoked admin named in `VAULT_SEED_FILE` came back at the next
   restart with the seed password (V42C-6); its marker rows are written by the
   admin plane only (migration 054). The login refuses cross-site posts
-  (V42C-8). A TOTP setup in flight could undo the owner's enrollment (V42C-9). A
+  (V42C-8). A TOTP setup or verify in flight could undo or replace the owner's
+  enrollment (V42C-9). `cannot_revoke_self` did not recognize the caller's own id
+  in upper case, so the last `super_admin` could delete their account. A
   locked account answered without the Argon2 work, which told it apart from an
   unknown one (V42C-10). Rotating a client secret could undo a revoke that landed
   during it; it answers `409 client_not_active` (V42C-11).
@@ -179,6 +183,11 @@ before the upgrade. See `docs/UPGRADING.md`.
   `ADMIN_TOKEN_FILE` refusals printed the length of the secret. Each now states
   the setting and the rule in fixed text ("not set", "too short",
   "not 32 bytes"), and these errors end in the startup `log.Fatalf`.
+
+* **The admin dashboard could not be used with a mouse.** Its confirmation
+  dialog was hidden by a `style` attribute, which the gateway's own CSP makes a
+  browser drop, so an invisible layer covered every page and took the clicks. The
+  templates use stylesheet classes now.
 
 ### Changed
 

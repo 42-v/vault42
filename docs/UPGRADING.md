@@ -28,8 +28,8 @@ executed, it says so.
 
 ## 1.3.0 to 1.4.0
 
-Read the first three items before the upgrade: a script, a .NET app or a seed file may need a
-change.
+Read the first four items before the upgrade: a script, a .NET app, a seed file or the signing
+key file may need a change.
 
 1. **JSON bodies must be labeled (breaking for some clients).** Every route that reads a JSON
    body (the user plane's, the two WebAuthn finish routes, and `POST /admin/auth/login`)
@@ -47,23 +47,33 @@ change.
    social sign-in, and its `useOAuth().authorize()` now returns a promise.
 3. **Remove revoked admins from `VAULT_SEED_FILE` first.** From this release on a revoked seeded
    admin stays revoked, but one revoked before the upgrade has no marker yet and comes back once.
-4. **Signup verification links minted by 1.3.0 stop verifying.** A link now
+4. **`SIGNING_KEY_FILE` must hold the PEM block and nothing else.** Text around the block (the
+   `Bag Attributes` lines `openssl pkcs12` writes, a certificate in the same file) used to be
+   skipped. Now vault42 exits at startup with `signing key has bytes outside its single PEM
+   block`. `openssl pkey -in old.pem -out new.pem` writes a clean file; the key and its kid stay
+   the same. Whitespace around the block is fine.
+5. **Signup verification links minted by 1.3.0 stop verifying.** A link now
    carries an HMAC-SHA-256 of the account's stored password hash, keyed with
    `HMAC_SECRET_FILE`, instead of an unkeyed SHA-256 of it. A 1.3.0 link answers
    `400 invalid_or_expired_token` and changes nothing (it fails closed). Links
    live at most 24 hours; a user holding one registers the address again, which
    mails a new link. Rotating `HMAC_SECRET_FILE` has the same effect on
    outstanding links, as it already had through the cache seal.
-5. **The startup line `Configuration loaded:` changed shape.** Secrets read
+6. **The startup line `Configuration loaded:` changed shape.** Secrets read
    `set` or `<not set>` instead of `<redacted>`, and a new `password_min_length=`
    field reports the minimum against its profile floor (`15 (the floor)`,
    `above 15`), not as the number configured. A log alert matching the old text
    needs updating.
-6. **A never-verified password signup yields to a verified provider.** The owner's first
+7. **A never-verified password signup yields to a verified provider.** The owner's first
    federated sign-in with that address takes the pending row over (password removed, address
    verified) and signs in, where it used to get `409 email_already_registered`.
-7. **Codes and links in flight.** An e-mail login code mailed before the upgrade, and a pending
+8. **Codes and links in flight.** An e-mail login code mailed before the upgrade, and a pending
    provider-link confirmation, read as absent afterwards. Ask for a new one.
+9. **The admin API refuses three things it accepted.** `POST /admin/admins` answers
+   `400 invalid_username` for a name outside letters, digits and `._@-` (existing admins keep
+   theirs). Rotating the secret of a revoked client answers `409 client_not_active`. A user import
+   record naming a role that is not in the catalog is not imported and reports `unknown_role`;
+   create the role first.
 
 **Schema.** v1.3.0 shipped 51 migrations; this release ships 54, so an upgrade applies 3: 053
 to 055.
