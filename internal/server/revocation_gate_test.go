@@ -101,7 +101,9 @@ func gateProbe(t *testing.T, user *model.User, claims vaultcrypto.VaultClaims, m
 
 func TestATokenItsAccountMayNoLongerUseIsRefusedOnEveryUserRoute(t *testing.T) {
 	claims := chainProbeClaims() // issued now
-	later := time.Now().Add(time.Minute)
+	// An hour, not a minute: the lock is judged against the clock, and with the
+	// race detector on a loaded machine the probes before it took over a minute.
+	later := time.Now().Add(time.Hour)
 
 	states := []struct {
 		name string

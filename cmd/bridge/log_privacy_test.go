@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +14,8 @@ import (
 func captureBridgeLog(t *testing.T, fn func()) string {
 	t.Helper()
 
-	var buf bytes.Buffer
+	// The webhook sender logs from its own goroutine, so the buffer is shared.
+	var buf syncBuffer
 	prevOut := log.Writer()
 	prevFlags := log.Flags()
 	log.SetOutput(&buf)
