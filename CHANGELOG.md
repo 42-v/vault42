@@ -108,7 +108,8 @@
   otherwise, with the code spent; a verifier sent for a flow started without a
   challenge is refused the same way (RFC 9700 4.8.2), and every refusal writes
   an `oauth2_exchange_refused` audit row. Both are optional: a client that
-  sends neither gets the flow it had. The Blazor SDK sends and checks both.
+  sends neither gets the flow it had. The Blazor SDK, `@vault42/vue` and the
+  bundled web app send and check both, so a planted callback is refused there.
 
 * **An app role could tombstone any signing-key kid (V42C-12).** 026's two
   `SECURITY DEFINER` tombstone trigger functions kept `EXECUTE` for `PUBLIC`,

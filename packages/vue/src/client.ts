@@ -414,12 +414,22 @@ export class VaultClient {
 
   // ---- OAuth ----
 
-  getOAuthAuthorizeURL(provider: OAuthProvider): string {
-    return `${this.baseURL}/auth/oauth2/authorize?provider=${encodeURIComponent(provider)}`
+  /**
+   * The URL that starts a social sign-in. `binding` ties the flow to the tab that
+   * starts it; {@link useOAuth} supplies it. The method is always S256.
+   */
+  getOAuthAuthorizeURL(provider: OAuthProvider, binding?: { app_state: string; code_challenge: string }): string {
+    const url = `${this.baseURL}/auth/oauth2/authorize?provider=${encodeURIComponent(provider)}`
+    if (!binding) return url
+    return `${url}&app_state=${encodeURIComponent(binding.app_state)}` +
+      `&code_challenge=${encodeURIComponent(binding.code_challenge)}&code_challenge_method=S256`
   }
 
-  async exchangeOAuthCode(code: string): Promise<LoginResult> {
-    return this.request<LoginResult>('POST', '/auth/oauth2/exchange', { code })
+  /** Trades a one-time code for tokens. Send the verifier exactly when the flow had a challenge. */
+  async exchangeOAuthCode(code: string, codeVerifier?: string): Promise<LoginResult> {
+    const body = codeVerifier ? { code, code_verifier: codeVerifier } : { code }
+    // No replay after a 401: the code is single use, and the first try has spent it.
+    return this.request<LoginResult>('POST', '/auth/oauth2/exchange', body, false)
   }
 
   // ---- Identity ----

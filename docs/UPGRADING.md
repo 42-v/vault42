@@ -43,7 +43,8 @@ change.
    attaches it only to the Authority's origin and to those in `ApiOrigins`. List every other API
    the app calls through it. The Authority must be https, except on a loopback host. The new
    package also needs a server on 1.4.0: it refuses a callback without the `state` an older
-   server never returns. Upgrade the server first.
+   server never returns. Upgrade the server first. `@vault42/vue` has the same requirement for
+   social sign-in, and its `useOAuth().authorize()` now returns a promise.
 3. **Remove revoked admins from `VAULT_SEED_FILE` first.** From this release on a revoked seeded
    admin stays revoked, but one revoked before the upgrade has no marker yet and comes back once.
 4. **Signup verification links minted by 1.3.0 stop verifying.** A link now

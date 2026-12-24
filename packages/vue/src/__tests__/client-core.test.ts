@@ -424,6 +424,13 @@ describe('VaultClient — Core', () => {
       expect(url).toBe('https://vault42.example.com/auth/oauth2/authorize?provider=github')
     })
 
+    it('keeps a binding inside its own parameters', () => {
+      const url = new URL(client.getOAuthAuthorizeURL('github', { app_state: 'a&provider=x', code_challenge: 'c' }))
+      expect(url.searchParams.getAll('provider')).toEqual(['github'])
+      expect(url.searchParams.get('app_state')).toBe('a&provider=x')
+      expect(url.searchParams.get('code_challenge_method')).toBe('S256')
+    })
+
     it('exchangeOAuthCode', async () => {
       mockFetch.mockResolvedValueOnce(jsonResponse({ access_token: 'oauth-tok', token_type: 'Bearer', expires_in: 900 }))
       const result = await client.exchangeOAuthCode('mycode')

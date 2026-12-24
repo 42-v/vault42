@@ -27,6 +27,10 @@ const Flow = defineComponent({
 })
 
 async function landOnCallback(fragment: string) {
+  // The state this tab's own authorize() left behind: the SDK drops a challenge that
+  // arrives without it.
+  sessionStorage.setItem('vault42.oauth.state', 'tab-state')
+  sessionStorage.setItem('vault42.oauth.verifier', 'tab-verifier')
   window.history.replaceState(null, '', `/oauth/callback${fragment}`)
   const wrapper = mount(Flow, {
     global: {
@@ -59,7 +63,7 @@ describe('a social sign-in that owes a second factor', () => {
         headers: { 'Content-Type': 'application/json' },
       }),
     )
-    const wrapper = await landOnCallback('#requires_2fa=true&challenge_token=challenge-1&mfa_methods=totp')
+    const wrapper = await landOnCallback('#requires_2fa=true&challenge_token=challenge-1&mfa_methods=totp&state=tab-state')
 
     expect(mockReplace).toHaveBeenCalledWith('/login')
     const input = wrapper.find('#vault42-totp-code')
@@ -74,8 +78,15 @@ describe('a social sign-in that owes a second factor', () => {
     expect(new Headers((verify![1] as RequestInit).headers).get('Authorization')).toBe('Bearer challenge-1')
   })
 
+  it('refuses a challenge planted by a flow this tab did not start', async () => {
+    const wrapper = await landOnCallback('#requires_2fa=true&challenge_token=planted&mfa_methods=totp&state=other')
+
+    expect(mockReplace).not.toHaveBeenCalled()
+    expect(wrapper.find('#vault42-totp-code').exists()).toBe(false)
+  })
+
   it('says so when the server named nothing that can finish it', async () => {
-    const wrapper = await landOnCallback('#requires_2fa=true&challenge_token=challenge-1')
+    const wrapper = await landOnCallback('#requires_2fa=true&challenge_token=challenge-1&state=tab-state')
 
     expect(wrapper.find('input').exists()).toBe(false)
     expect(wrapper.find('[role="alert"]').text()).toContain('none can be used here')
