@@ -49,6 +49,7 @@ var failOpenByDesign = map[string]string{
 	"blobReadRL":      "behind authentication, same reasoning as blobUploadRL",
 	"svcDocWriteRL":   "behind authentication and keyed on the authenticated client id",
 	"svcDocReadRL":    "behind authentication and keyed on the authenticated client id",
+	"revocationsRL":   "behind authentication and keyed on the authenticated client id; it releases no credential, and a relying party that cannot read the feed honors a banned user's token for longer",
 	"dataExportRL":    "behind authentication; it caps an expensive operation, and failing it closed would deny a subject their own data during an outage they did not cause",
 }
 

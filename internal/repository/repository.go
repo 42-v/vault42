@@ -685,6 +685,15 @@ type ServiceDocument struct {
 	UpdatedAt   time.Time
 }
 
+// RevocationFeedRepository reads which accounts' tokens stopped counting, for
+// GET /revocations.
+type RevocationFeedRepository interface {
+	// ListRevoked returns at most limit accounts whose sessions were ended
+	// within window, ordered by id and starting after the id given (empty for
+	// the first page).
+	ListRevoked(ctx context.Context, window time.Duration, after string, limit int) (*model.RevocationPage, error)
+}
+
 // ServiceDocumentRepository manages encrypted, service-scoped JSON documents
 // (objects.service_documents), keyed by (client_id, subject_hash, doc_key).
 //

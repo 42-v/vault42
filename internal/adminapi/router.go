@@ -174,6 +174,9 @@ func NewRouter(auth *AuthHandler, api *Handler, opts ...RouterOpts) http.Handler
 	mux.Handle("GET /admin/admins", withPerm(sessionAuth, rbac.AdminsManage, api.ListAdmins))
 	mux.Handle("POST /admin/admins", withPerm(sessionAuth, rbac.AdminsCreate, api.CreateAdmin))
 	mux.Handle("POST /admin/admins/{id}/revoke", withPerm(sessionAuth, rbac.AdminsRevoke, api.RevokeAdmin))
+	// Signing an admin out is less than revoking the account, which ends the
+	// same sessions, so it takes the permission that already allows more.
+	mux.Handle("POST /admin/admins/{id}/sessions/revoke", withPerm(sessionAuth, rbac.AdminsRevoke, api.RevokeAdminSessions))
 	// admins:create, not a permission of its own. Lifting a lock hands an
 	// account back its ability to log in, which is the authority that created
 	// it; it is held by super_admin only, and a lower tier able to unlock a

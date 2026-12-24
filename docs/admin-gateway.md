@@ -200,6 +200,7 @@ A mutation names a row that has to exist. Locking, unlocking or revoking an id t
 | `GET` | `/admin/admins` | Session + RBAC | `admins:manage` | List admin accounts |
 | `POST` | `/admin/admins` | Session + RBAC | `admins:create` | Create admin account (20-char min password; username of letters, digits and `._@-`, starting with a letter or digit, at most 64 bytes, else `400 invalid_username`) |
 | `POST` | `/admin/admins/{id}/revoke` | Session + RBAC | `admins:revoke` | Revoke admin (prevents self-revocation) |
+| `POST` | `/admin/admins/{id}/sessions/revoke` | Session + RBAC | `admins:revoke` | End every session of one admin and keep the account: a stolen session, a lost laptop. On your own id the session making the request stays |
 | `POST` | `/admin/admins/{id}/unlock` | Session + RBAC | `admins:create` | Clear an admin account's login lockout. Takes `admins:create` because lifting a lock returns the account's ability to log in, the authority that created it |
 
 ### HTML Dashboard

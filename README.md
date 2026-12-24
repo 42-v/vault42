@@ -53,6 +53,7 @@ Every artifact above is keyless-signed -- see [Verifying a release](#verifying-a
 - **TOTP 2FA**: RFC 6238, hand-rolled (~80 lines), backup codes for recovery
 - **OAuth2/OIDC login**: GitHub, Google, Facebook, plus generic OIDC (Okta, Auth0, Keycloak, Entra via `VAULT_OIDC_PROVIDERS`); PKCE S256 on every provider with no downgrade path, single-use verifier, and the outbound authorize URL checked to be absolute HTTPS before the browser is sent to it
 - **Delegated signing**: `POST /mint` signs an assertion about a subject vault42 never authenticated, for a service that already knows who its caller is. Off unless `VAULT_MINT_ENABLED` is set with a `VAULT_MINT_AUDIENCE` distinct from the origin, gated by the `mint:token` scope on a client credential, fail-closed rate limit, and every refusal audited. Read [docs/security.md](docs/security.md) AR-16 before enabling it
+- **Revocation feed**: `GET /revocations` lists the accounts whose access tokens stopped counting, so a relying party can refuse a banned user before the token expires. Off unless `VAULT_REVOCATION_FEED` is set, gated by the `revocations:read` scope. See [docs/relying-parties.md](docs/relying-parties.md) section 3
 - **Encrypted identity store**: AES-256-GCM encrypted PII, HMAC-SHA256 pseudonymous keys
 - **DB-backed signing keys**: encrypted at rest (AES-256-GCM, kid as AAD), multi-pod refresh, zero-downtime rotation via the admin gateway
 - **Encrypted blob storage**: compress-then-encrypt (DEFLATE + AES-GCM), per-user quotas
@@ -233,7 +234,7 @@ Full index with one line on each document: [docs/README.md](docs/README.md).
 | [Specification](docs/spec.md) | Authoritative spec (verified against implementation) |
 | [Architecture](docs/architecture.md) | Auth flows, middleware chain, token architecture |
 | [Configuration](docs/config.md) | Every env var, profiles, `_FILE` convention, fail-closed overrides |
-| [API Reference](docs/api.md) | 111 endpoints, schemas, curl examples: 63 on the main server, 48 on the admin gateway |
+| [API Reference](docs/api.md) | 114 endpoints, schemas, curl examples: 64 on the main server, 50 on the admin gateway |
 | [Deployment Guide](docs/deployment-guide.md) | Kubernetes install, KMS root key, upgrades, backup |
 | [Admin Gateway](docs/admin-gateway.md) | mTLS admin plane, RBAC model, admin endpoints |
 | [Bridge Deployment](docs/bridge.md) | Honeypot bridge proxy |

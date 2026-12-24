@@ -782,6 +782,13 @@
             revokeBtn.setAttribute('data-action', 'revoke-admin');
             revokeBtn.setAttribute('data-id', a.id);
             revokeBtn.setAttribute('aria-label', 'Revoke admin ' + a.username);
+            const signOutBtn = document.createElement('button');
+            signOutBtn.className = 'btn btn-sm';
+            signOutBtn.textContent = 'Sign Out';
+            signOutBtn.setAttribute('data-action', 'revoke-admin-sessions');
+            signOutBtn.setAttribute('data-id', a.id);
+            signOutBtn.setAttribute('aria-label', 'End the sessions of admin ' + a.username);
+            td.appendChild(signOutBtn);
             td.appendChild(revokeBtn);
             tr.appendChild(td);
             tbody.appendChild(tr);
@@ -1150,7 +1157,7 @@
                     cur.value = '';
                     nxt.value = '';
                     if (d && d.other_sessions_revoked === false) {
-                        showToast('Password changed; other sessions could not be signed out, revoke them on the Sessions page', 'error');
+                        showToast('Password changed; other sessions could not be signed out, a super admin can end them on the Admins page', 'error');
                         return;
                     }
                     showToast('Password changed; other sessions signed out', 'success');
@@ -1166,6 +1173,18 @@
                         if (d && d.error) { showToast('Error: ' + d.error, 'error'); return; }
                         showToast('Admin revoked', 'success');
                         refreshAdmins();
+                    }).catch(function() { setLoading(btn, false); });
+                });
+                break;
+
+            case 'revoke-admin-sessions':
+                confirmModal('End every session of this admin? On your own account this session stays.').then(function(yes) {
+                    if (!yes) return;
+                    setLoading(btn, true);
+                    api('POST', '/admin/admins/' + encodeURIComponent(id) + '/sessions/revoke').then(function(d) {
+                        setLoading(btn, false);
+                        if (d && d.error) { showToast('Error: ' + d.error, 'error'); return; }
+                        showToast(d && d.current_session_kept ? 'Your other sessions ended' : 'Admin signed out', 'success');
                     }).catch(function() { setLoading(btn, false); });
                 });
                 break;

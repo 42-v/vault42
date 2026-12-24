@@ -65,7 +65,8 @@ change.
 7. **Codes and links in flight.** An e-mail login code mailed before the upgrade, and a pending
    provider-link confirmation, read as absent afterwards. Ask for a new one.
 
-**Schema.** v1.3.0 shipped 51 migrations; this release ships 52, so an upgrade applies 1: 053.
+**Schema.** v1.3.0 shipped 51 migrations; this release ships 54, so an upgrade applies 3: 053
+to 055.
 
 053 (V42C-12) revokes `EXECUTE` from `PUBLIC` on 026's two `SECURITY DEFINER` trigger functions,
 `auth.record_signing_key_tombstone()` and `auth.deny_tombstoned_signing_kid_insert()`. Neither
@@ -73,6 +74,12 @@ app role can call them or attach them to a table of its own any more, which is h
 could write a signing-key tombstone for any kid. The triggers on `auth.signing_keys` fire as
 before, so rotation, import and the reaper are unchanged. No row changes. A tombstone written
 that way before the upgrade looks like any other; the migration role can delete one.
+
+054 (V42C-6) lets only the admin plane write the `seed_admin_created:` rows of
+`auth.admin_config`, under the trigger 050 added. 055 adds `revocations:read` to the capability
+scopes and two partial indexes on `auth.users` for the revocation feed. Building them blocks
+writes to that table for about a second per million accounts. If one of your own applications
+already uses a scope named `revocations:read`, rename it: `POST /mint` now refuses it.
 
 ---
 
@@ -109,7 +116,7 @@ requires the `clientAuth` extended key usage on client certificates: reissue the
 `scripts/generate-admin-certs.sh`, or set `ADMIN_GW_ALLOW_CLIENT_CERT_WITHOUT_EKU=true` for
 leaves that carry no EKU at all.
 
-**Schema.** v1.2.0 shipped 45 migrations; this release ships 51, so an upgrade applies 6: 047
+**Schema.** v1.2.0 shipped 45 migrations and 1.3.0 ships 51, so an upgrade applies 6: 047
 to 052 below. A deployment still on 1.1.3 has 43 and applies 8, with 045 and 046 from 1.2.0
 (next section) first. Apply them before the new binaries start: both planes read
 `sessions_valid_after` and `auth.global_session_epoch` on every user lookup.

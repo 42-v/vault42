@@ -339,6 +339,7 @@ and key functions, then wraps the appropriate routes:
 | `oauthExchangeRL` | 10 | 1 min | IP | POST /auth/oauth2/exchange | In-memory fallback |
 | `kmsUnwrapRL` | 30 | 1 min | IP | POST /kms/unwrap | Closed |
 | `mintRL` | 60 | 1 min | client_id | POST /mint | Closed |
+| `revocationsRL` | 60 | 1 min | client_id | GET /revocations | In-memory fallback |
 
 Rate limiting uses `cache.Increment()` with a fixed window. On cache failure an
 ordinary limiter falls back to a per-process in-memory counter: the limit stays

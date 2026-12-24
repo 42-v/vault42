@@ -664,7 +664,7 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	// The change has committed by now, so a sweep that fails is tried once
 	// more and then reported rather than answered with a 500: the caller must
 	// learn that the password did change, and that the other sessions still
-	// stand (they can be revoked from the sessions page).
+	// stand (POST /admin/admins/{id}/sessions/revoke ends them).
 	revoked := h.revokeOtherSessions(ctx, admin.ID, session) == nil
 	if !revoked {
 		if err := h.revokeOtherSessions(ctx, admin.ID, session); err != nil {
@@ -841,7 +841,12 @@ func (h *AuthHandler) lockWhenSpent(ctx context.Context, admin *model.AdminUser,
 
 // revokeOtherSessions revokes every live session of adminID except keep.
 func (h *AuthHandler) revokeOtherSessions(ctx context.Context, adminID string, keep *model.AdminSession) error {
-	live, err := h.sessions.ListByAdmin(ctx, adminID)
+	return revokeAdminSessionsExcept(ctx, h.sessions, adminID, keep)
+}
+
+// revokeAdminSessionsExcept revokes every live session of adminID except keep.
+func revokeAdminSessionsExcept(ctx context.Context, sessions repository.AdminSessionRepository, adminID string, keep *model.AdminSession) error {
+	live, err := sessions.ListByAdmin(ctx, adminID)
 	if err != nil {
 		return err
 	}
@@ -849,7 +854,7 @@ func (h *AuthHandler) revokeOtherSessions(ctx context.Context, adminID string, k
 		if keep != nil && s.ID == keep.ID {
 			continue
 		}
-		if err := h.sessions.Revoke(ctx, s.ID); err != nil {
+		if err := sessions.Revoke(ctx, s.ID); err != nil {
 			return err
 		}
 	}

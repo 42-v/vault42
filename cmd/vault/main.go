@@ -831,6 +831,7 @@ func main() {
 		RecoveryPublicKey: recoveryPub,
 		AuditEvents:       auditRepo,
 		ServiceDocs:       serviceDocRepo,
+		Revocations:       postgres.NewRevocationFeedRepo(db),
 		LoginCountries:    loginCountryRepo,
 		MFALockouts:       mfaLockoutRepo,
 		Mint:              mintSvc,

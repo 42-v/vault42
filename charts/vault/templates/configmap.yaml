@@ -247,6 +247,7 @@ data:
   # account and is exempt from the erasure cascade by design, so the same
   # Art. 5(1)(e) argument applies and the same 0 default with it.
   VAULT_RECOVERY_RETENTION_DAYS: {{ .Values.recoveryRetentionDays | int64 | quote }}
+  VAULT_REVOCATION_FEED: {{ .Values.revocationFeed.enabled | quote }}
   # Service-scoped document store. Off at the binary's default, with all four
   # limits beside the switch: the switch alone would mount surface every
   # existing client-credentials holder can reach, running on ceilings the

@@ -374,6 +374,11 @@ type Config struct {
 	// was asked for hides the misconfiguration that produced the request.
 	MintAllowEmail bool
 
+	// RevocationFeed mounts GET /revocations (VAULT_REVOCATION_FEED). Off by
+	// default: it tells its holder which accounts signed out or were locked,
+	// banned or erased within the last access-token lifetime.
+	RevocationFeed bool
+
 	// SvcDocEnabled mounts the service-scoped JSON document store (VAULT_SVCDOC_ENABLED).
 	// Off by default: it is new surface reachable by every existing client-credentials
 	// holder, so enabling it is an explicit operator decision.
@@ -550,6 +555,8 @@ func Load() (*Config, error) {
 		MintMaxTTL:   envDuration("VAULT_MINT_MAX_TTL", 5*time.Minute),
 
 		MintAllowEmail: envBool("VAULT_MINT_ALLOW_EMAIL"),
+
+		RevocationFeed: envBool("VAULT_REVOCATION_FEED"),
 
 		SvcDocEnabled:       envBool("VAULT_SVCDOC_ENABLED"),
 		SvcDocSharedEnabled: envBool("VAULT_SVCDOC_SHARED_ENABLED"),

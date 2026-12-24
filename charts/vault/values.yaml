@@ -309,6 +309,13 @@ audit:
 # the escrow is the only recoverable copy of an erased account.
 recoveryRetentionDays: 0
 
+# ---- Revocation feed ----
+revocationFeed:
+  # -- Mount GET /revocations for service clients holding revocations:read
+  # (VAULT_REVOCATION_FEED). It names the accounts that signed out or were
+  # locked, banned or erased within the last access-token lifetime.
+  enabled: false
+
 # ---- Service-scoped JSON documents ----
 # New surface reachable by every existing client-credentials holder, so it is
 # off at the binary's default. All five render together: the switch alone would

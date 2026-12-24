@@ -213,6 +213,7 @@ var chainRouteGuards = map[string][]chainExpectation{
 	"DELETE /service/documents/{subject}/{key}": {{guards: chainMachine, limiter: "svcDocWriteRL", scope: `"svcdoc:write"`}},
 	"GET /service/documents/{subject}":          {{guards: chainMachine, limiter: "svcDocReadRL", scope: `"svcdoc:read"`}},
 	"POST /kms/unwrap":                          {{guards: chainMachine, limiter: "kmsUnwrapRL", scope: `"kms:unwrap"`}},
+	"GET /revocations":                          {{guards: chainMachine, limiter: "revocationsRL", scope: "handler.RevocationsScope"}},
 	"POST /mint":                                {{guards: chainMachine, limiter: "mintRL", scope: "handler.MintScope"}},
 }
 
@@ -628,6 +629,7 @@ var chainLimiterBudgets = map[string]struct{ limit, window string }{
 	"dataExportRL":    {"5", "time.Minute"},
 	"kmsUnwrapRL":     {"30", "time.Minute"},
 	"mintRL":          {"60", "time.Minute"},
+	"revocationsRL":   {"60", "time.Minute"},
 }
 
 // chainLimiterWeights pins the IP-intel weight on the credential-guessing
@@ -912,6 +914,7 @@ var chainAdminRoutePerms = map[string]string{ // #nosec G101 -- route to RBAC pe
 	"GET /admin/admins":                             "rbac.AdminsManage",
 	"POST /admin/admins":                            "rbac.AdminsCreate",
 	"POST /admin/admins/{id}/revoke":                "rbac.AdminsRevoke",
+	"POST /admin/admins/{id}/sessions/revoke":       "rbac.AdminsRevoke",
 	"POST /admin/admins/{id}/unlock":                "rbac.AdminsCreate",
 }
 

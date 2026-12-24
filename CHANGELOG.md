@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+* **A revocation feed for relying parties** (`GET /revocations`, off by default behind
+  `VAULT_REVOCATION_FEED`). A service that verifies tokens against the JWKS had no way to learn of a
+  ban or a sign-out before the token expired. The feed lists the accounts whose tokens stopped
+  counting within the last token lifetime, for service clients holding the new scope
+  `revocations:read`; `docs/relying-parties.md` section 3 has a client. Migration 055.
+
+* **An admin's sessions can be ended without deleting the account** (V42C-3):
+  `POST /admin/admins/{id}/sessions/revoke` (`admins:revoke`) and a Sign Out button on the Admins
+  page. On the caller's own account the session in use stays.
+
 ### Fixed -- security
 
 * **A blob upload could be replayed as a signing key (V42C-1).** Blobs and

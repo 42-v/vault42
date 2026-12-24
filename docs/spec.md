@@ -954,7 +954,7 @@ trusts vault42's JWKS. The controls are:
 - **Deny-by-default roles and scopes.** Both allow-lists start empty, so a freshly enabled mint
   issues bare subject assertions. `admin` and `super_admin` are refused whatever the list says, as
   are the vault42 capability scopes `mint:token`, `kms:unwrap`, `svcdoc:read`, `svcdoc:write`,
-  `admin`, `admin:read` and `admin:write`. A listed admin role or capability scope aborts startup.
+  `login:status`, `revocations:read`, `admin`, `admin:read` and `admin:write`. A listed admin role or capability scope aborts startup.
 - **Short, unclampable lifetimes.** A minted token cannot be revoked, because vault42 holds no
   record of it beyond the audit event, so its exposure window is its whole security story. The
   ceiling is 15 minutes, enforced in the constructor rather than left to configuration, and a
@@ -975,6 +975,26 @@ that is the point.
 
 **Source:** `internal/service/mint.go`, `internal/handler/mint.go`, `internal/server/server.go`,
 `internal/config/config.go`, `cmd/vault/main.go`
+
+### 6.6 Revocation Feed
+
+`GET /revocations` tells a relying party which accounts' access tokens stopped counting, so that it
+can refuse them without a call to vault42 per request. `api.md` is authoritative on the contract.
+
+- **Off by default** (`VAULT_REVOCATION_FEED`), and mounted for client-credentials tokens with the
+  scope `revocations:read` whose client is still active.
+- **What it reads.** The instants vault42's own account gate reads: `auth.users.sessions_valid_after`
+  (migration 048) and `auth.global_session_epoch` (051), plus `deleted_at` for an erased account,
+  whose erasure writes no stamp. A token counts when its `iat` is not earlier than the instant.
+- **The window** is `VAULT_ACCESS_TOKEN_TTL` plus a minute. A token issued before that has expired.
+  After lowering the lifetime, tokens issued under the longer one are not covered until they expire.
+- **Paging** is by account id, 1000 to a page. There is no "since" parameter: a revocation commits
+  after the instant it is stamped with, and an incremental reader would miss some.
+- **Rate limiting:** 60/min per `client_id`, falling back to the per-pod counter. It does not fail
+  closed, because a relying party that cannot read the feed honors a banned user's token for longer.
+
+**Source:** `internal/handler/revocations.go`, `internal/repository/postgres/revocation_feed.go`,
+`migrations/055_revocation_feed.sql`
 
 ---
 
@@ -1370,6 +1390,7 @@ material.
 | `GET /user/blobs/{id}` | 30 | 1 min | IP | In-memory fallback |
 | `GET /user/blobs/named/{name}` | 30 | 1 min | IP | In-memory fallback |
 | `GET /user/data-export` | 5 | 1 min | IP | In-memory fallback |
+| `GET /revocations` | 60 | 1 min | client_id | In-memory fallback |
 | `PUT /service/documents/{subject}/{key}` | 60 | 1 min | client_id (see below) | In-memory fallback |
 | `DELETE /service/documents/{subject}/{key}` | 60 | 1 min | client_id (see below) | In-memory fallback |
 | `GET /service/documents/{subject}/{key}` | 300 | 1 min | client_id (see below) | In-memory fallback |
@@ -2162,7 +2183,7 @@ Threat observation deployment. Extends production with auto-migration, embedded 
 
 ## 16. Endpoint Inventory
 
-**112 API routes: 63 on the main binary, 49 on the admin gateway.** This inventory is the complete
+**114 API routes: 64 on the main binary, 50 on the admin gateway.** This inventory is the complete
 set. `tests/spec/route_drift_test.go` parses `internal/server/server.go` and
 `internal/adminapi/router.go` with `go/ast` and fails the build if a route here does not exist, or
 if a route exists that is not here. Adding an endpoint without a row is not possible.
@@ -2273,6 +2294,7 @@ probing.
 | `DELETE` | `/user/blobs/named/{name}` | Bearer + Confirmed | 5/15m user | `VAULT_BLOB_QUOTA_BYTES` > 0 | Delete a blob by name |
 | `POST` | `/kms/unwrap` | Bearer + scope `kms:unwrap` | 30/m IP, fail-closed | `KMS_ROOT_KEY_FILE` set | KEK envelope-unwrap oracle (6.4) |
 | `POST` | `/mint` | Bearer + scope `mint:token` | 60/m client, fail-closed | `VAULT_MINT_ENABLED` | Sign a token for a caller-asserted subject (6.5) |
+| `GET` | `/revocations` | Bearer + scope `revocations:read` | 60/m client | `VAULT_REVOCATION_FEED` | Subjects whose access tokens no longer count (6.6) |
 | `PUT` | `/service/documents/{subject}/{key}` | Bearer + scope `svcdoc:write` | 60/m client | `VAULT_SVCDOC_ENABLED` | Store a service-scoped JSON document (7.8) |
 | `GET` | `/service/documents/{subject}/{key}` | Bearer + scope `svcdoc:read` | 300/m client | `VAULT_SVCDOC_ENABLED` | Read a service-scoped JSON document (7.8) |
 | `DELETE` | `/service/documents/{subject}/{key}` | Bearer + scope `svcdoc:write` | 60/m client | `VAULT_SVCDOC_ENABLED` | Delete a service-scoped JSON document (7.8) |
@@ -2334,6 +2356,7 @@ role must hold. Section 21 describes the behaviour.
 | `GET` | `/admin/admins` | Session | `admins:manage` | Always | List admin accounts |
 | `POST` | `/admin/admins` | Session | `admins:create` | Always | Create an admin (20-char minimum password) |
 | `POST` | `/admin/admins/{id}/revoke` | Session | `admins:revoke` | Always | Revoke an admin; self-revocation refused |
+| `POST` | `/admin/admins/{id}/sessions/revoke` | Session | `admins:revoke` | Always | End an admin's sessions, keeping the account; on the caller's own id the current session stays |
 | `POST` | `/admin/admins/{id}/unlock` | Session | `admins:create` | Always | Clear an admin's login lock and failed-login count |
 
 <!-- END ROUTE INVENTORY -->

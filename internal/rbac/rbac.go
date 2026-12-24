@@ -214,7 +214,7 @@ const (
 	// AdminsRevoke grants disabling an admin account, up to and including the
 	// last remaining super_admin, so it can lock a deployment out of its own
 	// admin plane.
-	// Route: POST /admin/admins/{id}/revoke. Tier: super_admin.
+	// Routes: POST /admin/admins/{id}/revoke, POST /admin/admins/{id}/sessions/revoke. Tier: super_admin.
 	AdminsRevoke Permission = "admins:revoke"
 
 	// The roles:* verbs govern auth.app_roles, the end-user role catalog, and

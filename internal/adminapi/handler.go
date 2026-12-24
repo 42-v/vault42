@@ -1476,6 +1476,67 @@ func (h *Handler) UnlockAdmin(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "unlocked", "id": id})
 }
 
+// RevokeAdminSessions handles POST /admin/admins/{id}/sessions/revoke.
+//
+// It signs one admin out everywhere and leaves the account alone: the answer to
+// a stolen admin session or a lost laptop, for which the only lever used to be
+// deleting the account (V42C-3). POST /admin/sessions/revoke-all is the control
+// for users and does not touch admin sessions.
+//
+// On the caller's own id the session making the request survives, so an admin
+// can end their other sessions without losing the one they are working in.
+func (h *Handler) RevokeAdminSessions(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" {
+		httputil.WriteError(w, http.StatusBadRequest, "missing_id")
+		return
+	}
+
+	target, err := h.admins.GetByID(r.Context(), id)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	if target == nil {
+		httputil.WriteError(w, http.StatusNotFound, "admin_not_found")
+		return
+	}
+
+	actor := GetAdmin(r.Context())
+	keptCurrent := actor.ID == id
+	if keptCurrent {
+		err = revokeAdminSessionsExcept(r.Context(), h.sessions, id, GetSession(r.Context()))
+	} else {
+		err = h.sessions.RevokeAllForAdmin(r.Context(), id)
+	}
+
+	outcome := "revoked"
+	if err != nil {
+		// Audited as well: a containment action that did not contain is the
+		// row somebody has to see.
+		outcome = "failed"
+		log.Printf("admin-gateway: sessions of admin %s NOT revoked: %v", id, err)
+	}
+	_ = h.auditLog.Log(r.Context(), audit.AdminSessionRevoke, actor.ID, "", r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{
+		"scope":                 "admin",
+		"target":                "admin_sessions",
+		"target_admin_id":       id,
+		"target_admin_username": target.Username,
+		"current_session_kept":  keptCurrent,
+		"outcome":               outcome,
+	})
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"status":               "sessions_revoked",
+		"id":                   id,
+		"current_session_kept": keptCurrent,
+	})
+}
+
 // RevokeAdmin handles POST /admin/admins/{id}/revoke.
 func (h *Handler) RevokeAdmin(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
