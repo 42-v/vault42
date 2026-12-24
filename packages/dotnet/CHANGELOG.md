@@ -1,6 +1,6 @@
 # Vault42 .NET SDK — Changelog
 
-## 1.4.0 — unreleased
+## 1.4.0 — 2026-12-24
 
 ### Fixed -- security
 

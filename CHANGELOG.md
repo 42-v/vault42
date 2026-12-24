@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 (2026-12-24)
+
+The fixes from the security review of 1.3.0, two additions, and the queued
+dependency updates. Three migrations (053 to 055). Three changes can need work
+from an operator or a client: JSON bodies must be labeled, Vault42.Blazor sends
+the token only to listed origins, and a revoked admin has to leave the seed file
+before the upgrade. See `docs/UPGRADING.md`.
 
 ### Added
 
@@ -182,6 +188,19 @@
   `password_min_length=` field reports the minimum against its profile floor
   (`15 (the floor)`, `above 15`), not as the configured number.
   `Config.String()` still redacts for its other callers.
+
+### Dependencies
+
+* **vite 8.4.2.** The nightly security scan had failed since 2026-12-17 on
+  CVE-2026-140097 (critical) in vite 8.3.5, the build tool of the web app and
+  the Vue SDK. vite is not in the image or in the published package.
+* The Go module, npm, GitHub Actions and base image updates that were queued.
+  The npm versions are the newest that were at least 12 days old.
+* Not taken: StyleCop.Analyzers 1.3.180, whose new rules the code base does not
+  meet, and Microsoft.Bcl.Cryptography and Microsoft.Extensions.Http 11.0.1. The
+  .NET packages target net10.0, and requiring 11.x would move every .NET 10 app
+  that uses them off the framework's own assemblies. They come with a net11.0
+  target.
 
 ## 1.3.0 (2026-12-12)
 
