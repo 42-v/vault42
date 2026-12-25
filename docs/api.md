@@ -3440,9 +3440,10 @@ An account is listed after a logout, a sign-out everywhere, a password change or
 | Status | Error | Description |
 |--------|-------|-------------|
 | 400 | `invalid_request` | `after` is not an account id |
-| 401 | `unauthorized` | No token |
+| 401 | `missing_authorization` | No token |
 | 401 | `invalid_token_type` | The token's `token_type` is not `client`, as with a user session |
-| 401 | `invalid_token` | The token is malformed or expired, or its client has been revoked |
+| 401 | `invalid_token` | The token is malformed or expired |
+| 401 | `unauthorized` | The token's client has been revoked or deleted |
 | 403 | `insufficient_scope` | Token lacks `revocations:read` |
 | 429 | `rate_limit_exceeded` | More than 60 requests in a minute |
 | 500 | `internal_error` | The feed could not be read. It is never answered as an empty list |
