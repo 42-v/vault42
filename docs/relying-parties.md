@@ -172,10 +172,10 @@ admin-ish subject.
 ## 3. Revocation is bounded, not immediate
 
 **The situation.** vault42 access tokens are stateless: nothing is stored, nothing is
-consulted per request. `POST /auth/logout` and an admin lock revoke *refresh* families, which
-stops renewal. They do not reach into an access token already in a client's hands. A platform
-that stores every issued access token and re-checks it per call has immediate revocation;
-vault42 does not.
+consulted by your service per request. vault42 itself refuses a token its account may no longer
+use, but a relying party that checks the signature and `exp` cannot know about a logout or a
+ban. A platform that stores every issued access token and re-checks it per call has immediate
+revocation; a relying party of vault42 does not.
 
 **The decision: vault42 stays stateless, and revocation is bounded by the access-token
 lifetime.**
@@ -191,11 +191,48 @@ within the access-token TTL.** With the default fifteen minutes, the worst case 
 minutes of a token that should not work. Say that number out loud in your own threat model
 rather than assuming zero.
 
-If your model genuinely cannot tolerate that window, the options in increasing cost are: lower
-`VAULT_ACCESS_TOKEN_TTL`, which is free and linear; have the relying party consult a small
-shared denylist of `jti` values for the immediate-ban case only, which keeps the fast path
-fast; or ask for that denylist inside vault42. Adding per-call introspection is the option
-that is not on this list.
+If your model cannot tolerate that window, lower `VAULT_ACCESS_TOKEN_TTL`, which is free and
+linear, or poll the revocation feed. Adding per-call introspection is the option that is not on
+this list.
+
+**The revocation feed** (from 1.4.0, off by default). With `VAULT_REVOCATION_FEED=true`,
+`GET /revocations` lists the accounts whose tokens were ended within the last token lifetime,
+each with the instant before which its tokens no longer count. Poll it in the background, once
+every ten to thirty seconds, and compare `iat` in memory: the window becomes the poll interval and
+no request waits for vault42. Register a service client with the scope `revocations:read` and
+nothing else. Continuing the verifier above:
+
+```python
+import time, requests
+
+class Revocations:
+    def __init__(self, token):          # token() returns a POST /client/token access token
+        self.token, self.before, self.all_before, self.read_at = token, {}, 0, 0.0
+
+    def poll(self):                     # from a background thread
+        before, all_before, after = {}, 0, None
+        while True:
+            page = requests.get(VAULT_ORIGIN + "/revocations", timeout=5,
+                                params={"after": after} if after else {},
+                                headers={"Authorization": "Bearer " + self.token()})
+            page.raise_for_status()     # keep the last list on an error
+            body = page.json()
+            before.update((r["sub"], r["before"]) for r in body["revoked"])
+            all_before = max(all_before, body.get("all_before", 0))
+            after = body.get("next")
+            if not after:
+                break
+        self.before, self.all_before, self.read_at = before, all_before, time.monotonic()
+
+    def check(self, claims):            # after verify(), for token_type Bearer
+        if claims["iat"] < max(self.all_before, self.before.get(claims["sub"], 0)):
+            raise PermissionError("token revoked")
+```
+
+Decide what happens when the feed cannot be read. Keeping the last list falls back to the
+fifteen-minute bound above; refusing every token once `read_at` is too old makes your service
+depend on vault42 being up. The list says who signed out or was banned recently, so treat it as
+personal data: keep it in memory and do not log it.
 
 ## 4. Minted tokens are short and are not refreshed
 

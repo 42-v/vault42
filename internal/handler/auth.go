@@ -134,6 +134,9 @@ func (h *AuthHandler) authenticateLoginClient(r *http.Request) (verifiedClientID
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	var input service.RegisterInput
 	if err := decodeJSON(r, &input); err != nil {
+		if refusedMediaType(w, err) {
+			return
+		}
 		WriteError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
@@ -172,6 +175,9 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var input service.LoginInput
 	if err := decodeJSON(r, &input); err != nil {
+		if refusedMediaType(w, err) {
+			return
+		}
 		WriteError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
@@ -384,7 +390,11 @@ func (h *AuthHandler) ConfirmPassword(w http.ResponseWriter, r *http.Request) {
 		// 401 invalid_password.
 		Password string `json:"password"` // #nosec G117 -- password field in request DTO, not stored
 	}
-	if err := decodeJSON(r, &req); err != nil || req.Password == "" {
+	decodeErr := decodeJSON(r, &req)
+	if refusedMediaType(w, decodeErr) {
+		return
+	}
+	if decodeErr != nil || req.Password == "" {
 		WriteError(w, http.StatusBadRequest, "password_required")
 		return
 	}

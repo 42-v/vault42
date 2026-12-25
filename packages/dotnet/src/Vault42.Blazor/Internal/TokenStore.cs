@@ -17,9 +17,11 @@ namespace Vault42.Blazor.Internal;
 /// <c>window.sessionStorage</c>, XSS-readable.</item>
 /// </list>
 ///
-/// There is no PKCE verifier or OAuth state slot here. The Vault server keeps both of those
-/// server-side for the flow it runs against the upstream IdP, and its callback redirect carries
-/// neither back to the app, so a browser-side copy could never be compared against anything.
+/// The login flow's own state and PKCE verifier (V42C-16) are kept in
+/// <c>window.sessionStorage</c> between <see cref="VaultAuthService.LoginAsync"/> and the
+/// callback, because the browser leaves the app in between and process memory does not survive
+/// the round trip. They are single-use: <see cref="TakeLoginFlowAsync"/> removes both whatever
+/// it finds.
 /// </summary>
 internal class TokenStore
 {
@@ -31,6 +33,8 @@ internal class TokenStore
     private string? _refreshTokenInMemory;
 
     private const string KeyRefreshToken = "vault_rt";
+    private const string KeyFlowState = "vault_oauth_state";
+    private const string KeyFlowVerifier = "vault_oauth_verifier";
 
     internal TokenStore(IJSRuntime js, RefreshTokenStorage refreshMode = RefreshTokenStorage.HttpOnlyCookieOnly)
     {
@@ -106,6 +110,33 @@ internal class TokenStore
     {
         ClearAccessToken();
         await ClearRefreshTokenAsync();
+    }
+
+    /// <summary>Keeps the state and PKCE verifier of the login flow being started.</summary>
+    internal async Task SetLoginFlowAsync(string state, string verifier)
+    {
+        await SetSessionStorageAsync(KeyFlowState, state);
+        await SetSessionStorageAsync(KeyFlowVerifier, verifier);
+    }
+
+    /// <summary>
+    /// Returns the kept state and verifier and removes both, so a callback can be checked against
+    /// them once and never again, whatever its outcome. The removal is in a <c>finally</c>: a read
+    /// that throws still clears both, and the exception reaches the caller.
+    /// </summary>
+    internal async Task<(string? State, string? Verifier)> TakeLoginFlowAsync()
+    {
+        try
+        {
+            var state = await GetSessionStorageAsync(KeyFlowState);
+            var verifier = await GetSessionStorageAsync(KeyFlowVerifier);
+            return (state, verifier);
+        }
+        finally
+        {
+            await RemoveSessionStorageAsync(KeyFlowState);
+            await RemoveSessionStorageAsync(KeyFlowVerifier);
+        }
     }
 
     private async Task SetSessionStorageAsync(string key, string value)

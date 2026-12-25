@@ -10,6 +10,8 @@ const mockRevokeSession = vi.fn()
 const mockRevokeAllSessions = vi.fn()
 const mockRenameDevice = vi.fn()
 const mockRemoveDevice = vi.fn()
+const mockLogout = vi.fn()
+const mockPush = vi.fn()
 
 type Session = {
   id: string
@@ -41,7 +43,12 @@ const mockError = ref<{ code: string } | null>(null)
 // Drives which slot the auth guard renders (default = authenticated).
 const mockGuardLoading = ref(false)
 
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: mockPush }),
+}))
+
 vi.mock('@vault42/vue', () => ({
+  useAuth: () => ({ logout: mockLogout }),
   useSessions: () => ({
     sessions: mockSessions,
     devices: mockDevices,
@@ -125,6 +132,7 @@ describe('SessionsView', () => {
     mockRevokeAllSessions.mockResolvedValue(undefined)
     mockRenameDevice.mockResolvedValue(undefined)
     mockRemoveDevice.mockResolvedValue(undefined)
+    mockLogout.mockResolvedValue(undefined)
   })
 
   // ---- Sessions list ----
@@ -275,6 +283,19 @@ describe('SessionsView', () => {
     expect(mockRevokeSession).not.toHaveBeenCalled()
   })
 
+  it('signs out here too and goes to the login page after revoke-all', async () => {
+    // Revoke-all ends the session in use as well, so the page must not go on
+    // looking signed in.
+    mockSessions.value = [makeSession({ id: 'sess_1' })]
+    const wrapper = mountView()
+
+    await wrapper.findAll('button').find(b => b.text() === 'Revoke All')!.trigger('click')
+    await flushPromises()
+
+    expect(mockLogout).toHaveBeenCalledOnce()
+    expect(mockPush).toHaveBeenCalledWith('/login')
+  })
+
   it('leaves every row in place when revoke-all fails', async () => {
     mockSessions.value = [makeSession({ id: 'sess_1', friendly_name: 'Laptop' }), makeSession({ id: 'sess_2', friendly_name: 'Phone' })]
     mockRevokeAllSessions.mockImplementation(async () => {
@@ -287,6 +308,8 @@ describe('SessionsView', () => {
 
     expect(wrapper.find('.vault42-alert-error').text()).toBe('Your session has expired. Please sign in again.')
     expect(sessionRows(wrapper)).toHaveLength(2)
+    expect(mockLogout).not.toHaveBeenCalled()
+    expect(mockPush).not.toHaveBeenCalled()
   })
 
   // ---- Devices ----

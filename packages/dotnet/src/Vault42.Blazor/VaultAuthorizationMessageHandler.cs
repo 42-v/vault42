@@ -4,7 +4,8 @@ namespace Vault42.Blazor;
 
 /// <summary>
 /// DelegatingHandler that automatically attaches the Vault Bearer access token
-/// to outgoing HTTP requests. Register with HttpClient via AddHttpMessageHandler.
+/// to outgoing HTTP requests for the Authority's origin and the configured
+/// <see cref="VaultBlazorOptions.ApiOrigins"/>. Register with HttpClient via AddHttpMessageHandler.
 /// </summary>
 public sealed class VaultAuthorizationMessageHandler : DelegatingHandler
 {
@@ -27,12 +28,17 @@ public sealed class VaultAuthorizationMessageHandler : DelegatingHandler
     /// duplicate a state change; those methods surface the 401 to the caller instead. There is at
     /// most one retry, and only when a token was already held, so an anonymous request that gets a
     /// 401 is returned as-is.
+    /// <para>A request to any other origin than the Authority's or one in
+    /// <see cref="VaultBlazorOptions.ApiOrigins"/> is sent as the caller built it, without the
+    /// token and without the refresh-and-retry. The token used to go to whatever host the client
+    /// was pointed at, and a 401 from that host made the handler refresh and send it the new token
+    /// too.</para>
     /// </remarks>
     protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
         CancellationToken cancellationToken)
     {
-        var token = _authService.AccessToken;
+        var token = _authService.MaySendTokenTo(request.RequestUri) ? _authService.AccessToken : null;
         if (!string.IsNullOrEmpty(token))
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);

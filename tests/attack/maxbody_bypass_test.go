@@ -71,7 +71,7 @@ func serveThroughChain(t *testing.T, method, path string, bodyBytes int) *bodyPr
 	if bodyBytes > 0 {
 		body = strings.NewReader(strings.Repeat("A", bodyBytes))
 	}
-	req := httptest.NewRequest(method, path, body)
+	req := newJSONRequest(method, path, body)
 	h.ServeHTTP(httptest.NewRecorder(), req)
 	return probe
 }

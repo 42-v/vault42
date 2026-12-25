@@ -428,6 +428,17 @@ render, naming the setting, when `mint.enabled` is true and `mint.audience` is e
 `origin` -- the same two refusals `Config.Validate` makes, moved to install time so the operator reads
 the reason instead of finding it one line deep in a `CrashLoopBackOff`.
 
+### Revocation Feed
+
+Off by default. Lets a relying party poll which accounts' access tokens no longer count, so it can
+refuse a banned or signed-out user before the token expires. The contract is in
+[`api.md`](api.md#revocation-feed), the client side in
+[`relying-parties.md`](relying-parties.md#3-revocation-is-bounded-not-immediate).
+
+| Variable | Type | Default | Required | Description |
+|----------|------|---------|----------|-------------|
+| `VAULT_REVOCATION_FEED` | bool | `false` | No | Mounts `GET /revocations`, for service clients holding the scope `revocations:read`. It names the accounts that signed out or were locked, banned or erased within the last access-token lifetime. |
+
 ### Service-Scoped JSON Documents
 
 Off by default. Lets a registered service store arbitrary JSON against a subject, encrypted at rest.
@@ -905,6 +916,7 @@ Key Helm values and their corresponding env vars:
 | `audit.retentionDays` | `VAULT_AUDIT_RETENTION_DAYS` |
 | `audit.flushInterval` | `VAULT_AUDIT_FLUSH_INTERVAL` (rendered only when set) |
 | `recoveryRetentionDays` | `VAULT_RECOVERY_RETENTION_DAYS` |
+| `revocationFeed.enabled` | `VAULT_REVOCATION_FEED` |
 | `svcdoc.enabled` | `VAULT_SVCDOC_ENABLED` |
 | `svcdoc.sharedEnabled` | `VAULT_SVCDOC_SHARED_ENABLED` |
 | `svcdoc.maxSize` | `VAULT_SVCDOC_MAX_SIZE` |

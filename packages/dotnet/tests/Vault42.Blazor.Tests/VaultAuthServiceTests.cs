@@ -37,14 +37,13 @@ public class VaultAuthServiceTests
 
         var (uri, forceLoad) = Assert.Single(h.Navigation.Navigations);
         Assert.True(forceLoad, "the authorize redirect must leave the SPA, not route inside it");
-        Assert.Equal(Authority + "/auth/oauth2/authorize?provider=github", uri);
+        Assert.StartsWith(Authority + "/auth/oauth2/authorize?provider=github&", uri);
     }
 
-    // provider is the only parameter GET /auth/oauth2/authorize reads, and it is
-    // answered 400 unknown_provider without one. Sending the OAuth2 parameters
-    // the SDK used to send -- response_type, client_id, redirect_uri,
-    // code_challenge, state, scope -- reached exactly that 400, because none of
-    // them is the one the server wants.
+    // GET /auth/oauth2/authorize reads provider and the app's binding of the
+    // browser leg (V42C-16), and nothing else. Sending the OAuth2 parameters the
+    // SDK once sent -- response_type, client_id, redirect_uri, scope -- is
+    // pointless, and a plain or missing code_challenge_method is refused.
     [Fact]
     public async Task LoginAsync_SendsNothingTheServerDoesNotRead()
     {
@@ -53,7 +52,34 @@ public class VaultAuthServiceTests
         await h.Service.LoginAsync();
 
         var query = System.Web.HttpUtility.ParseQueryString(new Uri(h.Navigation.LastUri!).Query);
-        Assert.Equal(new[] { "provider" }, query.AllKeys);
+        Assert.Equal(new[] { "provider", "app_state", "code_challenge", "code_challenge_method" }, query.AllKeys);
+        Assert.Equal("S256", query["code_challenge_method"]);
+    }
+
+    // V42C-16. The state and verifier are kept for the callback, the state goes
+    // out as app_state and the verifier only as its S256; each login gets fresh
+    // ones.
+    [Fact]
+    public async Task LoginAsync_KeepsAFreshStateAndVerifierAndSendsTheirBinding()
+    {
+        var h = new Harness();
+
+        await h.Service.LoginAsync();
+        var first = System.Web.HttpUtility.ParseQueryString(new Uri(h.Navigation.LastUri!).Query);
+        var state = h.Js.Session["vault_oauth_state"];
+        var verifier = h.Js.Session["vault_oauth_verifier"];
+
+        Assert.Equal(43, state.Length);
+        Assert.Equal(43, verifier.Length);
+        Assert.Equal(state, first["app_state"]);
+        var s256 = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(verifier)))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        Assert.Equal(s256, first["code_challenge"]);
+        Assert.DoesNotContain(verifier, h.Navigation.LastUri!);
+
+        await h.Service.LoginAsync();
+        Assert.NotEqual(state, h.Js.Session["vault_oauth_state"]);
+        Assert.NotEqual(verifier, h.Js.Session["vault_oauth_verifier"]);
     }
 
     [Fact]
@@ -63,7 +89,7 @@ public class VaultAuthServiceTests
 
         await h.Service.LoginAsync();
 
-        Assert.Equal(Authority + "/auth/oauth2/authorize?provider=a%20b%26c", h.Navigation.LastUri);
+        Assert.StartsWith(Authority + "/auth/oauth2/authorize?provider=a%20b%26c&", h.Navigation.LastUri);
     }
 
     // ---- callback ----
@@ -71,9 +97,10 @@ public class VaultAuthServiceTests
     public async Task HandleCallback_ExchangesTheCodeAndEstablishesTheSession()
     {
         var h = new Harness();
+        var state = await h.StartLoginAsync();
         h.Http.Enqueue(HttpStatusCode.OK, TokenJson("access-1", null, 900));
 
-        var ok = await h.Service.HandleCallbackAsync($"{CallbackPage}#code=one-time-code");
+        var ok = await h.Service.HandleCallbackAsync($"{CallbackPage}#code=one-time-code&state={state}");
 
         Assert.True(ok);
         Assert.Equal("access-1", h.Service.AccessToken);
@@ -85,19 +112,88 @@ public class VaultAuthServiceTests
     }
 
     // POST /auth/oauth2/exchange decodes with DisallowUnknownFields, so anything
-    // beside "code" is a 400 invalid_request. This is the assertion that stops a
-    // future change from reintroducing the OAuth2-shaped body.
+    // beside "code" and "code_verifier" is a 400 invalid_request. This is the
+    // assertion that stops a future change from reintroducing the OAuth2-shaped
+    // body, and that the verifier kept at login is the one sent (V42C-16).
     [Fact]
-    public async Task HandleCallback_SendsTheCodeAndNothingElse()
+    public async Task HandleCallback_SendsTheCodeAndTheKeptVerifierAndNothingElse()
     {
         var h = new Harness();
+        var state = await h.StartLoginAsync();
+        var verifier = h.Js.Session["vault_oauth_verifier"];
         h.Http.Enqueue(HttpStatusCode.OK, TokenJson("access-1", null, 900));
 
-        await h.Service.HandleCallbackAsync($"{CallbackPage}#code=one-time-code");
+        await h.Service.HandleCallbackAsync($"{CallbackPage}#code=one-time-code&state={state}");
 
         using var body = JsonDocument.Parse(Assert.Single(h.Http.Requests).Body);
-        Assert.Equal(new[] { "code" }, body.RootElement.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal(new[] { "code", "code_verifier" }, body.RootElement.EnumerateObject().Select(p => p.Name).ToArray());
         Assert.Equal("one-time-code", body.RootElement.GetProperty("code").GetString());
+        Assert.Equal(verifier, body.RootElement.GetProperty("code_verifier").GetString());
+    }
+
+    // V42C-16. A callback whose state is not the one this tab kept -- a code
+    // planted by a link the user did not start, or a second use of a finished
+    // flow -- is refused before any exchange, and the kept flow is cleared
+    // whatever the outcome.
+    [Theory]
+    [InlineData(false, "#code=planted-code&state=not-the-kept-state")]
+    [InlineData(false, "#code=planted-code")]
+    [InlineData(false, "#code=planted-code&state=")]
+    [InlineData(true, "#code=planted-code&state=any")]
+    public async Task HandleCallback_AStateThatIsNotTheKeptOne_IsRefused(bool noFlow, string fragment)
+    {
+        var h = new Harness();
+        if (!noFlow)
+            await h.StartLoginAsync();
+
+        Assert.False(await h.Service.HandleCallbackAsync(CallbackPage + fragment));
+        Assert.Empty(h.Http.Requests);
+        Assert.False(h.Js.Session.ContainsKey("vault_oauth_state"));
+        Assert.False(h.Js.Session.ContainsKey("vault_oauth_verifier"));
+    }
+
+    [Fact]
+    public async Task HandleCallback_AFinishedFlowCannotBeReplayed()
+    {
+        var h = new Harness();
+        var state = await h.StartLoginAsync();
+        h.Http.Enqueue(HttpStatusCode.OK, TokenJson("access-1", null, 900));
+        var callback = $"{CallbackPage}#code=one-time-code&state={state}";
+
+        Assert.True(await h.Service.HandleCallbackAsync(callback));
+        Assert.False(h.Js.Session.ContainsKey("vault_oauth_state"));
+        Assert.False(await h.Service.HandleCallbackAsync(callback));
+        Assert.Single(h.Http.Requests);
+    }
+
+    // A storage read that throws (an interop failure) still clears the kept flow, and the
+    // callback is a refusal rather than an exception, as HandleCallbackAsync promises.
+    [Theory]
+    [InlineData("vault_oauth_state")]
+    [InlineData("vault_oauth_verifier")]
+    public async Task HandleCallback_AStorageReadThatThrows_ClearsTheFlowAndIsRefused(string brokenKey)
+    {
+        var h = new Harness();
+        var state = await h.StartLoginAsync();
+        h.Js.ThrowOnGet = brokenKey;
+
+        Assert.False(await h.Service.HandleCallbackAsync($"{CallbackPage}#code=one-time-code&state={state}"));
+        Assert.Empty(h.Http.Requests);
+        Assert.False(h.Js.Session.ContainsKey("vault_oauth_state"));
+        Assert.False(h.Js.Session.ContainsKey("vault_oauth_verifier"));
+    }
+
+    // The kept state alone is not enough: a flow whose verifier went missing
+    // cannot answer the challenge, so it is not exchanged.
+    [Fact]
+    public async Task HandleCallback_AKeptStateWithoutItsVerifier_IsRefused()
+    {
+        var h = new Harness();
+        var state = await h.StartLoginAsync();
+        h.Js.Session.Remove("vault_oauth_verifier");
+
+        Assert.False(await h.Service.HandleCallbackAsync($"{CallbackPage}#code=one-time-code&state={state}"));
+        Assert.Empty(h.Http.Requests);
     }
 
     // The code is in the fragment on purpose: a fragment never leaves the
@@ -108,8 +204,9 @@ public class VaultAuthServiceTests
     public async Task HandleCallback_DoesNotReadTheCodeFromTheQueryString()
     {
         var h = new Harness();
+        var state = await h.StartLoginAsync();
 
-        Assert.False(await h.Service.HandleCallbackAsync($"{CallbackPage}?code=one-time-code"));
+        Assert.False(await h.Service.HandleCallbackAsync($"{CallbackPage}?code=one-time-code#state={state}"));
         Assert.Empty(h.Http.Requests);
     }
 
@@ -119,21 +216,23 @@ public class VaultAuthServiceTests
     public async Task HandleCallback_ProviderReportedError_IsRefusedWithoutAnExchange()
     {
         var h = new Harness();
+        var state = await h.StartLoginAsync();
 
-        Assert.False(await h.Service.HandleCallbackAsync($"{CallbackPage}#error=verification_required"));
+        Assert.False(await h.Service.HandleCallbackAsync($"{CallbackPage}#error=verification_required&state={state}"));
         Assert.Empty(h.Http.Requests);
     }
 
     [Theory]
     [InlineData("")]
     [InlineData("#")]
-    [InlineData("#code=")]
-    [InlineData("#state=only")]
+    [InlineData("#code=&state={0}")]
+    [InlineData("#state={0}")]
     public async Task HandleCallback_WithoutACode_IsRefused(string fragment)
     {
         var h = new Harness();
+        var state = await h.StartLoginAsync();
 
-        Assert.False(await h.Service.HandleCallbackAsync(CallbackPage + fragment));
+        Assert.False(await h.Service.HandleCallbackAsync(CallbackPage + string.Format(System.Globalization.CultureInfo.InvariantCulture, fragment, state)));
         Assert.Empty(h.Http.Requests);
     }
 
@@ -143,9 +242,10 @@ public class VaultAuthServiceTests
     public async Task HandleCallback_ExchangeRejects_IsRefused()
     {
         var h = new Harness();
+        var state = await h.StartLoginAsync();
         h.Http.Enqueue(HttpStatusCode.BadRequest, "{\"error\":\"invalid_or_expired_code\"}");
 
-        Assert.False(await h.Service.HandleCallbackAsync($"{CallbackPage}#code=one-time-code"));
+        Assert.False(await h.Service.HandleCallbackAsync($"{CallbackPage}#code=one-time-code&state={state}"));
         Assert.Null(h.Service.AccessToken);
     }
 
@@ -154,9 +254,10 @@ public class VaultAuthServiceTests
     public async Task HandleCallback_ExchangeAnswersWithoutAnAccessToken_IsRefused()
     {
         var h = new Harness();
+        var state = await h.StartLoginAsync();
         h.Http.Enqueue(HttpStatusCode.OK, "{\"token_type\":\"Bearer\",\"expires_in\":900}");
 
-        Assert.False(await h.Service.HandleCallbackAsync($"{CallbackPage}#code=one-time-code"));
+        Assert.False(await h.Service.HandleCallbackAsync($"{CallbackPage}#code=one-time-code&state={state}"));
         Assert.False(h.Service.IsAuthenticated);
     }
 
@@ -179,9 +280,10 @@ public class VaultAuthServiceTests
         string contentType, string body)
     {
         var h = new Harness();
+        var state = await h.StartLoginAsync();
         h.Http.Enqueue(HttpStatusCode.OK, body, contentType);
 
-        Assert.False(await h.Service.HandleCallbackAsync($"{CallbackPage}#code=one-time-code"));
+        Assert.False(await h.Service.HandleCallbackAsync($"{CallbackPage}#code=one-time-code&state={state}"));
         Assert.Null(h.Service.AccessToken);
     }
 
@@ -627,5 +729,12 @@ public class VaultAuthServiceTests
         internal VaultAuthenticationStateProvider AuthState { get; }
 
         internal VaultAuthService Service { get; }
+
+        /// <summary>Starts a login, as the app's sign-in button would, and returns the kept state.</summary>
+        internal async Task<string> StartLoginAsync()
+        {
+            await Service.LoginAsync();
+            return Js.Session["vault_oauth_state"];
+        }
     }
 }

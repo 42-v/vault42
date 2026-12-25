@@ -35,7 +35,7 @@ func v3StoredBlob(t *testing.T) (*httptest.ResponseRecorder, string) {
 	t.Helper()
 	h, stored := v5Handler(t, 1<<20)
 
-	req := v5Authenticated(httptest.NewRequest(http.MethodPost, "/user/blobs", bytes.NewReader([]byte("stored bytes"))))
+	req := v5Authenticated(newJSONRequest(http.MethodPost, "/user/blobs", bytes.NewReader([]byte("stored bytes"))))
 	rec := httptest.NewRecorder()
 	h.Upload(rec, req)
 	if rec.Code != http.StatusCreated {

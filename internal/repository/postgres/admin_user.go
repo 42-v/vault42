@@ -114,6 +114,67 @@ func (r *AdminUserRepo) Update(ctx context.Context, user *model.AdminUser) error
 	return nil
 }
 
+// SetPendingTOTPSecret stores the secret TOTP setup hands out.
+//
+// Conditional in the statement, not in the caller. TOTPSetup decides on the row
+// SessionAuth read at the start of the request, and used to write it back
+// whole through Update with totp_verified = FALSE. A setup from a second
+// password-only session that was already past SessionAuth when the owner's
+// enrolment committed therefore un-enrolled the account and replaced the
+// secret with one only that session knew. It also wrote username and role from
+// the stale read; this statement writes neither.
+func (r *AdminUserRepo) SetPendingTOTPSecret(ctx context.Context, id, secretEnc string) error {
+	tag, err := r.db.Pool.Exec(ctx, `
+		UPDATE auth.admin_users
+		SET totp_secret_enc = $2, updated_at = NOW()
+		WHERE id = $1 AND totp_verified = FALSE`, id, secretEnc)
+	if err != nil {
+		return fmt.Errorf("set pending admin totp secret: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return repository.ErrTOTPAlreadyVerified
+	}
+	return nil
+}
+
+// EnrollTOTP completes the enrolment SetPendingTOTPSecret began.
+//
+// The secret is part of the condition, so the code that was checked and the
+// secret that becomes the second factor are the same one. TOTPVerify used to
+// write its copy of the row back through Update: a verify held open while the
+// owner enrolled put the intruder's secret over the owner's.
+func (r *AdminUserRepo) EnrollTOTP(ctx context.Context, id, secretEnc string) error {
+	tag, err := r.db.Pool.Exec(ctx, `
+		UPDATE auth.admin_users
+		SET totp_verified = TRUE, updated_at = NOW()
+		WHERE id = $1 AND totp_verified = FALSE AND totp_secret_enc = $2`, id, secretEnc)
+	if err != nil {
+		return fmt.Errorf("enroll admin totp: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return repository.ErrTOTPAlreadyVerified
+	}
+	return nil
+}
+
+// UpdatePassword is the write behind POST /admin/admins/me/password (V42C-7).
+// The old hash is part of the condition, so of two changes that verified the
+// same current password only the first commits; the second finds a different
+// hash and is told so rather than silently overwriting it.
+func (r *AdminUserRepo) UpdatePassword(ctx context.Context, id, currentHash, newHash string) error {
+	tag, err := r.db.Pool.Exec(ctx, `
+		UPDATE auth.admin_users
+		SET password_hash = $3, updated_at = NOW()
+		WHERE id = $1 AND password_hash = $2`, id, currentHash, newHash)
+	if err != nil {
+		return fmt.Errorf("update admin password: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return repository.ErrAdminPasswordStale
+	}
+	return nil
+}
+
 // IncrementFailedLogin atomically increments the failed login counter and returns the new count.
 //
 // A lock that has run out takes the count with it. The counter used to be reset
@@ -134,6 +195,17 @@ func (r *AdminUserRepo) IncrementFailedLogin(ctx context.Context, id string) (in
 		return 0, fmt.Errorf("increment admin failed login: %w", err)
 	}
 	return newCount, nil
+}
+
+// RefundLoginAttempt gives back one attempt IncrementFailedLogin reserved,
+// when the credential it was reserved for was right or was never checked.
+func (r *AdminUserRepo) RefundLoginAttempt(ctx context.Context, id string) error {
+	_, err := r.db.Pool.Exec(ctx,
+		`UPDATE auth.admin_users SET failed_login_count = GREATEST(failed_login_count - 1, 0) WHERE id=$1`, id)
+	if err != nil {
+		return fmt.Errorf("refund admin login attempt: %w", err)
+	}
+	return nil
 }
 
 // ResetFailedLogin resets the failed login counter to zero and lifts any lock.

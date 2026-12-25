@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -112,10 +113,21 @@ func GenerateRSAKeyPair() (*rsa.PrivateKey, error) {
 // LoadSigningKeyPEM parses an RSA private key from PKCS#8 PEM data and derives
 // a deterministic kid from the public key modulus. Used to share the same
 // signing key across all pods for horizontal scaling.
+//
+// The input must be exactly one PEM block: nothing in front of it and nothing
+// after it. pem.Decode on its own skips any bytes before the first block and
+// hands back whatever follows, so a key could be carried inside a larger
+// plaintext of someone else's making, such as a blob the vault sealed under the
+// same master key for an ordinary user (V42C-1). Both writers satisfy the rule
+// as they are: the keystore stores what MarshalSigningKeyPEM produced, and
+// config.LoadSecret trims the surrounding whitespace off a key file.
 func LoadSigningKeyPEM(pemData []byte) (*rsa.PrivateKey, string, error) {
-	block, _ := pem.Decode(pemData)
+	block, rest := pem.Decode(pemData)
 	if block == nil {
 		return nil, "", errors.New("crypto: no PEM block found in signing key")
+	}
+	if len(rest) != 0 || !bytes.HasPrefix(pemData, []byte("-----BEGIN ")) {
+		return nil, "", errors.New("crypto: signing key has bytes outside its single PEM block")
 	}
 
 	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
@@ -157,9 +169,10 @@ func MarshalSigningKeyPEM(key *rsa.PrivateKey) ([]byte, error) {
 // break, but the fix costs nothing.
 //
 // Changing the derivation does not disturb existing keys. Both call sites derive
-// the kid once, when a key is generated or imported, and store it; nothing
-// recomputes a kid and compares it against a stored one, so keys already in the
-// keystore keep the id they were filed under and the JWKS keeps publishing it.
+// the kid once, when a key is generated or imported, and store it. The one place
+// that recomputes a kid, KIDMatchesPublicKey at keystore load, accepts the
+// modulus-only derivation too, so keys filed under it keep their id and the JWKS
+// keeps publishing it.
 func KIDFromPublicKey(pub *rsa.PublicKey) string {
 	// MarshalPKIXPublicKey fails only for a key type it does not understand, and
 	// this one is *rsa.PublicKey. Falling back to the modulus keeps the function
@@ -171,6 +184,25 @@ func KIDFromPublicKey(pub *rsa.PublicKey) string {
 	h := sha256.Sum256(der)
 	s := hex.EncodeToString(h[:8])
 	return s[:8] + "-" + s[8:]
+}
+
+// KIDMatchesPublicKey reports whether kid is the id this vault derives for pub:
+// KIDFromPublicKey's form, or the modulus-only form it replaced, under which
+// keys generated before 1.0.0 are still filed.
+//
+// The keystore refuses a row that fails this before opening it. A kid is the
+// AEAD associated data its row's private key is sealed under, so a kid of any
+// other shape is associated data some other part of the vault chose, and a
+// ciphertext that opens under it was sealed for that part, not as a signing key
+// (V42C-1: a blob's "<id>:<pseudonym>"). Tying the kid to the public half also
+// means a row cannot borrow the kid of a key it does not hold.
+func KIDMatchesPublicKey(kid string, pub *rsa.PublicKey) bool {
+	if kid == KIDFromPublicKey(pub) {
+		return true
+	}
+	h := sha256.Sum256(pub.N.Bytes())
+	s := hex.EncodeToString(h[:8])
+	return kid == s[:8]+"-"+s[8:]
 }
 
 // SignToken creates a signed RS256 JWT with the given claims and key ID.

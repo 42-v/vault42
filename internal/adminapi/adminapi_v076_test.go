@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +28,9 @@ import (
 // ---------------------------------------------------------------------------
 
 type fakeAdminRepo struct {
+	// mu makes the fake safe for the concurrent login tests; every method
+	// holds it.
+	mu         sync.Mutex
 	users      map[string]*model.AdminUser
 	failed     map[string]int
 	errGetByID error
@@ -43,6 +47,8 @@ func newFakeAdminRepo() *fakeAdminRepo {
 }
 
 func (m *fakeAdminRepo) Create(_ context.Context, u *model.AdminUser) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.errCreate != nil {
 		return m.errCreate
 	}
@@ -51,6 +57,8 @@ func (m *fakeAdminRepo) Create(_ context.Context, u *model.AdminUser) error {
 }
 
 func (m *fakeAdminRepo) GetByID(_ context.Context, id string) (*model.AdminUser, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.errGetByID != nil {
 		return nil, m.errGetByID
 	}
@@ -63,6 +71,8 @@ func (m *fakeAdminRepo) GetByID(_ context.Context, id string) (*model.AdminUser,
 }
 
 func (m *fakeAdminRepo) GetByUsername(_ context.Context, username string) (*model.AdminUser, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.errGetByU != nil {
 		return nil, m.errGetByU
 	}
@@ -76,6 +86,8 @@ func (m *fakeAdminRepo) GetByUsername(_ context.Context, username string) (*mode
 }
 
 func (m *fakeAdminRepo) List(_ context.Context) ([]*model.AdminUser, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	out := make([]*model.AdminUser, 0, len(m.users))
 	for _, u := range m.users {
 		cp := *u
@@ -85,6 +97,8 @@ func (m *fakeAdminRepo) List(_ context.Context) ([]*model.AdminUser, error) {
 }
 
 func (m *fakeAdminRepo) Count(_ context.Context) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.errCount != nil {
 		return 0, m.errCount
 	}
@@ -92,6 +106,8 @@ func (m *fakeAdminRepo) Count(_ context.Context) (int, error) {
 }
 
 func (m *fakeAdminRepo) Update(_ context.Context, u *model.AdminUser) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.errUpdate != nil {
 		return m.errUpdate
 	}
@@ -99,7 +115,56 @@ func (m *fakeAdminRepo) Update(_ context.Context, u *model.AdminUser) error {
 	return nil
 }
 
+// SetPendingTOTPSecret keeps the production statement's condition: an enrolled
+// (or absent) account is not written.
+func (m *fakeAdminRepo) SetPendingTOTPSecret(_ context.Context, id, secretEnc string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.errUpdate != nil {
+		return m.errUpdate
+	}
+	u, ok := m.users[id]
+	if !ok || u.TOTPVerified {
+		return repository.ErrTOTPAlreadyVerified
+	}
+	u.TOTPSecretEnc = secretEnc
+	return nil
+}
+
+// EnrollTOTP keeps the production statement's condition: the pending secret is
+// the one named, and the account is not enrolled.
+func (m *fakeAdminRepo) EnrollTOTP(_ context.Context, id, secretEnc string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.errUpdate != nil {
+		return m.errUpdate
+	}
+	u, ok := m.users[id]
+	if !ok || u.TOTPVerified || u.TOTPSecretEnc != secretEnc {
+		return repository.ErrTOTPAlreadyVerified
+	}
+	u.TOTPVerified = true
+	return nil
+}
+
+// UpdatePassword mirrors the repository's compare-and-set on the old hash.
+func (m *fakeAdminRepo) UpdatePassword(_ context.Context, id, currentHash, newHash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.errUpdate != nil {
+		return m.errUpdate
+	}
+	u, ok := m.users[id]
+	if !ok || u.PasswordHash != currentHash {
+		return repository.ErrAdminPasswordStale
+	}
+	u.PasswordHash = newHash
+	return nil
+}
+
 func (m *fakeAdminRepo) IncrementFailedLogin(_ context.Context, id string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.errIncr != nil {
 		return 0, m.errIncr
 	}
@@ -116,8 +181,23 @@ func (m *fakeAdminRepo) IncrementFailedLogin(_ context.Context, id string) (int,
 	return m.failed[id], nil
 }
 
+// RefundLoginAttempt mirrors the repository: one back, never below zero.
+func (m *fakeAdminRepo) RefundLoginAttempt(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failed[id] > 0 {
+		m.failed[id]--
+	}
+	if u, ok := m.users[id]; ok {
+		u.FailedLoginCount = m.failed[id]
+	}
+	return nil
+}
+
 // ResetFailedLogin mirrors the repository: the counter and the lock go together.
 func (m *fakeAdminRepo) ResetFailedLogin(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.failed[id] = 0
 	if u, ok := m.users[id]; ok {
 		u.FailedLoginCount = 0
@@ -127,6 +207,8 @@ func (m *fakeAdminRepo) ResetFailedLogin(_ context.Context, id string) error {
 }
 
 func (m *fakeAdminRepo) LockUntil(_ context.Context, id string, until time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if u, ok := m.users[id]; ok {
 		u.LockedUntil = &until
 	}
@@ -135,6 +217,8 @@ func (m *fakeAdminRepo) LockUntil(_ context.Context, id string, until time.Time)
 
 // UpdateLastTOTPCounter mirrors the repository's compare-and-set.
 func (m *fakeAdminRepo) UpdateLastTOTPCounter(_ context.Context, id string, c int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	u, ok := m.users[id]
 	if !ok || u.LastTOTPCounter >= c {
 		return repository.ErrTOTPCounterNotAdvanced
@@ -144,6 +228,8 @@ func (m *fakeAdminRepo) UpdateLastTOTPCounter(_ context.Context, id string, c in
 }
 
 func (m *fakeAdminRepo) UpdateLastLogin(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if u, ok := m.users[id]; ok {
 		now := time.Now()
 		u.LastLoginAt = &now
@@ -152,6 +238,8 @@ func (m *fakeAdminRepo) UpdateLastLogin(_ context.Context, id string) error {
 }
 
 func (m *fakeAdminRepo) Revoke(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.errRevoke != nil {
 		return m.errRevoke
 	}
@@ -418,7 +506,10 @@ func TestRotateClientSecret_SuccessRotatesHash(t *testing.T) {
 	var updated *model.Client
 	clients := &mocks.MockClientRepo{
 		GetByIDFn: func(_ context.Context, _ string) (*model.Client, error) { return existing, nil },
-		UpdateFn:  func(_ context.Context, c *model.Client) error { updated = c; return nil },
+		RotateSecretFn: func(_ context.Context, id, hash string) error {
+			updated = &model.Client{ID: id, SecretHash: hash}
+			return nil
+		},
 	}
 	h := newTestHandler(nil, nil, clients, nil)
 	r := withActor(httptest.NewRequest(http.MethodPost, "/admin/clients/c1/rotate", nil))
@@ -438,7 +529,7 @@ func TestRotateClientSecret_UpdateError500(t *testing.T) {
 		GetByIDFn: func(_ context.Context, _ string) (*model.Client, error) {
 			return &model.Client{ID: "c1"}, nil
 		},
-		UpdateFn: func(_ context.Context, _ *model.Client) error { return errors.New("update failed") },
+		RotateSecretFn: func(context.Context, string, string) error { return errors.New("update failed") },
 	}
 	h := newTestHandler(nil, nil, clients, nil)
 	r := withActor(httptest.NewRequest(http.MethodPost, "/admin/clients/c1/rotate", nil))
@@ -842,7 +933,7 @@ func (c *countErrAdminRepo) Count(_ context.Context) (int, error) {
 // ---------------------------------------------------------------------------
 
 func sessionAuthHandler(sessions repository.AdminSessionRepository, admins repository.AdminUserRepository) http.Handler {
-	return SessionAuth(sessions, admins, testAuditLog())(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	return SessionAuth(sessions, admins, testAuditLog(), nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 }
@@ -964,7 +1055,7 @@ func TestSessionAuth_HappyPathLoadsAdmin(t *testing.T) {
 		ExpiresAt: time.Now().Add(time.Hour),
 	}
 	var sawAdmin *model.AdminUser
-	mw := SessionAuth(sessions, admins, testAuditLog())(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mw := SessionAuth(sessions, admins, testAuditLog(), nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sawAdmin = GetAdmin(r.Context())
 		w.WriteHeader(http.StatusOK)
 	}))

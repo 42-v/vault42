@@ -143,6 +143,9 @@ func (h *UserHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 
 	var req UpdateProfileInput
 	if err := decodeJSON(r, &req); err != nil {
+		if refusedMediaType(w, err) {
+			return
+		}
 		WriteError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
@@ -405,6 +408,9 @@ func (h *UserHandler) RenameDevice(w http.ResponseWriter, r *http.Request) {
 		FriendlyName string `json:"friendly_name"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
+		if refusedMediaType(w, err) {
+			return
+		}
 		WriteError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}

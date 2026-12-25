@@ -107,7 +107,7 @@ func TestClientToken_FormBody_Success(t *testing.T) {
 	h := newTestClientHandler(t, clients)
 
 	body := strings.NewReader("client_id=client-002&client_secret=" + clientSecret)
-	req := httptest.NewRequest(http.MethodPost, "/client/token", body)
+	req := newJSONRequest(http.MethodPost, "/client/token", body)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.RemoteAddr = "10.0.0.1:5000"
 	rec := httptest.NewRecorder()
@@ -154,7 +154,7 @@ func TestClientToken_UnusableCredentialsAreRefused(t *testing.T) {
 
 			var req *http.Request
 			if tc.form != "" {
-				req = httptest.NewRequest(http.MethodPost, "/client/token", strings.NewReader(tc.form))
+				req = newJSONRequest(http.MethodPost, "/client/token", strings.NewReader(tc.form))
 				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			} else {
 				req = httptest.NewRequest(http.MethodPost, "/client/token", nil)
@@ -297,7 +297,7 @@ func TestClientToken_ScopeIntersection(t *testing.T) {
 
 	// Request only a subset of scopes
 	body := strings.NewReader("scope=user:read admin:read")
-	req := httptest.NewRequest(http.MethodPost, "/client/token", body)
+	req := newJSONRequest(http.MethodPost, "/client/token", body)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	creds := base64.StdEncoding.EncodeToString([]byte("client-scope:" + clientSecret))
 	req.Header.Set("Authorization", "Basic "+creds)
@@ -335,7 +335,7 @@ func TestClientToken_InvalidScope(t *testing.T) {
 
 	// Request scopes that do not overlap with allowed scopes
 	body := strings.NewReader("scope=super:admin dangerous:write")
-	req := httptest.NewRequest(http.MethodPost, "/client/token", body)
+	req := newJSONRequest(http.MethodPost, "/client/token", body)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	creds := base64.StdEncoding.EncodeToString([]byte("client-s2:" + clientSecret))
 	req.Header.Set("Authorization", "Basic "+creds)
@@ -495,7 +495,7 @@ func TestParseClientCredentials(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var req *http.Request
 			if tc.form != "" {
-				req = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.form))
+				req = newJSONRequest(http.MethodPost, "/", strings.NewReader(tc.form))
 				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			} else {
 				req = httptest.NewRequest(http.MethodPost, "/", nil)

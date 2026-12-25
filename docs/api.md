@@ -105,6 +105,7 @@ Whether a given request is actually checked turns on two conditions, and both of
 | Authenticated route | Fingerprint check |
 |---------------------|-------------------|
 | `POST /mint` | Not mounted -- machine endpoint |
+| `GET /revocations` | Not mounted -- machine endpoint |
 | `POST /kms/unwrap` | Not mounted -- machine endpoint |
 | `PUT /service/documents/{subject}/{key}` | Not mounted -- machine endpoint |
 | `GET /service/documents/{subject}/{key}` | Not mounted -- machine endpoint |
@@ -150,6 +151,10 @@ All errors follow a consistent shape:
 ```
 
 Error codes are lowercase, underscore-separated strings (e.g., `invalid_credentials`, `rate_limit_exceeded`).
+
+### Request bodies
+
+Every route that takes a JSON body requires `Content-Type: application/json` (parameters such as `charset` are allowed). Any other label, or none, is answered `415 {"error":"unsupported_media_type"}` before the body is read (authentication and rate limits still answer first on the routes that have them; the admin login checks the label before its rate limit). This covers every user-plane JSON route, the two WebAuthn finish routes and `POST /admin/auth/login`. `POST /client/token` takes a form body, and the blob and service-document uploads take raw bytes; those are not JSON routes.
 
 ---
 
@@ -678,7 +683,7 @@ An access token is a signed JWT, and so is the `2fa_challenge` token a login ret
 | `POST /user/password`, `POST /auth/password/reset/confirm` | Refused from the next request, including a `2fa_challenge` obtained with the old password. Step-up window closed. |
 | Admin lock, ban, forced password reset, revoke-all | Refused at once on write, step-up and second-factor routes; within 10 seconds elsewhere. |
 | Account erased | Refused from the next request. |
-| Client revoked or deleted (client-credentials tokens) | Refused at once on `POST /mint` and `POST /kms/unwrap`; within 10 seconds on `/service/documents`. |
+| Client revoked or deleted (client-credentials tokens) | Refused at once on `POST /mint` and `POST /kms/unwrap`; within 10 seconds on `/service/documents` and `GET /revocations`. |
 
 JWT `iat` has one-second resolution, so the whole clock second in which the event lands is revoked with it: `sessions_valid_after` is the start of the next second and a token is refused when its `iat` is earlier. `POST /auth/logout`, `DELETE /user/sessions`, `PUT /user/password` and `POST /auth/reset-password` therefore hold their answer until that second has turned (under one second, two at most), so that the login which follows is never issued a token that is already revoked. A client-credentials token is not a user token: the user routes refuse it with the same 401. If the account's state cannot be read the route answers `503 account_state_unavailable` (`503 client_state_unavailable` on the client routes) rather than guessing. Revoking a single session (`DELETE /user/sessions/{id}`, `DELETE /user/devices/{id}`) ends its refresh family only; the access token of that one session lasts until it expires.
 
@@ -2927,6 +2932,11 @@ Initiate an OAuth2 social login flow. Redirects the user to the provider's autho
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `provider` | Yes | OAuth2 provider name (e.g., `google`, `github`, `facebook`) |
+| `app_state` | No | The app's own state for this flow: base64url, 1 to 128 characters. Carried inside the signed server state and echoed as `state` in every `{origin}/oauth/callback#...` fragment the flow ends in. The app keeps the value and refuses a callback whose `state` differs |
+| `code_challenge` | No | PKCE for the browser leg (RFC 7636): the base64url S256 of a verifier the app keeps (43 characters). Requires `code_challenge_method=S256`. When given, `POST /auth/oauth2/exchange` requires the matching `code_verifier` |
+| `code_challenge_method` | With `code_challenge` | `S256` only; `plain` (and an absent method, which RFC 7636 reads as `plain`) is refused |
+
+Both bindings are optional (V42C-16). A client that sends neither gets the flow it always had: no `state` in the fragment and no verifier on the exchange. Such a flow must not send a verifier either: the exchange refuses one (below).
 
 **Response:** `302 Found` redirect to the provider's authorization URL.
 
@@ -2935,6 +2945,9 @@ Initiate an OAuth2 social login flow. Redirects the user to the provider's autho
 | Status | Error | Description |
 |--------|-------|-------------|
 | 400 | `unknown_provider` | Provider not configured |
+| 400 | `invalid_app_state` | `app_state` present but empty, longer than 128 characters, or outside the base64url alphabet |
+| 400 | `invalid_code_challenge_method` | `code_challenge` or `code_challenge_method` given with a method other than `S256` |
+| 400 | `invalid_code_challenge` | `code_challenge` missing or not 43 base64url characters |
 | 500 | `internal_error` | Server error |
 
 **curl example:**
@@ -2972,7 +2985,7 @@ If the user has MFA enabled, redirects to `{origin}/oauth/callback#requires_2fa=
 | `state` | HMAC-signed state parameter |
 | `code` | Authorization code |
 
-**Success response:** `302 Found` redirect to `{origin}/oauth/callback#code=...`
+**Success response:** `302 Found` redirect to `{origin}/oauth/callback#code=...`. When the flow was started with `app_state`, every fragment this route redirects to (`code`, `error`, `requires_2fa` with `challenge_token`) also carries `state=<app_state>`.
 
 Also sets the `__Host-refresh_token` HttpOnly cookie. The `code` is a one-time exchange code (60-second TTL) -- call `POST /auth/oauth2/exchange` to retrieve the access token.
 
@@ -2992,7 +3005,7 @@ Also sets the `__Host-refresh_token` HttpOnly cookie. The `code` is a one-time e
 | 403 | `account_banned` | The resolved account is banned |
 | 403 | `account_disabled` | The resolved account is disabled |
 | 403 | `account_locked` | The account carries an operator lock, or the shared MFA-failure lockout is active. Refused before the account is claimed and before any challenge token is issued |
-| 409 | `email_already_registered` | A verified provider asserted an address held by an account whose own email is unverified; linking is refused to prevent takeover. Unverified providers are refused earlier via the `#error=verification_required` redirect. |
+| 409 | `email_already_registered` | A verified provider asserted an address held by an account whose own email is unverified and that is not a pending signup (it has signed in, or is banned, disabled, import-pending or under a forced reset); linking is refused to prevent takeover. A never-verified password signup that has never signed in is not a 409: it yields to the verified provider, which takes the row over in place (password removed, address verified, provider profile, `registration` audit row with `action: pending_registration_superseded`) and signs in. Unverified providers are refused earlier via the `#error=verification_required` redirect. |
 | 429 | `session_limit_reached` | The concurrent-session cap is full. Raised either by the pre-check or by the capped insert, which is the one that holds under concurrent callbacks |
 | 502 | `provider_error` | Token exchange or user info request failed |
 | 500 | `internal_error` | Server error |
@@ -3045,9 +3058,12 @@ Exchange a one-time code from the OAuth2 callback redirect for the access token.
 
 ```json
 {
-  "code": "abc123..."
+  "code": "abc123...",
+  "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 }
 ```
+
+`code_verifier` is required when the flow was started with a `code_challenge`, and refused when it was not (RFC 9700 4.8.2: a client that sends one believes its flow is bound, so an unbound code planted in its tab must not be redeemed). It is the RFC 7636 verifier (43 to 128 unreserved characters) whose base64url S256 is the challenge, compared in constant time. Every refusal writes an `oauth2_exchange_refused` audit row naming the account and the reason, never the verifier.
 
 **Success response:** `200 OK`
 
@@ -3065,6 +3081,7 @@ Exchange a one-time code from the OAuth2 callback redirect for the access token.
 |--------|-------|-------------|
 | 400 | `invalid_request` | Missing or malformed request body |
 | 400 | `invalid_or_expired_code` | Code not found, expired, or already used |
+| 400 | `invalid_code_verifier` | The flow was started with a `code_challenge` and `code_verifier` is missing, malformed or does not match, or the flow was started without one and a `code_verifier` was sent. The code is consumed: start the flow again |
 | 500 | `internal_error` | The stored exchange payload could not be decoded. The code is already consumed at this point, so the callback must be repeated rather than the exchange retried |
 
 **curl example:**
@@ -3109,7 +3126,7 @@ Authenticate a service client and issue an access token using the OAuth2 client 
 
 Requested scopes are intersected with the client's allowed scopes. If no scopes are requested, all allowed scopes are granted.
 
-**The token is a client-credentials token, and says so.** Its `token_type` claim is `client` (the `token_type` field of the response above is the RFC 6749 presentation scheme and stays `Bearer`). `sub` and `client_id` are both the client id, `roles` is the client's role, and there is no `fingerprint`, `acr`, `amr` or `auth_time`. It is accepted by `POST /kms/unwrap`, `POST /mint` and `/service/documents/*`, subject to scope, and refused with `401 invalid_token_type` by every `/user/*` and `/auth/*` route. Through 1.1.3 the claim was `Bearer`, the same value a user session carries; see [UPGRADING.md](UPGRADING.md).
+**The token is a client-credentials token, and says so.** Its `token_type` claim is `client` (the `token_type` field of the response above is the RFC 6749 presentation scheme and stays `Bearer`). `sub` and `client_id` are both the client id, `roles` is the client's role, and there is no `fingerprint`, `acr`, `amr` or `auth_time`. It is accepted by `POST /kms/unwrap`, `POST /mint`, `GET /revocations` and `/service/documents/*`, subject to scope, and refused with `401 invalid_token_type` by every `/user/*` and `/auth/*` route. Through 1.1.3 the claim was `Bearer`, the same value a user session carries; see [UPGRADING.md](UPGRADING.md).
 
 **Client roles.** A client's role is one of `service` or `frontend`. `POST /admin/clients` answers `400 invalid_role` for anything else, and the seed loader and `vault add-client` refuse it at validation. A row that predates this check and holds an admin-tier name (`admin`, `super_admin`) still authenticates, and its token is issued with no `roles` claim.
 
@@ -3369,10 +3386,74 @@ Content-Type: application/json
 - **This signs an assertion for a subject the caller merely claims.** Every other token vault42 issues follows an authentication vault42 performed: a password, a second factor, a social callback, a client secret. A minted token follows nothing. A verifier cannot tell the difference from the signature, so whoever holds the mint credential can speak as any subject to every service that trusts vault42's JWKS. Treat the credential as equivalent to the signing key's blast radius, not as an API key.
 - **The audience must differ from the vault42 issuer, and startup enforces it.** A minted token carrying vault42's own audience would satisfy vault42's own audience validation, leaving `token_type` as the single control between a subject assertion and a session. `config.Validate()` refuses that configuration before the dev-profile short-circuit, and `service.NewMintService` refuses it again.
 - **Minted tokens are structurally rejected by vault42 itself.** The `token_type` claim is `mint`, which is not in the allow-list any of vault42's own auth middleware accepts (`Bearer` on user routes, plus `2fa_challenge` on the 2FA verify routes, and `client` on the service routes), and the audience is not vault42's. Either check alone stops a minted token at vault42's door; both are enforced. Without this, a mint credential would be full account takeover of every vault42 user: mint for any subject, then read the identity profile, download the blobs, delete the account.
-- **Admin-tier roles and vault42 capability scopes cannot be minted.** `admin` and `super_admin` are refused unconditionally, in any casing. So are `mint:token`, `kms:unwrap`, `svcdoc:read`, `svcdoc:write`, `admin`, `admin:read` and `admin:write` -- a minted token carrying one of those would let the holder pivot from "assert a subject downstream" into "operate vault42's privileged endpoints as that subject".
+- **Admin-tier roles and vault42 capability scopes cannot be minted.** `admin` and `super_admin` are refused unconditionally, in any casing. So are `mint:token`, `kms:unwrap`, `svcdoc:read`, `svcdoc:write`, `login:status`, `revocations:read`, `admin`, `admin:read` and `admin:write` -- a minted token carrying one of those would let the holder pivot from "assert a subject downstream" into "operate vault42's privileged endpoints as that subject".
 - **`client_id` is deliberately absent from the claims.** Setting it would make a minted token indistinguishable from a client-credentials token to any code that treats the claim's presence as proof of a service caller, including the service document store, which asserts exactly that. Attribution for the minting client lives in the audit event, where it cannot be replayed. A downstream verifier must therefore not use `client_id` to decide anything about a minted token, and must not assume its absence means "user token".
 - **Lifetimes are the only revocation.** A minted token cannot be revoked before it expires. The hard ceiling is 15 minutes regardless of configuration, enforced in the service constructor rather than left to the operator, and the default is 5.
 - **Downstream verifiers pin all three, and pin the type and the audience together.** Check `iss` against `VAULT_ORIGIN`, then accept a token only as one of the pairs you mean to accept: `token_type == "mint"` with `aud` = `VAULT_MINT_AUDIENCE`, and, if you also take user sessions, `token_type == "Bearer"` with `aud` = `VAULT_ORIGIN`. Refuse every other type, `2fa_challenge` and an absent claim included. Accepting on signature, `iss` and an audience set alone admits the challenge token, which carries vault42's own audience. [relying-parties.md](relying-parties.md) has the full example.
+
+---
+
+### Revocation Feed
+
+#### GET /revocations
+
+List the subjects whose access tokens stopped counting. For a relying party that verifies tokens against the JWKS and has to refuse a banned user before the token expires. [relying-parties.md](relying-parties.md) section 3 has the client side.
+
+Mounted **only** when `VAULT_REVOCATION_FEED=true`; otherwise the route answers `404`.
+
+**Authentication:** Bearer access token from `POST /client/token` (`token_type: client`) carrying `revocations:read`. A user session is refused. The scope is a vault42 capability: it cannot be minted, and a database trigger refuses it on a client row the application role writes.
+
+**Rate limit:** 60 requests per minute per client.
+
+**Query parameters:**
+
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `after` | No | `next` from the previous page |
+
+**Success response (200 OK):**
+
+```json
+{
+  "as_of": 1766610000,
+  "window_seconds": 960,
+  "all_before": 1766609700,
+  "revoked": [
+    {"sub": "7b1c1f6e-3f0b-4b57-9a53-0f6a3a1f2c11", "before": 1766609931}
+  ]
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `as_of` | Unix time of the read, from the database's clock |
+| `window_seconds` | How far back the feed looks: `VAULT_ACCESS_TOKEN_TTL` plus a minute. An older token has expired |
+| `all_before` | Set by `POST /admin/sessions/revoke-all`: every user token with an earlier `iat` no longer counts. Absent when there was none |
+| `revoked[].sub` | Account id, the `sub` claim |
+| `revoked[].before` | A token of this subject whose `iat` is earlier no longer counts |
+| `next` | Pass as `after` for the next page (1000 subjects each). Absent on the last page |
+
+An account is listed after a logout, a sign-out everywhere, a password change or reset, an operator's lock, ban, forced reset or second-factor reset, and its erasure. Ending **one** session (`DELETE /user/sessions/{id}`) lists nothing: it stops that session's renewal only. Read the whole feed on every poll; there is no "since" parameter, because a revocation commits a little after the instant it carries.
+
+**Error responses:**
+
+| Status | Error | Description |
+|--------|-------|-------------|
+| 400 | `invalid_request` | `after` is not an account id |
+| 401 | `missing_authorization` | No token |
+| 401 | `invalid_token_type` | The token's `token_type` is not `client`, as with a user session |
+| 401 | `invalid_token` | The token is malformed or expired |
+| 401 | `unauthorized` | The token's client has been revoked or deleted |
+| 403 | `insufficient_scope` | Token lacks `revocations:read` |
+| 429 | `rate_limit_exceeded` | More than 60 requests in a minute |
+| 500 | `internal_error` | The feed could not be read. It is never answered as an empty list |
+
+**curl example:**
+
+```bash
+curl https://vault42.example.com/revocations \
+  -H "Authorization: Bearer $FEED_TOKEN"
+```
 
 ---
 
@@ -3711,7 +3792,7 @@ The endpoints below are served by the admin gateway and require an authenticated
 
 #### POST /admin/users/import
 
-Batch-import accounts (e.g. migrating from the legacy platform). Imported accounts are created **passwordless** and `import_pending`: legacy password hashes are never imported. On the user's first login with any password, a one-time magic reset link is emailed and completing it sets a fresh Argon2id password (clearing `import_pending`). Admin-tier role names in `roles` are stripped. Existing emails are skipped (not overwritten).
+Batch-import accounts (e.g. migrating from the legacy platform). Imported accounts are created **passwordless** and `import_pending`: legacy password hashes are never imported. On the user's first login with any password, a one-time magic reset link is emailed and completing it sets a fresh Argon2id password (clearing `import_pending`). Admin-tier role names in `roles` are stripped. Every other name must be in the role catalog (`GET /admin/roles`), at most 32 per record, duplicates collapsed; a record that breaks either rule is not imported and reports `unknown_role` or `too_many_roles`. A batch that carries roles needs the catalog: `503 roles_catalog_unavailable` without one. The batch holds at most 1000 records (`400 batch_too_large`). Existing emails are skipped (not overwritten).
 
 **Permission:** `users:import`
 
@@ -3745,7 +3826,7 @@ Without it, accounts still import but the preference is dropped — which fails 
  "results": [{"email": "rider@example.com", "status": "imported"}]}
 ```
 
-`status` is `imported`, `skipped` (email already exists), or `error` (with an `error` code such as `invalid_email`, `create_failed`). `consent_failed` counts accounts that imported but whose marketing preference could not be persisted; a dropped preference fails closed.
+`status` is `imported`, `skipped` (email already exists), or `error` (with an `error` code such as `invalid_email`, `unknown_role`, `too_many_roles`, `create_failed`). `consent_failed` counts accounts that imported but whose marketing preference could not be persisted; a dropped preference fails closed.
 
 #### GET /admin/roles
 
@@ -3797,6 +3878,7 @@ The path is `/rotate`. It is **not** `/rotate-secret` -- that is the name of the
 |--------|-------|-------------|
 | 400 | `missing_id` | No client id in the path |
 | 404 | `client_not_found` | No such client |
+| 409 | `client_not_active` | The client is revoked, or was revoked while the rotation ran; nothing was written |
 | 500 | `internal_error` | Server error |
 
 Audited as `admin_client_rotate`.
@@ -4107,7 +4189,7 @@ curl https://vault42.example.com/.well-known/openid-configuration
 
 ## Endpoint Summary
 
-**111 API routes: 63 on the main binary, 48 on the admin gateway.** This table is the complete set. `tests/spec/route_drift_test.go` parses the route registrations in `internal/server/server.go` and `internal/adminapi/router.go` with `go/ast` and fails the build if a row here has no route behind it, or if a route exists with no row. Adding an endpoint without a row is not possible.
+**114 API routes: 64 on the main binary, 50 on the admin gateway.** This table is the complete set. `tests/spec/route_drift_test.go` parses the route registrations in `internal/server/server.go` and `internal/adminapi/router.go` with `go/ast` and fails the build if a row here has no route behind it, or if a route exists with no row. Adding an endpoint without a row is not possible.
 
 The **Mounted when** column is the answer to "why does this endpoint 404 in production". A route in a group that is not mounted does not exist, and `net/http.ServeMux` answers `404` in `text/plain` -- not the JSON error envelope.
 
@@ -4123,7 +4205,7 @@ The **Mounted when** column is the answer to "why does this endpoint 404 in prod
 - **Scope `<name>`** -- Bearer client-credential token carrying that scope. Every route gated on a scope takes a client-credentials token (`token_type: client`) and answers `401 invalid_token_type` to any other kind before the scope is looked at
 - **Session** -- admin gateway session cookie, behind mTLS and loopback-only enforcement. The permission the session's role must hold is in the Permission column.
 
-**Rate limit column.** `POST /mint` and the `/service/documents/*` routes are keyed by the authenticated `client_id`, not by source IP: their limiters are mounted inside the authentication middleware, so the per-client key function reads the client from the validated claims. Its source-IP fallback is unreachable, because a claimless request is rejected by the auth middleware first. See the endpoint sections above.
+**Rate limit column.** `POST /mint`, `GET /revocations` and the `/service/documents/*` routes are keyed by the authenticated `client_id`, not by source IP: their limiters are mounted inside the authentication middleware, so the per-client key function reads the client from the validated claims. Its source-IP fallback is unreachable, because a claimless request is rejected by the auth middleware first. See the endpoint sections above.
 
 <!-- BEGIN ENDPOINT SUMMARY -->
 
@@ -4188,6 +4270,7 @@ The **Mounted when** column is the answer to "why does this endpoint 404 in prod
 | `POST` | `/client/token` | Basic | 10/min | Always | Client-credentials grant |
 | `POST` | `/kms/unwrap` | Scope `kms:unwrap` | 30/min, fail-closed | `KMS_ROOT_KEY_FILE` set | KEK envelope-unwrap oracle |
 | `POST` | `/mint` | Scope `mint:token` | 60/min per client, fail-closed | `VAULT_MINT_ENABLED` | Sign a token for a caller-asserted subject |
+| `GET` | `/revocations` | Scope `revocations:read` | 60/min per client | `VAULT_REVOCATION_FEED` | Subjects whose access tokens no longer count |
 | `PUT` | `/service/documents/{subject}/{key}` | Scope `svcdoc:write` | 60/min per client | `VAULT_SVCDOC_ENABLED` | Store a service-scoped JSON document |
 | `GET` | `/service/documents/{subject}/{key}` | Scope `svcdoc:read` | 300/min per client | `VAULT_SVCDOC_ENABLED` | Read a service-scoped JSON document |
 | `DELETE` | `/service/documents/{subject}/{key}` | Scope `svcdoc:write` | 60/min per client | `VAULT_SVCDOC_ENABLED` | Delete a service-scoped JSON document |
@@ -4201,11 +4284,12 @@ Served by `cmd/admin-gateway` only, never by the main binary. `admin-gateway.md`
 
 | Method | Path | Auth | Permission | Mounted when | Description |
 |--------|------|------|------------|--------------|-------------|
-| `POST` | `/admin/auth/login` | None | -- | Always | Password + optional TOTP, 10/min/IP |
+| `POST` | `/admin/auth/login` | None | -- | Always | Password + optional TOTP, 10/min/IP. `Content-Type: application/json` required; a cross-site browser request is refused |
 | `POST` | `/admin/auth/logout` | Session | -- | Always | Revoke the current admin session |
 | `GET` | `/admin/status` | Session | -- | Always | Current admin identity and 2FA state |
 | `POST` | `/admin/admins/me/totp/setup` | Session | -- | Always | Provision the caller's TOTP secret |
 | `POST` | `/admin/admins/me/totp/verify` | Session | -- | Always | Verify and enable the caller's TOTP |
+| `POST` | `/admin/admins/me/password` | Session | -- | Always | Change the caller's own password (current password + current TOTP code); revokes the caller's other sessions |
 | `GET` | `/admin/keys` | Session | `keys:list` | Always | List signing key metadata |
 | `POST` | `/admin/keys/rotate` | Session | `keys:rotate` | Always | Generate a key, retire the old one |
 | `DELETE` | `/admin/keys/{kid}` | Session | `keys:revoke` | Always | Remove a key from the JWKS |
@@ -4248,6 +4332,7 @@ Served by `cmd/admin-gateway` only, never by the main binary. `admin-gateway.md`
 | `GET` | `/admin/admins` | Session | `admins:manage` | Always | List admin accounts |
 | `POST` | `/admin/admins` | Session | `admins:create` | Always | Create an admin (20-char minimum password) |
 | `POST` | `/admin/admins/{id}/revoke` | Session | `admins:revoke` | Always | Revoke an admin; self-revocation refused |
+| `POST` | `/admin/admins/{id}/sessions/revoke` | Session | `admins:revoke` | Always | End an admin's sessions, keeping the account; on the caller's own id the current session stays |
 | `POST` | `/admin/admins/{id}/unlock` | Session | `admins:create` | Always | Clear an admin's login lock and failed-login count |
 
 <!-- END ENDPOINT SUMMARY -->

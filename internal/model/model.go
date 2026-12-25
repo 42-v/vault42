@@ -777,6 +777,23 @@ type AdminSession struct {
 	Revoked bool `json:"revoked"`
 }
 
+// RevokedSubject is an account whose tokens issued before ValidAfter no longer
+// count.
+type RevokedSubject struct {
+	UserID     string
+	ValidAfter time.Time
+}
+
+// RevocationPage is one page of the revocation feed.
+type RevocationPage struct {
+	// AsOf is the database's clock when the page was read.
+	AsOf time.Time
+	// AllBefore is the fleet-wide instant of the last revoke-all, nil if none.
+	AllBefore *time.Time
+	// Subjects is ordered by UserID.
+	Subjects []RevokedSubject
+}
+
 // LoginCountry is one country an account has signed in from, kept to spot a new one.
 type LoginCountry struct {
 	CountryCode string    `json:"country_code"`

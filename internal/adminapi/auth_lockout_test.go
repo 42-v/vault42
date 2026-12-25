@@ -23,37 +23,36 @@ import (
 // So the handler falls back to the count it already holds in memory. That fallback is
 // best-effort and it is not perfect — but it means an attacker cannot buy unlimited guesses
 // by knocking over the counter write. It had no test.
-func TestAdminLogin_LockoutStillFiresWhenTheCounterWriteFails(t *testing.T) {
+//
+// V42C-20 replaced the fallback: the attempt is reserved on the counter before
+// the password is checked, so with the counter write broken no password is
+// checked at all, the right one included. No guess is possible, which is a
+// stronger answer than a best-effort in-memory count.
+func TestAdminLogin_ABrokenCounterRefusesWithoutChecking(t *testing.T) {
 	hash, err := vaultcrypto.HashPassword("the-real-admin-password", "")
 	if err != nil {
 		t.Fatalf("hash: %v", err)
 	}
 
 	repo := newFakeAdminRepo()
-	repo.users["adm-1"] = &model.AdminUser{
-		ID: "adm-1", Username: "root", PasswordHash: hash,
-		// One short of the limit: the next failure must lock the account.
-		FailedLoginCount: 4,
-	}
+	repo.users["adm-1"] = &model.AdminUser{ID: "adm-1", Username: "root", PasswordHash: hash}
 	repo.errIncr = errors.New("db down") // the counter write is broken
 
-	h := NewAuthHandler(repo, &stubAdminSessionRepo{}, audit.NewLogger(&mocks.MockAuditRepo{}, 0),
+	sessions := newFakeSessionRepo()
+	h := NewAuthHandler(repo, sessions, audit.NewLogger(&mocks.MockAuditRepo{}, 0),
 		make([]byte, 32), "", time.Hour, 5, time.Hour)
 
-	body := strings.NewReader(`{"username":"root","password":"wrong-password"}`)
-	req := httptest.NewRequest(http.MethodPost, "/admin/login", body)
-	req.RemoteAddr = "203.0.113.1:5000"
-	rec := httptest.NewRecorder()
-
-	h.Login(rec, req)
-
-	if rec.Code == http.StatusOK {
-		t.Fatal("a wrong password was accepted")
+	for _, password := range []string{"wrong-password", "the-real-admin-password"} {
+		req := httptest.NewRequest(http.MethodPost, "/admin/login", strings.NewReader(`{"username":"root","password":"`+password+`"}`))
+		req.RemoteAddr = "203.0.113.1:5000"
+		rec := httptest.NewRecorder()
+		h.Login(rec, req)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s with the counter broken: status = %d, want 503", password, rec.Code)
+		}
 	}
-
-	locked := repo.users["adm-1"].LockedUntil
-	if locked == nil || !locked.After(time.Now()) {
-		t.Error("the account did not lock — with the counter write broken, an attacker would get unlimited guesses at the break-glass admin")
+	if len(sessions.sessions) != 0 {
+		t.Fatal("a session was created while the attempt counter could not be written")
 	}
 }
 

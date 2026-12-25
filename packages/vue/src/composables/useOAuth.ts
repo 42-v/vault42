@@ -1,13 +1,21 @@
 import { useVaultClient } from '../plugin'
+import { VaultAPIError, type VaultClient } from '../client'
+import { beginOAuthFlow, takeOAuthFlow } from '../oauthFlow'
 import type { LoginResult, OAuthProvider } from '../types'
+
+// The verifier of the flow parseCallback accepted, for exchangeCode to spend. Per
+// client, so it holds whether or not both are called from the same component.
+const acceptedVerifier = new WeakMap<VaultClient, string>()
 
 /**
  * OAuth composable for social login flows.
  *
- * Security note: PKCE (Proof Key for Code Exchange) with S256 challenge method is
- * enforced server-side on all OAuth2 flows. The client does not need to generate or
- * manage PKCE parameters — the server handles code_verifier/code_challenge generation,
- * storage, and verification. This prevents authorization code interception attacks.
+ * Each flow is bound to the tab that starts it. `authorize` keeps a random state and a
+ * PKCE verifier in `sessionStorage` and sends the state and the verifier's S256
+ * challenge; `parseCallback` refuses a code or a challenge that does not carry that
+ * state, and `exchangeCode` sends the verifier. The server runs its own state and PKCE
+ * against the provider. This needs a Vault42 server on 1.4.0 or later: an older one
+ * never returns the state, so every callback is refused.
  *
  * This composable holds no reactive state at all. It returns three plain
  * functions, so there is nothing to watch and nothing to clean up; the session
@@ -17,10 +25,11 @@ import type { LoginResult, OAuthProvider } from '../types'
  * `POST /auth/oauth2/exchange`.
  *
  * @returns
- * - `authorize(provider)`: sends the browser to the provider. This is a full
+ * - `authorize(provider)`: async; sends the browser to the provider. This is a full
  *   page navigation, so it does not return in any meaningful sense and no code
  *   after it runs; persist anything you need across the round trip first.
- * - `parseCallback(hash)`: parses the URL fragment the callback lands on.
+ * - `parseCallback(hash)`: checks and parses the URL fragment the callback lands on.
+ *   It works once per flow: the stored state is spent whatever the outcome.
  * - `exchangeCode(code)`: trades the one-time code for tokens.
  *
  * A callback can come back requiring a second factor. When `parseCallback`
@@ -34,9 +43,11 @@ export function useOAuth() {
    * Redirect the browser to the OAuth provider's authorization page.
    *
    * @param provider - The social provider to authenticate against.
+   * @throws when the browser refuses `sessionStorage` or has no `crypto.subtle`
+   * (it needs a secure context). Nothing has been sent then.
    */
-  function authorize(provider: OAuthProvider): void {
-    window.location.href = client.getOAuthAuthorizeURL(provider)
+  async function authorize(provider: OAuthProvider): Promise<void> {
+    window.location.href = client.getOAuthAuthorizeURL(provider, await beginOAuthFlow())
   }
 
   /**
@@ -51,7 +62,8 @@ export function useOAuth() {
    * `window.location.hash`.
    * @returns The recognised fields, or null when the fragment is empty or
    * carries none of them. `error` is set when the provider or the server
-   * rejected the flow; `requires_2fa` with `challenge_token` means the login is
+   * rejected the flow, and is `invalid_state`, alone, when the fragment offers a
+   * code or a challenge that this tab did not ask for; `requires_2fa` with `challenge_token` means the login is
    * half-complete and needs a second factor, and `mfa_methods` then names what can
    * complete it. It is absent when the server could not read the user's factors, and
    * nothing can complete the challenge in that case.
@@ -71,6 +83,13 @@ export function useOAuth() {
     if (params.has('challenge_token')) result.challenge_token = params.get('challenge_token')!
     if (params.has('mfa_methods')) result.mfa_methods = params.get('mfa_methods')!.split(',').filter(Boolean)
     if (params.has('error')) result.error = params.get('error')!
+    // An error grants nothing, and the link confirmation page sends one with no state.
+    if ('code' in result || 'challenge_token' in result || 'requires_2fa' in result) {
+      const flow = takeOAuthFlow()
+      acceptedVerifier.delete(client)
+      if (!flow || params.get('state') !== flow.state) return { error: 'invalid_state' }
+      acceptedVerifier.set(client, flow.verifier)
+    }
     return Object.keys(result).length > 0 ? result : null
   }
 
@@ -85,10 +104,14 @@ export function useOAuth() {
    * @param code - The single-use code from `parseCallback`.
    * @returns The {@link LoginResult}. A result with `requires_2fa` set carries
    * no usable access token and the second factor is still outstanding.
-   * @throws VaultAPIError if the code is expired, already redeemed or invalid.
+   * @throws VaultAPIError if the code is expired, already redeemed or invalid, and
+   * `invalid_state` with status 0 when no accepted callback preceded the call.
    */
   async function exchangeCode(code: string): Promise<LoginResult> {
-    const result = await client.exchangeOAuthCode(code)
+    const verifier = acceptedVerifier.get(client)
+    acceptedVerifier.delete(client)
+    if (!verifier) throw new VaultAPIError('invalid_state', 0)
+    const result = await client.exchangeOAuthCode(code, verifier)
     if (result.access_token) {
       client.accessToken = result.access_token
     }

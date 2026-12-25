@@ -61,7 +61,11 @@ func (h *AccountHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		// a 400). A wrong value is 401 invalid_password.
 		Password string `json:"password"`
 	}
-	if err := decodeJSON(r, &req); err != nil || req.Password == "" {
+	decodeErr := decodeJSON(r, &req)
+	if refusedMediaType(w, decodeErr) {
+		return
+	}
+	if decodeErr != nil || req.Password == "" {
 		WriteError(w, http.StatusUnauthorized, "password_required")
 		return
 	}

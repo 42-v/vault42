@@ -204,7 +204,7 @@ func TestWriteError(t *testing.T) {
 
 func TestDecodeJSON(t *testing.T) {
 	body := strings.NewReader(`{"email":"test@example.com","password":"secret123456789"}`)
-	req := httptest.NewRequest(http.MethodPost, "/", body)
+	req := newJSONRequest(http.MethodPost, "/", body)
 
 	var dst struct {
 		Email    string `json:"email"`
@@ -223,7 +223,7 @@ func TestDecodeJSON(t *testing.T) {
 
 func TestDecodeJSONInvalid(t *testing.T) {
 	body := strings.NewReader(`{invalid json}`)
-	req := httptest.NewRequest(http.MethodPost, "/", body)
+	req := newJSONRequest(http.MethodPost, "/", body)
 
 	var dst struct {
 		Email string `json:"email"`
@@ -287,7 +287,7 @@ func TestRegisterSuccess(t *testing.T) {
 		"email":    "newuser@example.com",
 		"password": "aVeryStrongP@ssw0rd!",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/register", body)
+	req := newJSONRequest(http.MethodPost, "/auth/register", body)
 	rec := httptest.NewRecorder()
 
 	h.Register(rec, req)
@@ -319,7 +319,7 @@ func TestRegisterEmailTaken(t *testing.T) {
 		"email":    "taken@example.com",
 		"password": "aVeryStrongP@ssw0rd!",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/register", body)
+	req := newJSONRequest(http.MethodPost, "/auth/register", body)
 	rec := httptest.NewRecorder()
 
 	h.Register(rec, req)
@@ -344,7 +344,7 @@ func TestRegisterPasswordTooShort(t *testing.T) {
 		"email":    "test@example.com",
 		"password": "short",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/register", body)
+	req := newJSONRequest(http.MethodPost, "/auth/register", body)
 	rec := httptest.NewRecorder()
 
 	h.Register(rec, req)
@@ -365,7 +365,7 @@ func TestRegisterMissingFields(t *testing.T) {
 	h, _ := newTestAuthHandler(t, users)
 
 	// Empty body
-	req := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader("{}"))
+	req := newJSONRequest(http.MethodPost, "/auth/register", strings.NewReader("{}"))
 	rec := httptest.NewRecorder()
 
 	h.Register(rec, req)
@@ -400,7 +400,7 @@ func TestLoginSuccess(t *testing.T) {
 		"email":    "user@example.com",
 		"password": password,
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", body)
+	req := newJSONRequest(http.MethodPost, "/auth/login", body)
 	req.RemoteAddr = "127.0.0.1:9999"
 	req.Header.Set("User-Agent", "TestAgent/1.0")
 	req.Header.Set("Accept-Language", "en-US")
@@ -442,7 +442,7 @@ func TestLoginInvalidCredentials(t *testing.T) {
 		"email":    "user@example.com",
 		"password": "wrongpassword12345",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", body)
+	req := newJSONRequest(http.MethodPost, "/auth/login", body)
 	req.RemoteAddr = "127.0.0.1:9999"
 	rec := httptest.NewRecorder()
 
@@ -481,7 +481,7 @@ func TestLoginAccountLocked(t *testing.T) {
 		"email":    "locked@example.com",
 		"password": "validpassword123",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", body)
+	req := newJSONRequest(http.MethodPost, "/auth/login", body)
 	req.RemoteAddr = "127.0.0.1:9999"
 	rec := httptest.NewRecorder()
 
@@ -518,7 +518,7 @@ func TestLoginHandler_IPLockedReturns403(t *testing.T) {
 	mockCache.GetFn = func(_ context.Context, _ string) (string, error) { return "999", nil }
 
 	body := jsonBody(t, map[string]string{"email": "whoever@example.com", "password": "x"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/login", body)
+	req := newJSONRequest(http.MethodPost, "/auth/login", body)
 	req.RemoteAddr = "203.0.113.7:5000"
 	rec := httptest.NewRecorder()
 
@@ -869,7 +869,7 @@ func TestResetRequestSuccess(t *testing.T) {
 	h := newTestPasswordHandler(t, users, &mocks.MockPasswordHistoryRepo{})
 
 	body := jsonBody(t, map[string]string{"email": "user@example.com"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset", body)
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset", body)
 	req.RemoteAddr = "127.0.0.1:9999"
 	rec := httptest.NewRecorder()
 
@@ -897,7 +897,7 @@ func TestResetRequestNonexistentEmail(t *testing.T) {
 	h := newTestPasswordHandler(t, users, &mocks.MockPasswordHistoryRepo{})
 
 	body := jsonBody(t, map[string]string{"email": "nonexistent@example.com"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset", body)
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset", body)
 	req.RemoteAddr = "127.0.0.1:9999"
 	rec := httptest.NewRecorder()
 
@@ -943,7 +943,7 @@ func TestResetRequest_IneligibleAccountsGetNoLink(t *testing.T) {
 				mailer, newTestAuditLogger(), cacheSpy, "https://vault.test", "TestVault", "", 15, nil, false)
 
 			body := jsonBody(t, map[string]string{"email": "u@example.com"})
-			req := httptest.NewRequest(http.MethodPost, "/auth/password/reset", body)
+			req := newJSONRequest(http.MethodPost, "/auth/password/reset", body)
 			req.RemoteAddr = "127.0.0.1:9999"
 			rec := httptest.NewRecorder()
 			h.ResetRequest(rec, req)
@@ -987,7 +987,7 @@ func TestChangePasswordSuccess(t *testing.T) {
 		"current_password": currentPassword,
 		"new_password":     "myNewP@ssw0rd!!!xyz",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/user/password", body)
+	req := newJSONRequest(http.MethodPost, "/user/password", body)
 	req = setAuthContext(req, "user-123")
 	req.RemoteAddr = "127.0.0.1:9999"
 	rec := httptest.NewRecorder()
@@ -1025,7 +1025,7 @@ func TestChangePasswordWrongCurrent(t *testing.T) {
 		"current_password": "wrongCurrentPass123",
 		"new_password":     "brandNewPassword!!xyz",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/user/password", body)
+	req := newJSONRequest(http.MethodPost, "/user/password", body)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -1069,7 +1069,7 @@ func TestRegisterInvalidEmail(t *testing.T) {
 		"email":    "not-an-email",
 		"password": "aVeryStrongP@ssw0rd!",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/register", body)
+	req := newJSONRequest(http.MethodPost, "/auth/register", body)
 	rec := httptest.NewRecorder()
 
 	h.Register(rec, req)
@@ -1112,7 +1112,7 @@ func TestChangePasswordUnauthenticated(t *testing.T) {
 		"current_password": "anything12345678",
 		"new_password":     "anything12345678x",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/user/password", body)
+	req := newJSONRequest(http.MethodPost, "/user/password", body)
 	rec := httptest.NewRecorder()
 
 	h.ChangePassword(rec, req)
@@ -1136,7 +1136,7 @@ func TestChangePasswordTooShort(t *testing.T) {
 		"current_password": "currentPassword1",
 		"new_password":     "short",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/user/password", body)
+	req := newJSONRequest(http.MethodPost, "/user/password", body)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -1342,7 +1342,7 @@ func TestTOTPHandler_Verify(t *testing.T) {
 	}
 
 	body := jsonBody(t, map[string]string{"code": code})
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -1396,7 +1396,7 @@ func TestTOTPHandler_Verify_InvalidCode(t *testing.T) {
 	h := NewTOTPHandler(mockTOTP, masterKey, "VaultTest", mockCache, nil, false)
 
 	body := jsonBody(t, map[string]string{"code": "000000"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -1618,7 +1618,7 @@ func TestResetConfirm_Success(t *testing.T) {
 		"token":    token,
 		"password": "newStrongPassword123!",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", body)
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", body)
 	req.RemoteAddr = "127.0.0.1:9999"
 	rec := httptest.NewRecorder()
 
@@ -1658,7 +1658,7 @@ func TestResetConfirm_WeakPassword(t *testing.T) {
 		"token":    "some-token",
 		"password": "short",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", body)
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", body)
 	rec := httptest.NewRecorder()
 
 	h.ResetConfirm(rec, req)
@@ -1894,7 +1894,7 @@ func TestRenameDevice_Success(t *testing.T) {
 	h := NewUserHandler(&mocks.MockUserRepo{}, devices, &mocks.MockRefreshTokenRepo{}, nil)
 
 	body := jsonBody(t, map[string]string{"friendly_name": "My Laptop"})
-	req := httptest.NewRequest(http.MethodPatch, "/user/devices/device-abc", body)
+	req := newJSONRequest(http.MethodPatch, "/user/devices/device-abc", body)
 	req = setAuthContext(req, "user-123")
 	req.SetPathValue("id", "device-abc")
 	rec := httptest.NewRecorder()
@@ -1932,7 +1932,7 @@ func TestRenameDevice_TooLong(t *testing.T) {
 
 	longName := strings.Repeat("A", 101)
 	body := jsonBody(t, map[string]string{"friendly_name": longName})
-	req := httptest.NewRequest(http.MethodPatch, "/user/devices/device-abc", body)
+	req := newJSONRequest(http.MethodPatch, "/user/devices/device-abc", body)
 	req = setAuthContext(req, "user-123")
 	req.SetPathValue("id", "device-abc")
 	rec := httptest.NewRecorder()

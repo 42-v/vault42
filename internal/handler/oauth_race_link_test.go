@@ -23,7 +23,7 @@ type raceLinkOutcome struct {
 // runOAuthCreateRace drives the UNIQUE-violation branch: the first GetByEmail
 // misses, Create loses to a concurrent INSERT with 23505, and the re-lookup
 // returns raceWinner. providerVerified is what the IdP asserts about the email.
-func runOAuthCreateRace(t *testing.T, nonce string, providerVerified bool, raceWinner *model.User) raceLinkOutcome {
+func runOAuthCreateRace(t *testing.T, nonce string, providerVerified bool, raceWinner *model.User, opts ...func(*mocks.MockUserRepo)) raceLinkOutcome {
 	t.Helper()
 
 	state := validOAuthState(t, "google", nonce)
@@ -62,6 +62,9 @@ func runOAuthCreateRace(t *testing.T, nonce string, providerVerified bool, raceW
 			return &pgconn.PgError{Code: "23505"}
 		},
 		GetByIDFn: func(context.Context, string) (*model.User, error) { return raceWinner, nil },
+	}
+	for _, opt := range opts {
+		opt(users)
 	}
 
 	h := newTestOAuthHandler(t, map[string]oauth2.Provider{"google": provider},

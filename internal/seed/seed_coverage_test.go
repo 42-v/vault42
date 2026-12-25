@@ -7,6 +7,7 @@ import (
 
 	"github.com/42-v/vault42/internal/model"
 	"github.com/42-v/vault42/internal/repository"
+	"github.com/42-v/vault42/tests/mocks"
 )
 
 // --- inline mocks (only the methods the seed paths touch) ---
@@ -172,7 +173,7 @@ func TestRunAdmins(t *testing.T) {
 			getByUsername: func(context.Context, string) (*model.AdminUser, error) { return nil, nil },
 			create:        func(context.Context, *model.AdminUser) error { created = true; return nil },
 		}
-		if err := RunAdmins(ctx, sf, repo, "pepper-value"); err != nil {
+		if err := RunAdmins(ctx, sf, repo, &mocks.MockAdminConfigRepo{}, "pepper-value"); err != nil {
 			t.Fatalf("RunAdmins: %v", err)
 		}
 		if !created {
@@ -187,21 +188,21 @@ func TestRunAdmins(t *testing.T) {
 			},
 			create: func(context.Context, *model.AdminUser) error { t.Fatal("should not create existing admin"); return nil },
 		}
-		if err := RunAdmins(ctx, sf, repo, ""); err != nil {
+		if err := RunAdmins(ctx, sf, repo, &mocks.MockAdminConfigRepo{}, ""); err != nil {
 			t.Fatalf("RunAdmins (existing): %v", err)
 		}
 	})
 
 	t.Run("lookup and create errors propagate", func(t *testing.T) {
 		lookupErr := &seedAdminRepo{getByUsername: func(context.Context, string) (*model.AdminUser, error) { return nil, errors.New("db") }}
-		if err := RunAdmins(ctx, sf, lookupErr, ""); err == nil {
+		if err := RunAdmins(ctx, sf, lookupErr, &mocks.MockAdminConfigRepo{}, ""); err == nil {
 			t.Error("expected lookup error")
 		}
 		createErr := &seedAdminRepo{
 			getByUsername: func(context.Context, string) (*model.AdminUser, error) { return nil, nil },
 			create:        func(context.Context, *model.AdminUser) error { return errors.New("db") },
 		}
-		if err := RunAdmins(ctx, sf, createErr, ""); err == nil {
+		if err := RunAdmins(ctx, sf, createErr, &mocks.MockAdminConfigRepo{}, ""); err == nil {
 			t.Error("expected create error")
 		}
 	})
@@ -225,7 +226,7 @@ func TestRunAdmins(t *testing.T) {
 				}, nil
 			},
 		}
-		if err := RunAdmins(ctx, sf, repo, ""); err != nil {
+		if err := RunAdmins(ctx, sf, repo, &mocks.MockAdminConfigRepo{}, ""); err != nil {
 			t.Fatalf("RunAdmins: %v", err)
 		}
 		if got == nil {
@@ -245,7 +246,7 @@ func TestRunAdmins(t *testing.T) {
 			},
 			list: func(context.Context) ([]*model.AdminUser, error) { return nil, errors.New("db") },
 		}
-		if err := RunAdmins(ctx, sf, repo, ""); err == nil {
+		if err := RunAdmins(ctx, sf, repo, &mocks.MockAdminConfigRepo{}, ""); err == nil {
 			t.Error("expected the list error to propagate")
 		}
 	})

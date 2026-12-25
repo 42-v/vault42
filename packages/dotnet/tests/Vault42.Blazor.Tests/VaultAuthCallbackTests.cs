@@ -167,6 +167,11 @@ public class VaultAuthCallbackTests
                 AutoRefresh = false,
             };
             Js = new FakeJsRuntime();
+
+            // A login started in this tab (V42C-16): the callback is checked
+            // against the state kept for it.
+            Js.Session["vault_oauth_state"] = FlowState;
+            Js.Session["vault_oauth_verifier"] = new string('v', 43);
             Http = new StubHttpMessageHandler();
             Navigation = new ResettableNavigationManager();
             var store = new TokenStore(Js, options.RefreshStorage);
@@ -197,13 +202,15 @@ public class VaultAuthCallbackTests
         /// The code is in the fragment, because that is where <c>internal/handler/oauth.go</c>
         /// puts it -- a fragment is never sent to a server, so the one-time code stays out of
         /// access logs and Referer. The failure case is the error the redirect can genuinely
-        /// carry, a first sign-in from a provider that cannot prove the caller owns the address,
-        /// rather than a mismatched state nonce, which this flow has never carried back.
+        /// carry, a first sign-in from a provider that cannot prove the caller owns the address.
+        /// Both carry the state the harness kept, so the error is what refuses the failing one.
         /// </remarks>
         internal static string CallbackUri(bool valid) =>
             valid
-                ? "https://app.example.com/oauth/callback#code=one-time-code"
-                : "https://app.example.com/oauth/callback#error=verification_required";
+                ? "https://app.example.com/oauth/callback#code=one-time-code&state=" + FlowState
+                : "https://app.example.com/oauth/callback#error=verification_required&state=" + FlowState;
+
+        internal const string FlowState = "the-state-this-tab-kept";
 
         internal Task RenderAsync(Dictionary<string, object?> parameters) =>
             _renderer.RenderAsync<VaultAuthCallback>(parameters);

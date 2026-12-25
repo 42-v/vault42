@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 import { ref, defineComponent } from 'vue'
 import { createRouter, createWebHistory, type Router } from 'vue-router'
 import HomeView from '../views/HomeView.vue'
@@ -54,6 +54,9 @@ vi.mock('@vault42/vue', () => ({
     },
   }),
 }))
+
+// The refs above are shared, so a view left mounted would react in the next test.
+enableAutoUnmount(afterEach)
 
 const stub = { template: '<div />' }
 
@@ -116,6 +119,29 @@ describe('HomeView', () => {
 
     expect(mockFetchProfile).toHaveBeenCalledOnce()
     expect(mockFetchMFAStatus).toHaveBeenCalledOnce()
+  })
+
+  it('waits for the restored session before it loads anything after a reload', async () => {
+    // The view mounts before the refresh has brought the token back. A request
+    // sent then goes out anonymous, fails, and is never repeated.
+    mockIsAuthenticated.value = false
+    mockInitialized.value = false
+    await mountView()
+    await flushPromises()
+    expect(mockFetchProfile).not.toHaveBeenCalled()
+    expect(mockFetchMFAStatus).not.toHaveBeenCalled()
+
+    mockIsAuthenticated.value = true
+    await flushPromises()
+    expect(mockFetchProfile).toHaveBeenCalledOnce()
+    expect(mockFetchMFAStatus).toHaveBeenCalledOnce()
+  })
+
+  it('claims nothing about the email while the profile is not there', async () => {
+    const wrapper = await mountView()
+
+    expect(wrapper.text()).not.toContain('Unverified')
+    expect(wrapper.text()).not.toContain('Verified')
   })
 
   it('shows the account email with a Verified badge once the profile confirms it', async () => {

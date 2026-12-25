@@ -93,6 +93,49 @@ func (m *mockAdminUserRepo) Update(_ context.Context, user *model.AdminUser) err
 	return nil
 }
 
+func (m *mockAdminUserRepo) UpdatePassword(_ context.Context, id, currentHash, newHash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.users[id]
+	if !ok || u.PasswordHash != currentHash {
+		return repository.ErrAdminPasswordStale
+	}
+	u.PasswordHash = newHash
+	return nil
+}
+
+func (m *mockAdminUserRepo) SetPendingTOTPSecret(_ context.Context, id, secretEnc string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// An enrolled row is refused, as the statement refuses it. An absent row
+	// is accepted here, as Update accepted it: handler tests in this package
+	// put an admin in the context without storing one.
+	u, ok := m.users[id]
+	if !ok {
+		return nil
+	}
+	if u.TOTPVerified {
+		return repository.ErrTOTPAlreadyVerified
+	}
+	u.TOTPSecretEnc = secretEnc
+	return nil
+}
+
+func (m *mockAdminUserRepo) EnrollTOTP(_ context.Context, id, secretEnc string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// An absent row is accepted, as SetPendingTOTPSecret above accepts it.
+	u, ok := m.users[id]
+	if !ok {
+		return nil
+	}
+	if u.TOTPVerified || u.TOTPSecretEnc != secretEnc {
+		return repository.ErrTOTPAlreadyVerified
+	}
+	u.TOTPVerified = true
+	return nil
+}
+
 func (m *mockAdminUserRepo) IncrementFailedLogin(_ context.Context, id string) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -103,6 +146,18 @@ func (m *mockAdminUserRepo) IncrementFailedLogin(_ context.Context, id string) (
 		u.FailedLoginCount = count
 	}
 	return count, nil
+}
+
+func (m *mockAdminUserRepo) RefundLoginAttempt(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failedLoginCounts[id] > 0 {
+		m.failedLoginCounts[id]--
+	}
+	if u, ok := m.users[id]; ok {
+		u.FailedLoginCount = m.failedLoginCounts[id]
+	}
+	return nil
 }
 
 func (m *mockAdminUserRepo) ResetFailedLogin(_ context.Context, id string) error {

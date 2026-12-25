@@ -50,13 +50,23 @@ func DPoP(c cache.Cache, origin string) func(http.Handler) http.Handler {
 			httpMethod := r.Method
 			httpURI := origin + r.URL.Path
 
-			// Compute access token hash (ath) for DPoP binding validation
+			// Compute access token hash (ath) for DPoP binding validation.
+			//
+			// Only for a header that carries an access token. RFC 9449 §4.3 asks
+			// for ath when a proof accompanies an access token, which arrives
+			// under Bearer or DPoP. Hashing any scheme made POST /client/token
+			// with HTTP Basic client authentication (RFC 6749 §2.3.1) demand an
+			// ath over the client's credentials, which no proof carries, so a
+			// Basic client could get a token only by dropping the proof and
+			// with it the binding.
 			var ath, scheme string
 			if authHeader := r.Header.Get("Authorization"); authHeader != "" {
 				parts := strings.SplitN(authHeader, " ", 2)
 				if len(parts) == 2 {
 					scheme = parts[0]
-					ath = vaultcrypto.SHA256Base64URL(parts[1])
+					if strings.EqualFold(scheme, "Bearer") || strings.EqualFold(scheme, "DPoP") {
+						ath = vaultcrypto.SHA256Base64URL(parts[1])
+					}
 				}
 			}
 

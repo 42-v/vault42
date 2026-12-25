@@ -169,9 +169,15 @@ func TestASVS_V3_5_3_StateChangingGETMatchesWhatTheRegisterClaims(t *testing.T) 
 	// this row to Met on the strength of a control that is not in front of the
 	// endpoint. A gate that reads the right token in the wrong binary is a
 	// false pass, and a false pass on a coupling gate retires a real risk.
+	//
+	// The admin gateway is skipped for the same reason. Its login route checks
+	// Sec-Fetch-Site (adminapi.SameOriginJSON, V42C-8), and the gateway is a
+	// separate binary on a loopback listener: nothing it checks stands in front
+	// of GET /auth/verify-email.
 	var secFetch bool
 	for _, pf := range productionGoFiles(t) {
-		if strings.HasPrefix(pf.path, "cmd/bridge/") {
+		if strings.HasPrefix(pf.path, "cmd/bridge/") || strings.HasPrefix(pf.path, "internal/adminapi/") ||
+			strings.HasPrefix(pf.path, "cmd/admin-gateway/") {
 			continue
 		}
 		if strings.Contains(readCodeOnly(t, pf.path), "Sec-Fetch-") {

@@ -349,7 +349,7 @@ func TestASVS_V16_3_2_AdminSessionRejectionsAreAudited(t *testing.T) {
 
 	reached := false
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
-	guarded := adminapi.SessionAuth(nil, nil, logger)(next)
+	guarded := adminapi.SessionAuth(nil, nil, logger, nil)(next)
 
 	req := httptest.NewRequest(http.MethodGet, "/admin/keys", nil)
 	req.Header.Set("Authorization", "Bearer "+strings.Repeat("a", 300))

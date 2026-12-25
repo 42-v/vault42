@@ -37,7 +37,7 @@ Any single layer failure cannot compromise the gateway:
 | 3 | No Kubernetes Service created | Only SSH tunnel or direct node access |
 | 4 | mTLS (`RequireAndVerifyClientCert`) | Client certificate required |
 | 5 | `LocalOnly` middleware | Rejects non-loopback `RemoteAddr` |
-| 6 | `RejectProxyHeaders` middleware | Blocks `X-Forwarded-*`, `Via`, `Forwarded` headers |
+| 6 | `RejectProxyHeaders` middleware | Blocks every `X-Forwarded-*` header, plus `Via`, `Forwarded` and `X-Real-IP`, when present at all (an empty value counts) |
 
 ---
 
@@ -93,9 +93,10 @@ All endpoints are prefixed with `/admin/`.
 
 | Method | Path | Auth | Permission | Description |
 |--------|------|------|------------|-------------|
-| `POST` | `/admin/auth/login` | None (rate-limited 10/min) | -- | Login with username + password + optional TOTP |
-| `POST` | `/admin/auth/logout` | Session | -- | Revoke current session |
+| `POST` | `/admin/auth/login` | None (rate-limited 10/min) | -- | Login with username + password + optional TOTP. JSON body only (`415` otherwise); `Sec-Fetch-Site` other than `same-origin`/`none`, or a foreign `Origin`, is refused with `403` |
+| `POST` | `/admin/auth/logout` | Session | -- | Revoke current session (allowed before TOTP enrolment) |
 | `GET` | `/admin/status` | Session | -- | Current admin info + 2FA status |
+| `POST` | `/admin/admins/me/password` | Session (TOTP enrolled) | -- | Change your own password. Body `current_password`, `new_password` (20-char min, must differ), `totp_code` (a current, unused code). A wrong password or code is `403 invalid_credentials` and counts against the lockout budget; a locked account is refused. On success every other session of the account is revoked and an `admin_password_change` row is written. The answer is `200 {"status":"password_changed","other_sessions_revoked":true}`; if the sweep fails twice after the change has committed it is still 200, with `other_sessions_revoked: false` (in the audit row too), and the remaining sessions are revoked from the sessions page |
 
 ### TOTP (Two-Factor)
 
@@ -197,8 +198,9 @@ A mutation names a row that has to exist. Locking, unlocking or revoking an id t
 | Method | Path | Auth | Permission | Description |
 |--------|------|------|------------|-------------|
 | `GET` | `/admin/admins` | Session + RBAC | `admins:manage` | List admin accounts |
-| `POST` | `/admin/admins` | Session + RBAC | `admins:create` | Create admin account (20-char min password) |
+| `POST` | `/admin/admins` | Session + RBAC | `admins:create` | Create admin account (20-char min password; username of letters, digits and `._@-`, starting with a letter or digit, at most 64 bytes, else `400 invalid_username`) |
 | `POST` | `/admin/admins/{id}/revoke` | Session + RBAC | `admins:revoke` | Revoke admin (prevents self-revocation) |
+| `POST` | `/admin/admins/{id}/sessions/revoke` | Session + RBAC | `admins:revoke` | End every session of one admin and keep the account: a stolen session, a lost laptop. On your own id the session making the request stays |
 | `POST` | `/admin/admins/{id}/unlock` | Session + RBAC | `admins:create` | Clear an admin account's login lockout. Takes `admins:create` because lifting a lock returns the account's ability to log in, the authority that created it |
 
 ### HTML Dashboard
@@ -240,10 +242,10 @@ Migration `001_initial_schema.sql` creates (among other tables):
 On first startup, if no admin accounts exist, the gateway automatically creates a `super_admin` account named `admin` with a random 64-character hex password. The password is delivered through `VAULT_FIRST_BOOT_CREDENTIAL_FILE` (or to a terminal), never to the process log. The log records only that a password was written and where:
 
 ```text
-FIRST BOOT: super_admin "admin" created; its password was written to /run/first-boot/credentials and is not in this log.
+FIRST BOOT: super_admin "admin" created; its password was written to /run/first-boot/credentials and is not in this log. Log in, enroll TOTP (required before anything else), then change it with POST /admin/admins/me/password or the dashboard's Change password form.
 ```
 
-Without a credential file and without a terminal, first boot refuses rather than storing the hash of a password nobody holds. Change this password immediately after first login. TOTP enrolment is required after that login.
+Without a credential file and without a terminal, first boot refuses rather than storing the hash of a password nobody holds. Log in, enroll TOTP (the dashboard sends an unenrolled session to the setup page and allows nothing else but logout), then change the password: the dashboard's Change password form calls `POST /admin/admins/me/password` with the current password, the new one and a current TOTP code. The change revokes every other session of the account.
 
 ---
 
@@ -369,7 +371,7 @@ The UPDATE half is a real ceiling: it compares against `OLD.role`, which comes f
 - **Session tokens**: 64-byte random, SHA256-hashed before database storage
 - **TOTP secrets**: Encrypted at rest with AES-256 (master key)
 - **TOTP replay prevention**: Each accepted TOTP code's time-step counter is stored per admin. Replayed codes (same or earlier counter) are rejected within the ±1 period window
-- **Account lockout**: Stops new logins and leaves a live session alone. Its only writer is the failed-login counter, so it says someone guessed at this username, not that the session is suspect; enforcing it let anyone holding a client certificate throw out a super_admin mid-incident with five bad passwords. A session is ended by revoking it. Configurable failed attempts threshold and lockout duration. Lockout counter is atomic (SQL `RETURNING` clause) -- immune to race conditions under concurrent login attempts
+- **Account lockout**: Stops new logins and leaves a live session alone. Its only writer is the failed-login counter, so it says someone guessed at this username, not that the session is suspect; enforcing it let anyone holding a client certificate throw out a super_admin mid-incident with five bad passwords. A session is ended by revoking it. Configurable failed attempts threshold and lockout duration. Each attempt is reserved on the counter (one `UPDATE ... RETURNING`) before the password is checked, and an attempt whose reservation is past the threshold is refused without a check, so a burst of parallel logins gets at most the threshold in password checks; a right credential, or one never checked (Argon2 busy), is refunded. If the counter cannot be written the attempt is refused with `503 server_busy` and nothing is checked. `POST /admin/admins/me/password` reserves the same way
 - **Admin revocation**: Deleting an admin CASCADE deletes all sessions -- no race window between session revoke and admin revoke. `created_by` is `ON DELETE SET NULL` (migration 042) so revoking an admin who opened other accounts succeeds and those accounts survive with their provenance moved into the audit row; before 042 it was `NO ACTION`, and revoking any admin who had created another failed with a 500 that left the account and its live sessions in place
 - **Audit trail**: All admin mutations logged with admin ID, timestamp, IP, user agent
 - **No external dependencies**: Uses stdlib HTTP only (no frameworks)

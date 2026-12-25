@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -71,7 +70,7 @@ func FuzzMintRequestJSON(f *testing.F) {
 	f.Add([]byte("\xff\xfe"))
 
 	f.Fuzz(func(t *testing.T, body []byte) {
-		req := httptest.NewRequest(http.MethodPost, "/mint", bytes.NewReader(body))
+		req := newJSONRequest(http.MethodPost, "/mint", bytes.NewReader(body))
 		var parsed MintRequestBody
 		err := decodeJSON(req, &parsed)
 

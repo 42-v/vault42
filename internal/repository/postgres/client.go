@@ -111,6 +111,25 @@ func (r *ClientRepo) Update(ctx context.Context, client *model.Client) error {
 	return nil
 }
 
+// RotateSecret replaces the secret hash of an active client.
+//
+// Only the hash, and only while the client is active. Rotation used to read the
+// client, spend an Argon2 hash, and write the whole row back through Update,
+// active flag included, so a revoke that committed in between answered 200, was
+// audited, and was then undone: the client was live again with the new secret.
+func (r *ClientRepo) RotateSecret(ctx context.Context, id, secretHash string) error {
+	tag, err := r.db.Pool.Exec(ctx, `
+		UPDATE auth.clients SET secret_hash = $2, updated_at = NOW()
+		WHERE id = $1 AND active = TRUE`, id, secretHash)
+	if err != nil {
+		return fmt.Errorf("rotate client secret: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return repository.ErrClientInactive
+	}
+	return nil
+}
+
 // Deactivate marks a client as inactive, preventing further authentication.
 func (r *ClientRepo) Deactivate(ctx context.Context, id string) error {
 	tag, err := r.db.Pool.Exec(ctx, `UPDATE auth.clients SET active = FALSE, updated_at = NOW() WHERE id = $1`, id)

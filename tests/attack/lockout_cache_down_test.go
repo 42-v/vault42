@@ -89,6 +89,10 @@ func (r *stubUserRepo) ReplacePendingPassword(ctx context.Context, id, hash stri
 	return true, r.UpdatePassword(ctx, id, hash)
 }
 
+func (r *stubUserRepo) SupersedePendingRegistration(context.Context, string, string, string) (bool, error) {
+	return false, nil
+}
+
 func (r *stubUserRepo) VerifyEmailForPassword(ctx context.Context, id, _ string) (bool, error) {
 	return true, r.VerifyEmail(ctx, id)
 }

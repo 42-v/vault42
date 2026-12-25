@@ -136,7 +136,7 @@ func TestTOTPVerify_Unauthorized(t *testing.T) {
 	h := NewTOTPHandler(&mocks.MockTOTPRepo{}, make([]byte, 32), "VaultTest", &mocks.MockCache{}, nil, false)
 
 	body := jsonBody(t, map[string]string{"code": "123456"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
 	// No auth context
 	rec := httptest.NewRecorder()
 
@@ -150,7 +150,7 @@ func TestTOTPVerify_Unauthorized(t *testing.T) {
 func TestTOTPVerify_InvalidJSON(t *testing.T) {
 	h := NewTOTPHandler(&mocks.MockTOTPRepo{}, make([]byte, 32), "VaultTest", &mocks.MockCache{}, nil, false)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify", strings.NewReader("not json"))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify", strings.NewReader("not json"))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -177,7 +177,7 @@ func TestTOTPVerify_InvalidCodes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			body := jsonBody(t, map[string]string{"code": tt.code})
-			req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
+			req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
 			req = setAuthContext(req, "user-123")
 			rec := httptest.NewRecorder()
 			h.Verify(rec, req)
@@ -198,7 +198,7 @@ func TestTOTPVerify_NotSetup(t *testing.T) {
 	h := NewTOTPHandler(mockTOTP, make([]byte, 32), "VaultTest", &mocks.MockCache{}, nil, false)
 
 	body := jsonBody(t, map[string]string{"code": "123456"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -225,7 +225,7 @@ func TestTOTPVerify_GetByUserIDError(t *testing.T) {
 	h := NewTOTPHandler(mockTOTP, make([]byte, 32), "VaultTest", &mocks.MockCache{}, nil, false)
 
 	body := jsonBody(t, map[string]string{"code": "123456"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -251,7 +251,7 @@ func TestTOTPVerify_InvalidEncryptedSecret(t *testing.T) {
 	h := NewTOTPHandler(mockTOTP, make([]byte, 32), "VaultTest", &mocks.MockCache{}, nil, false)
 
 	body := jsonBody(t, map[string]string{"code": "123456"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -285,7 +285,7 @@ func TestTOTPVerify_DecryptionError(t *testing.T) {
 	h := NewTOTPHandler(mockTOTP, masterKey, "VaultTest", &mocks.MockCache{}, nil, false)
 
 	body := jsonBody(t, map[string]string{"code": "123456"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -329,7 +329,7 @@ func TestTOTPVerify_ReplayAttack(t *testing.T) {
 	code, _ := vaultcrypto.GenerateTOTPCode(secret, time.Now())
 
 	body := jsonBody(t, map[string]string{"code": code})
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify", body)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 

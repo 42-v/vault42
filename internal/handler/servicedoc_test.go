@@ -166,9 +166,10 @@ func (r *memClientRepo) GetByID(_ context.Context, id string) (*model.Client, er
 func (r *memClientRepo) GetByName(_ context.Context, n string) (*model.Client, error) {
 	return r.byName[n], nil
 }
-func (r *memClientRepo) List(context.Context) ([]*model.Client, error) { return nil, nil }
-func (r *memClientRepo) Update(context.Context, *model.Client) error   { return nil }
-func (r *memClientRepo) Deactivate(context.Context, string) error      { return nil }
+func (r *memClientRepo) List(context.Context) ([]*model.Client, error)      { return nil, nil }
+func (r *memClientRepo) Update(context.Context, *model.Client) error        { return nil }
+func (r *memClientRepo) Deactivate(context.Context, string) error           { return nil }
+func (r *memClientRepo) RotateSecret(context.Context, string, string) error { return nil }
 
 // ---------------------------------------------------------------------------
 // Harness
@@ -209,7 +210,7 @@ func docRequest(method, subject, key, query, body string) *http.Request {
 	if body == "" {
 		req = httptest.NewRequest(method, target, nil)
 	} else {
-		req = httptest.NewRequest(method, target, strings.NewReader(body))
+		req = newJSONRequest(method, target, strings.NewReader(body))
 	}
 	req.RemoteAddr = "127.0.0.1:9999"
 	req.SetPathValue("subject", subject)
@@ -576,7 +577,7 @@ func TestServiceDocumentHandler_RefusesUnboundPathWildcards(t *testing.T) {
 	h, _ := newDocHandler(t, newTestAuditLogger(), nil)
 
 	bind := func(method, target string, values map[string]string) *http.Request {
-		req := httptest.NewRequest(method, target, strings.NewReader(`{"a":1}`))
+		req := newJSONRequest(method, target, strings.NewReader(`{"a":1}`))
 		req.RemoteAddr = "127.0.0.1:9999"
 		for name, v := range values {
 			req.SetPathValue(name, v)

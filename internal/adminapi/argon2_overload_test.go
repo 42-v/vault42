@@ -114,7 +114,7 @@ func TestCredentialEndpointsWriteNothingWhenArgon2IsOverloaded(t *testing.T) {
 	rotateClient := &Handler{
 		clients: &mocks.MockClientRepo{
 			GetByIDFn: func(context.Context, string) (*model.Client, error) { return rotated, nil },
-			UpdateFn: func(context.Context, *model.Client) error {
+			RotateSecretFn: func(context.Context, string, string) error {
 				writes.clientUpdated.Store(true)
 				return nil
 			},

@@ -55,10 +55,13 @@ type MockUserRepo struct {
 	SetBannedFn              func(ctx context.Context, id string, banned bool, reason string) error
 	InvalidateSessionsFn     func(ctx context.Context, id string) (time.Time, error)
 	ReplacePendingPasswordFn func(ctx context.Context, id, passwordHash string) (bool, error)
-	VerifyEmailForPasswordFn func(ctx context.Context, id, passwordDigest string) (bool, error)
-	InvalidateAllFn          func(ctx context.Context) error
-	SetRolesFn               func(ctx context.Context, id string, roles []string) error
-	SoftDeleteScrubFn        func(ctx context.Context, id, tombstoneEmail string, rec repository.ErasureRecord) error
+	// SupersedePendingRegistrationFn stands in for the conditional takeover of
+	// a never-verified signup; unset, it reports the row as no longer pending.
+	SupersedePendingRegistrationFn func(ctx context.Context, id, displayName, avatarURL string) (bool, error)
+	VerifyEmailForPasswordFn       func(ctx context.Context, id, passwordDigest string) (bool, error)
+	InvalidateAllFn                func(ctx context.Context) error
+	SetRolesFn                     func(ctx context.Context, id string, roles []string) error
+	SoftDeleteScrubFn              func(ctx context.Context, id, tombstoneEmail string, rec repository.ErasureRecord) error
 }
 
 func (m *MockUserRepo) SoftDeleteScrub(ctx context.Context, id, tombstoneEmail string, rec repository.ErasureRecord) error {
@@ -199,6 +202,13 @@ func (m *MockUserRepo) ReplacePendingPassword(ctx context.Context, id, passwordH
 		return m.ReplacePendingPasswordFn(ctx, id, passwordHash)
 	}
 	return true, m.UpdatePassword(ctx, id, passwordHash)
+}
+
+func (m *MockUserRepo) SupersedePendingRegistration(ctx context.Context, id, displayName, avatarURL string) (bool, error) {
+	if m.SupersedePendingRegistrationFn != nil {
+		return m.SupersedePendingRegistrationFn(ctx, id, displayName, avatarURL)
+	}
+	return false, nil
 }
 
 func (m *MockUserRepo) VerifyEmailForPassword(ctx context.Context, id, passwordDigest string) (bool, error) {
@@ -478,6 +488,9 @@ type MockClientRepo struct {
 	ListFn       func(ctx context.Context) ([]*model.Client, error)
 	UpdateFn     func(ctx context.Context, client *model.Client) error
 	DeactivateFn func(ctx context.Context, id string) error
+	// RotateSecretFn stands in for the conditional UPDATE: a test modeling a
+	// revoked client returns repository.ErrClientInactive from it.
+	RotateSecretFn func(ctx context.Context, id, secretHash string) error
 }
 
 func (m *MockClientRepo) Create(ctx context.Context, client *model.Client) error {
@@ -511,6 +524,13 @@ func (m *MockClientRepo) List(ctx context.Context) ([]*model.Client, error) {
 func (m *MockClientRepo) Update(ctx context.Context, client *model.Client) error {
 	if m.UpdateFn != nil {
 		return m.UpdateFn(ctx, client)
+	}
+	return nil
+}
+
+func (m *MockClientRepo) RotateSecret(ctx context.Context, id, secretHash string) error {
+	if m.RotateSecretFn != nil {
+		return m.RotateSecretFn(ctx, id, secretHash)
 	}
 	return nil
 }

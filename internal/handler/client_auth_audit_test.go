@@ -62,7 +62,7 @@ func postClientToken(h *ClientHandler, clientID, secret string) *httptest.Respon
 	if clientID != "" || secret != "" {
 		body = "client_id=" + clientID + "&client_secret=" + secret
 	}
-	req := httptest.NewRequest(http.MethodPost, "/client/token", strings.NewReader(body))
+	req := newJSONRequest(http.MethodPost, "/client/token", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
 	h.Token(w, req)

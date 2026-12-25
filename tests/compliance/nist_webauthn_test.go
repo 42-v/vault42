@@ -232,7 +232,7 @@ func webAuthnFinish(t *testing.T, wan *webauthn.WebAuthn, sessionJSON string, st
 	}
 
 	h := handler.NewWebAuthnHandler(repo, userRepo, mc, wan, nil, false)
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", bytes.NewReader(body))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", bytes.NewReader(body))
 	claims := &vaultcrypto.VaultClaims{RegisteredClaims: vjwt.RegisteredClaims{Subject: webauthnUserID}}
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ClaimsKey, claims))
 	rec := httptest.NewRecorder()

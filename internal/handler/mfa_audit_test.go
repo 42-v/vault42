@@ -159,7 +159,7 @@ func (f *totpFixture) verifyRequest(t *testing.T, userID string) *http.Request {
 	if err != nil {
 		t.Fatalf("generate TOTP code: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify", jsonBody(t, map[string]string{"code": code}))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify", jsonBody(t, map[string]string{"code": code}))
 	return setAuthContext(req, userID)
 }
 
@@ -220,7 +220,7 @@ func TestTOTPVerifyRecordsNothingOnAWrongCode(t *testing.T) {
 	trail := &auditCapture{}
 	h := f.handler(trail)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify", jsonBody(t, map[string]string{"code": "000000"}))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify", jsonBody(t, map[string]string{"code": "000000"}))
 	rec := httptest.NewRecorder()
 	h.Verify(rec, setAuthContext(req, "user-1"))
 
@@ -501,7 +501,7 @@ func TestBackupCodeVerifyRecordsVerification(t *testing.T) {
 	h := NewBackupCodeHandler(repo, hmacKey, nil, false)
 	h.SetAuditLog(trail.logger())
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-code/verify", jsonBody(t, map[string]string{"code": code}))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-code/verify", jsonBody(t, map[string]string{"code": code}))
 	rec := httptest.NewRecorder()
 	h.Verify(rec, setAuthContext(req, "user-1"))
 
@@ -522,7 +522,7 @@ func TestBackupCodeVerifyRecordsNothingOnAMiss(t *testing.T) {
 	h := NewBackupCodeHandler(repo, []byte("test-hmac-key"), nil, false)
 	h.SetAuditLog(trail.logger())
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-code/verify", jsonBody(t, map[string]string{"code": "deadbeefdeadbeef"}))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-code/verify", jsonBody(t, map[string]string{"code": "deadbeefdeadbeef"}))
 	rec := httptest.NewRecorder()
 	h.Verify(rec, setAuthContext(req, "user-1"))
 

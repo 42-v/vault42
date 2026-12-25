@@ -74,6 +74,10 @@ type Deps struct {
 	// VAULT_SVCDOC_ENABLED, in which case the routes are not mounted at all.
 	ServiceDocs repository.ServiceDocumentRepository
 
+	// Revocations backs GET /revocations. The route is mounted only when
+	// VAULT_REVOCATION_FEED is set as well.
+	Revocations repository.RevocationFeedRepository
+
 	// Mint backs POST /mint. Built in main rather than here because
 	// service.NewMintService returns an error on an unsafe mint policy and
 	// setupRoutes cannot fail; nil unless minting is configured.
@@ -990,6 +994,18 @@ func (s *Server) setupRoutes() *http.ServeMux {
 		// thirty requests a minute at most, each one releases a data-root key, and
 		// revoking the client is how an operator stops that.
 		mux.Handle("POST /kms/unwrap", clientMw(kmsUnwrapRL(middleware.RequireScope("kms:unwrap")(activeClientFreshMw(dpopWrap(http.HandlerFunc(kmsHandler.Unwrap)))))))
+	}
+
+	// Revocation feed for relying parties (GET /revocations). It releases no
+	// credential, so it does not fail closed on a cache outage: a relying party
+	// that cannot read it honors a banned user's token for longer. Keyed by
+	// client inside clientMw, like the document routes.
+	if d.Revocations != nil && cfg.RevocationFeed {
+		revocationsHandler := handler.NewRevocationsHandler(d.Revocations, cfg.AccessTokenTTL)
+		revocationsRL := middleware.RateLimit(d.Cache, middleware.RateLimitConfig{
+			Name: "revocations", Limit: 60, Window: time.Minute, KeyFunc: handler.ClientRateLimitKey,
+		}, rlEnabled)
+		mux.Handle("GET /revocations", clientMw(revocationsRL(middleware.RequireScope(handler.RevocationsScope)(activeClientMw(dpopWrap(http.HandlerFunc(revocationsHandler.List)))))))
 	}
 
 	// Subject-assertion signing oracle (POST /mint). Not mounted at all unless

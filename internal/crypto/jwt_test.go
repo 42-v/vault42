@@ -398,3 +398,60 @@ func TestLoadSigningKeyPEM_InvalidPEM(t *testing.T) {
 		t.Error("expected error for invalid PEM")
 	}
 }
+
+// V42C-1: a key carried inside a larger plaintext is refused. pem.Decode alone
+// skips what comes before the block and ignores what follows it.
+func TestLoadSigningKeyPEM_RefusesBytesOutsideTheBlock(t *testing.T) {
+	key, err := GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatalf("GenerateRSAKeyPair: %v", err)
+	}
+	pemData, err := MarshalSigningKeyPEM(key)
+	if err != nil {
+		t.Fatalf("MarshalSigningKeyPEM: %v", err)
+	}
+	trimmed := strings.TrimSpace(string(pemData))
+	if _, _, err := LoadSigningKeyPEM([]byte(trimmed)); err != nil {
+		t.Fatalf("a key file trimmed by config.LoadSecret was refused: %v", err)
+	}
+	for name, data := range map[string]string{
+		"before":         "filler\n" + string(pemData),
+		"leading space":  " " + string(pemData),
+		"after":          string(pemData) + "filler",
+		"second block":   string(pemData) + string(pemData),
+		"trailing blank": string(pemData) + "\n",
+	} {
+		if _, _, err := LoadSigningKeyPEM([]byte(data)); err == nil {
+			t.Errorf("%s: accepted a key with bytes outside its PEM block", name)
+		}
+	}
+}
+
+// V42C-1: the keystore loads a row only under a kid this vault derives for
+// its public key, in either the current or the modulus-only form.
+func TestKIDMatchesPublicKey(t *testing.T) {
+	key, err := GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatalf("GenerateRSAKeyPair: %v", err)
+	}
+	other, err := GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatalf("GenerateRSAKeyPair: %v", err)
+	}
+	h := sha256.Sum256(key.N.Bytes())
+	legacy := fmt.Sprintf("%x-%x", h[:4], h[4:8])
+	for _, tt := range []struct {
+		kid  string
+		want bool
+	}{
+		{KIDFromPublicKey(&key.PublicKey), true},
+		{legacy, true},
+		{KIDFromPublicKey(&other.PublicKey), false},
+		{"0b9c2d1e-7a6f-4e3d-9c8b-1a2b3c4d5e6f:3f2a", false},
+		{"", false},
+	} {
+		if got := KIDMatchesPublicKey(tt.kid, &key.PublicKey); got != tt.want {
+			t.Errorf("KIDMatchesPublicKey(%q) = %v, want %v", tt.kid, got, tt.want)
+		}
+	}
+}

@@ -57,7 +57,7 @@ func (errReader) Read([]byte) (int, error) { return 0, errors.New("connection re
 func TestBlobUpload_UnreadableBodyIsNotStoredAsEmpty(t *testing.T) {
 	h := NewBlobHandler(nil, newTestAuditLogger(), 1, 1<<20)
 
-	req := httptest.NewRequest(http.MethodPost, "/user/blobs", io.NopCloser(errReader{}))
+	req := newJSONRequest(http.MethodPost, "/user/blobs", io.NopCloser(errReader{}))
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
 

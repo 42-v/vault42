@@ -147,7 +147,6 @@ var evidenceRelevanceExemptions = map[string]struct{}{
 	"IETF RFC / OpenID Connect|RFC 8725 s3.1|internal/crypto/jwt.go":                   {},
 	"IETF RFC / OpenID Connect|RFC 8725 s3.8|internal/crypto/jwt.go":                   {},
 	"IETF RFC / OpenID Connect|RFC 8725 s3.9|internal/jwt/validate.go":                 {},
-	"IETF RFC / OpenID Connect|RFC 9700 s4.1.1|internal/handler/oauth.go":              {},
 	"IETF RFC / OpenID Connect|RFC 9700 s4.14.2|internal/service/auth.go":              {},
 	"IETF RFC / OpenID Connect|RFC 9700 s4.3.2|internal/handler/oauth.go":              {},
 	"IETF RFC / OpenID Connect|RFC 9700 s4.5.3|internal/oauth2/oidc_idtoken.go":        {},

@@ -213,6 +213,18 @@ func TestAdminUserRepo_SurfacesDatabaseFailures(t *testing.T) {
 	if err := repo.Revoke(ctx, "a-1"); err == nil {
 		t.Error("Revoke reported success — a compromised admin would remain active")
 	}
+	if err := repo.SetPendingTOTPSecret(ctx, "a-1", "enc"); err == nil {
+		t.Error("SetPendingTOTPSecret reported success against an unreachable database")
+	}
+	if err := repo.EnrollTOTP(ctx, "a-1", "enc"); err == nil {
+		t.Error("EnrollTOTP reported success — the admin would believe the second factor is on")
+	}
+	if err := repo.UpdatePassword(ctx, "a-1", "$argon2id$old", "$argon2id$new"); err == nil {
+		t.Error("UpdatePassword reported success — the admin would believe the password changed")
+	}
+	if err := repo.RefundLoginAttempt(ctx, "a-1"); err == nil {
+		t.Error("RefundLoginAttempt reported success against an unreachable database")
+	}
 }
 
 // admin_config holds the admin token hash. A Set that fails silently would leave

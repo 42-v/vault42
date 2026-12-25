@@ -29,5 +29,22 @@
         <tbody id="auditBody"><tr><td colspan="4">Loading...</td></tr></tbody>
     </table>
 </div>
+<h2>Change Password</h2>
+<div class="detail-view" id="changePassword">
+    <p class="text-dim">Needs your current password and a current code from your authenticator. Your other sessions are signed out.</p>
+    <div class="form-group">
+        <label for="pwCurrent">Current password</label>
+        <input type="password" id="pwCurrent" autocomplete="current-password" class="search-input">
+    </div>
+    <div class="form-group">
+        <label for="pwNew">New password (20 characters minimum)</label>
+        <input type="password" id="pwNew" autocomplete="new-password" minlength="20" class="search-input">
+    </div>
+    <div class="form-group">
+        <label for="pwTotp">Authenticator code</label>
+        <input type="text" id="pwTotp" pattern="[0-9]{6}" maxlength="6" inputmode="numeric" autocomplete="one-time-code" placeholder="000000" class="search-input">
+    </div>
+    <button class="btn btn-primary" data-action="change-password">Change password</button>
+</div>
 {{end}}
 {{template "layout" .}}

@@ -1,5 +1,8 @@
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Components;
+using Microsoft.JSInterop;
 using Vault42.Blazor.Internal;
 
 namespace Vault42.Blazor;
@@ -11,11 +14,12 @@ namespace Vault42.Blazor;
 /// </summary>
 /// <remarks>
 /// The Vault server runs the OAuth2 authorization-code + PKCE dance with the upstream identity
-/// provider itself, under its own registration. The browser side of it has no client, no scope
-/// negotiation and no code challenge: the app sends the user to
-/// <see cref="VaultBlazorOptions.AuthorizePath"/> with a provider name, the server bounces through
-/// the IdP, and the callback lands back on the app with a one-time code in the URI fragment. That
-/// code is exchanged for an access token at <see cref="VaultBlazorOptions.ExchangePath"/>.
+/// provider itself, under its own registration. The app's side is a second, shorter leg: the app
+/// sends the user to <see cref="VaultBlazorOptions.AuthorizePath"/> with a provider name, the
+/// server bounces through the IdP, and the callback lands back on the app with a one-time code in
+/// the URI fragment, which is exchanged for an access token at
+/// <see cref="VaultBlazorOptions.ExchangePath"/>. That leg is bound to the app with its own state
+/// and its own PKCE pair (V42C-16): see <see cref="LoginAsync"/>.
 /// </remarks>
 public sealed class VaultAuthService : IAsyncDisposable
 {
@@ -59,6 +63,12 @@ public sealed class VaultAuthService : IAsyncDisposable
     public string? AccessToken => _store.AccessToken;
 
     /// <summary>
+    /// Whether the access token may be attached to a request for <paramref name="requestUri"/>
+    /// (see <see cref="VaultBlazorOptions.ApiOrigins"/>).
+    /// </summary>
+    internal bool MaySendTokenTo(Uri? requestUri) => _options.MaySendTokenTo(requestUri);
+
+    /// <summary>
     /// Gets a value indicating whether whether the user has a valid (non-expired) access token.
     /// </summary>
     public bool IsAuthenticated => _store.IsAccessTokenValid;
@@ -68,27 +78,43 @@ public sealed class VaultAuthService : IAsyncDisposable
     /// <see cref="VaultBlazorOptions.Provider"/>.
     /// </summary>
     /// <returns>
-    /// A completed task. It does not represent a completed login: the browser leaves the app, and
-    /// the flow resumes in <see cref="HandleCallbackAsync"/> on the redirect back.
+    /// A task that completes once the flow's state and verifier are kept and the browser has been
+    /// sent away. It does not represent a completed login: the browser leaves the app, and the
+    /// flow resumes in <see cref="HandleCallbackAsync"/> on the redirect back.
     /// </returns>
     /// <remarks>
-    /// <para>Nothing is persisted before navigating, because there is nothing on this side of the
-    /// flow to carry across the page load. The CSRF binding is the server's: it mints an
-    /// HMAC-signed state carrying the hash of a <c>__Host-oauth_state</c> cookie it sets on this
-    /// redirect, and the callback refuses a state whose hash does not match the cookie the browser
-    /// presents. A nonce minted here could not participate -- the callback redirect carries no
-    /// state back to the app -- so generating one would be theatre.</para>
-    /// <para>The same goes for PKCE. The server generates the verifier it sends to the IdP and
-    /// keeps it server-side; a challenge computed in the browser has no counterparty.</para>
+    /// <para>Before navigating, 32 random bytes become the flow's state and another 32 its PKCE
+    /// verifier; both are kept in <c>sessionStorage</c>, which survives the round trip through the
+    /// IdP. The authorize request carries the state as <c>app_state</c> and the verifier's S256 as
+    /// <c>code_challenge</c>. The server signs both into its own state, echoes the state in the
+    /// callback fragment, and holds the exchange to the challenge.</para>
+    /// <para><see cref="HandleCallbackAsync"/> then refuses a callback whose state is not the one
+    /// kept here, so a code planted in a victim's browser by a link the victim did not start -- a
+    /// login CSRF -- is never exchanged, and a code read from the fragment by anyone else is
+    /// worthless without the verifier. The server's own state cookie still binds the upstream
+    /// leg.</para>
     /// </remarks>
-    public Task LoginAsync()
+    public async Task LoginAsync()
     {
+        var state = RandomBase64Url();
+        var verifier = RandomBase64Url();
+        await _store.SetLoginFlowAsync(state, verifier);
+
         var authorizeUrl = $"{_options.EffectiveAuthority}{_options.AuthorizePath}" +
-            $"?provider={Uri.EscapeDataString(_options.Provider)}";
+            $"?provider={Uri.EscapeDataString(_options.Provider)}" +
+            $"&app_state={state}" +
+            $"&code_challenge={S256(verifier)}" +
+            "&code_challenge_method=S256";
 
         _navigation.NavigateTo(authorizeUrl, forceLoad: true);
-        return Task.CompletedTask;
     }
+
+    private static string RandomBase64Url() => Base64Url(RandomNumberGenerator.GetBytes(32));
+
+    private static string S256(string verifier) => Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+
+    private static string Base64Url(byte[] bytes) =>
+        Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     /// <summary>
     /// Handle the callback after Vault redirects back with a one-time exchange code.
@@ -102,6 +128,10 @@ public sealed class VaultAuthService : IAsyncDisposable
     /// <para>The code arrives in the URI <em>fragment</em>, not the query string, because a
     /// fragment is never sent to a server: it stays out of access logs, out of the Referer header
     /// and out of any proxy in between. Reading the query instead would find nothing.</para>
+    /// <para>The fragment's <c>state</c> must be the one <see cref="LoginAsync"/> kept for this
+    /// tab, and the kept state and verifier are removed whatever the outcome; the exchange sends
+    /// the verifier, which the server checks against the challenge the flow was started
+    /// with.</para>
     /// <para>Every failure path returns false rather than throwing, including a provider-reported
     /// error and a missing code. Callers must treat false as "not signed in" and must not infer a
     /// reason from it. A false here does not always mean the callback was hostile: the exchange
@@ -111,8 +141,24 @@ public sealed class VaultAuthService : IAsyncDisposable
     /// </remarks>
     public async Task<bool> HandleCallbackAsync(string callbackUri)
     {
+        // Taken, and so cleared, before anything else: a callback is checked against the flow
+        // once, whatever it turns out to be. A storage read that throws has still cleared it, and
+        // is a refusal like any other failure here.
+        string? expectedState, verifier;
+        try
+        {
+            (expectedState, verifier) = await _store.TakeLoginFlowAsync();
+        }
+        catch (JSException)
+        {
+            return false;
+        }
+
         var uri = new Uri(callbackUri);
         var fragment = System.Web.HttpUtility.ParseQueryString(uri.Fragment.TrimStart('#'));
+
+        if (!StateMatches(fragment["state"], expectedState) || string.IsNullOrEmpty(verifier))
+            return false;
 
         if (!string.IsNullOrEmpty(fragment["error"]))
             return false;
@@ -122,7 +168,8 @@ public sealed class VaultAuthService : IAsyncDisposable
             return false;
 
         var exchangeUrl = $"{_options.EffectiveAuthority}{_options.ExchangePath}";
-        var response = await _httpClient.PostAsJsonAsync(exchangeUrl, new ExchangeRequest { Code = code });
+        var response = await _httpClient.PostAsJsonAsync(
+            exchangeUrl, new ExchangeRequest { Code = code, CodeVerifier = verifier });
         if (!response.IsSuccessStatusCode)
             return false;
 
@@ -132,6 +179,18 @@ public sealed class VaultAuthService : IAsyncDisposable
 
         await ApplyTokenResponseAsync(tokenResponse);
         return true;
+    }
+
+    /// <summary>
+    /// Whether the callback's state is the one this app kept for the flow, compared in constant
+    /// time. No kept state (no flow started in this tab, or one already used) never matches.
+    /// </summary>
+    private static bool StateMatches(string? received, string? expected)
+    {
+        if (string.IsNullOrEmpty(received) || string.IsNullOrEmpty(expected))
+            return false;
+        return CryptographicOperations.FixedTimeEquals(
+            Encoding.ASCII.GetBytes(received), Encoding.ASCII.GetBytes(expected));
     }
 
     /// <summary>

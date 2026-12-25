@@ -72,6 +72,13 @@ type UserRepository interface {
 	// reports false when the row was verified, signed in to or otherwise
 	// claimed in the meantime.
 	ReplacePendingPassword(ctx context.Context, id, passwordHash string) (bool, error)
+	// SupersedePendingRegistration hands a registration nobody has completed
+	// to a federated sign-in whose provider verified the address: the row
+	// becomes a verified, password-less account with the given profile and
+	// loses the earlier registrant's password history, in the same statement
+	// that checks it is still pending. It reports false when the row was
+	// verified, signed in to or otherwise claimed in the meantime.
+	SupersedePendingRegistration(ctx context.Context, id, displayName, avatarURL string) (bool, error)
 	// VerifyEmailForPassword marks the address verified only while the
 	// account's password hash is still passwordHash, the hash the caller has
 	// just checked the verification link's keyed digest against
@@ -220,6 +227,24 @@ var ErrSocialUnlinkFailed = errors.New("federated links could not be removed")
 // own replay check read the counter before that request committed.
 var ErrTOTPCounterNotAdvanced = errors.New("totp counter already at or past this time step")
 
+// ErrTOTPAlreadyVerified is returned by SetPendingTOTPSecret and EnrollTOTP when
+// the account has enrolled its second factor since the caller read it. A setup request that
+// was already past its session check when the owner's enrolment committed
+// would otherwise replace the enrolled secret and clear totp_verified, which
+// opens password-only login again.
+var ErrTOTPAlreadyVerified = errors.New("admin totp already verified")
+
+// ErrAdminPasswordStale is returned by UpdatePassword when the stored hash is no
+// longer the one the caller verified the current password against: another
+// change committed first, or the account is gone. The caller must refuse,
+// because the password it checked is not the account's password any more.
+var ErrAdminPasswordStale = errors.New("admin password changed since it was verified")
+
+// ErrClientInactive is returned by RotateSecret when the client is absent or
+// was revoked. A rotation that read the client before a revoke committed would
+// otherwise write the whole row back with active = TRUE.
+var ErrClientInactive = errors.New("client not found or not active")
+
 // RefreshTokenRepository manages refresh token persistence.
 type RefreshTokenRepository interface {
 	// Create inserts a new refresh token record. Returns ErrFamilyRevoked, and
@@ -362,6 +387,9 @@ type ClientRepository interface {
 	Update(ctx context.Context, client *model.Client) error
 	// Deactivate marks a client as inactive.
 	Deactivate(ctx context.Context, id string) error
+	// RotateSecret replaces an active client's secret hash and touches nothing
+	// else. It returns ErrClientInactive when no active client has that id.
+	RotateSecret(ctx context.Context, id, secretHash string) error
 }
 
 // TOTPRepository manages TOTP secret persistence.
@@ -657,6 +685,15 @@ type ServiceDocument struct {
 	UpdatedAt   time.Time
 }
 
+// RevocationFeedRepository reads which accounts' tokens stopped counting, for
+// GET /revocations.
+type RevocationFeedRepository interface {
+	// ListRevoked returns at most limit accounts whose sessions were ended
+	// within window, ordered by id and starting after the id given (empty for
+	// the first page).
+	ListRevoked(ctx context.Context, window time.Duration, after string, limit int) (*model.RevocationPage, error)
+}
+
 // ServiceDocumentRepository manages encrypted, service-scoped JSON documents
 // (objects.service_documents), keyed by (client_id, subject_hash, doc_key).
 //
@@ -764,8 +801,24 @@ type AdminUserRepository interface {
 	Count(ctx context.Context) (int, error)
 	// Update persists changes to an admin user's fields.
 	Update(ctx context.Context, user *model.AdminUser) error
+	// SetPendingTOTPSecret stores a new, unverified TOTP secret for an admin who
+	// has not enrolled yet, and touches nothing else. It returns
+	// ErrTOTPAlreadyVerified when the account is enrolled (or absent).
+	SetPendingTOTPSecret(ctx context.Context, id, secretEnc string) error
+	// EnrollTOTP marks the pending secret as the account's second factor while
+	// it is still secretEnc and the account is not enrolled, and touches
+	// nothing else. It returns ErrTOTPAlreadyVerified otherwise.
+	EnrollTOTP(ctx context.Context, id, secretEnc string) error
+	// UpdatePassword replaces the password hash of an admin whose stored hash is
+	// still currentHash, and returns ErrAdminPasswordStale when it is not.
+	UpdatePassword(ctx context.Context, id, currentHash, newHash string) error
 	// IncrementFailedLogin atomically increments the failed login counter and returns the new count.
+	// The admin plane calls it before checking a credential, as the reservation
+	// of one attempt (V42C-20), not after a failure.
 	IncrementFailedLogin(ctx context.Context, id string) (int, error)
+	// RefundLoginAttempt gives back one reserved attempt (never below zero):
+	// the credential was right, or was never checked.
+	RefundLoginAttempt(ctx context.Context, id string) error
 	// ResetFailedLogin resets the failed login counter to zero and lifts any
 	// lock (POST /admin/admins/{id}/unlock).
 	ResetFailedLogin(ctx context.Context, id string) error

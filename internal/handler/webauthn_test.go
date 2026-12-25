@@ -134,7 +134,7 @@ func TestWebAuthn_UserNotFound(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, tt.path, nil)
+			req := newJSONRequest(http.MethodPost, tt.path, nil)
 			req = setAuthContext(req, "user-missing")
 			rec := httptest.NewRecorder()
 
@@ -187,7 +187,7 @@ func TestWebAuthn_RegisterFinish_NoPendingRegistration(t *testing.T) {
 
 	h := newWebAuthnHandler(&webauthn.WebAuthn{}, nil, userRepo, cache)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", nil)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", nil)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -290,7 +290,7 @@ func TestWebAuthn_VerifyFinish_NoPendingVerification(t *testing.T) {
 
 	h := newWebAuthnHandler(&webauthn.WebAuthn{}, nil, userRepo, cache)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", nil)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", nil)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -325,7 +325,7 @@ func TestWebAuthn_RegisterFinish_InvalidSessionData(t *testing.T) {
 
 	h := newWebAuthnHandler(&webauthn.WebAuthn{}, nil, userRepo, cache)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", nil)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", nil)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -350,7 +350,7 @@ func TestWebAuthn_VerifyFinish_InvalidSessionData(t *testing.T) {
 
 	h := newWebAuthnHandler(&webauthn.WebAuthn{}, nil, userRepo, cache)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", nil)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", nil)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 

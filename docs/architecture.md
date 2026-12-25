@@ -307,8 +307,9 @@ RequireScope("kms:unwrap")
 dpopWrap             Identity when VAULT_DPOP_ENABLED=false. When true, the DPoP
   |                  middleware runs INSIDE the auth wrappers so it sees resolved
   |                  claims and enforces cnf.jkt. KMS tokens come from
-  |                  POST /client/token, which is not a DPoP issuance path, so
-  |                  they never carry cnf.jkt and a missing proof still passes.
+  |                  POST /client/token, a DPoP issuance path: a token issued
+  |                  with a proof carries cnf.jkt and needs a matching proof
+  |                  here; one issued without a proof is unbound and passes.
   |                  GET /auth/oauth2/callback/{provider} is also unwrapped: the
   |                  provider redirects the browser with a GET.
   v
@@ -338,6 +339,7 @@ and key functions, then wraps the appropriate routes:
 | `oauthExchangeRL` | 10 | 1 min | IP | POST /auth/oauth2/exchange | In-memory fallback |
 | `kmsUnwrapRL` | 30 | 1 min | IP | POST /kms/unwrap | Closed |
 | `mintRL` | 60 | 1 min | client_id | POST /mint | Closed |
+| `revocationsRL` | 60 | 1 min | client_id | GET /revocations | In-memory fallback |
 
 Rate limiting uses `cache.Increment()` with a fixed window. On cache failure an
 ordinary limiter falls back to a per-process in-memory counter: the limit stays

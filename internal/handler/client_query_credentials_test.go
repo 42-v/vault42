@@ -55,7 +55,7 @@ func formRequest(query, body string) *http.Request {
 	if query != "" {
 		target += "?" + query
 	}
-	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+	req := newJSONRequest(http.MethodPost, target, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.RemoteAddr = "10.0.0.9:5000"
 	return req

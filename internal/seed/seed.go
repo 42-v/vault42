@@ -6,6 +6,8 @@ package seed
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -419,28 +421,71 @@ func seedClient(ctx context.Context, cs ClientSeed, clients repository.ClientRep
 }
 
 // RunAdmins seeds admin gateway users from the seed file. Existing admins
-// (matched by username) are skipped. This is safe to call without admin
-// entries in the seed file — it simply does nothing.
+// (matched by username) are skipped, and so is an admin this seed already
+// created once and that no longer exists (see seededAdminKey). This is safe to
+// call without admin entries in the seed file — it simply does nothing.
+//
+// markers is where the once-only record per seeded username is kept
+// (auth.admin_config, the table EnsureFirstAdmin keeps its marker in).
 //
 // pepper is the optional HMAC-pepper applied to admin password hashes; empty
 // means no pepper (back-compat). Must match the value used by the admin
 // gateway login flow, otherwise admins cannot authenticate.
-func RunAdmins(ctx context.Context, sf *File, admins repository.AdminUserRepository, pepper string) error {
+func RunAdmins(ctx context.Context, sf *File, admins repository.AdminUserRepository, markers repository.AdminConfigRepository, pepper string) error {
 	for _, as := range sf.Admins {
-		if err := seedAdmin(ctx, as, admins, pepper); err != nil {
+		if err := seedAdmin(ctx, as, admins, markers, pepper); err != nil {
 			return fmt.Errorf("seed admin %q: %w", as.Username, err)
 		}
 	}
 	return nil
 }
 
-func seedAdmin(ctx context.Context, as AdminSeed, admins repository.AdminUserRepository, pepper string) error {
+// seededAdminMarkerPrefix names the auth.admin_config rows that record which
+// seed usernames have been created. The rest of the key is the SHA-256 of the
+// username, so GET /admin/config, which a viewer can read, does not list the
+// seeded admins by name, and the colon puts the key outside the shape PUT and
+// DELETE /admin/config/{key} accept.
+const seededAdminMarkerPrefix = "seed_admin_created:"
+
+// seededAdminKey is the marker key for one seed username.
+//
+// Revoking an admin deletes its row, and the gateway applies the seed file on
+// every boot matching by username only, so a revoked seeded admin used to come
+// back at the next restart: original role, the seed file's password, no TOTP.
+// Whoever had been offboarded only had to wait for a restart. The marker is
+// written when the seed creates (or first finds) the account and is never
+// removed, so an absent account with a marker was revoked and stays revoked.
+func seededAdminKey(username string) string {
+	sum := sha256.Sum256([]byte(username))
+	return seededAdminMarkerPrefix + hex.EncodeToString(sum[:])
+}
+
+func seedAdmin(ctx context.Context, as AdminSeed, admins repository.AdminUserRepository, markers repository.AdminConfigRepository, pepper string) error {
+	marker := seededAdminKey(as.Username)
 	existing, err := admins.GetByUsername(ctx, as.Username)
 	if err != nil {
 		return err
 	}
 	if existing != nil {
+		// Recorded here as well, so an admin seeded before the marker existed
+		// is covered from the first boot that sees it, not only those created
+		// from now on.
+		if _, err := markers.ClaimIfAbsent(ctx, marker, time.Now().UTC().Format(time.RFC3339)); err != nil {
+			return fmt.Errorf("record seeded admin marker: %w", err)
+		}
 		fmt.Printf("seed: admin %q already exists (id=%s), skipping\n", as.Username, existing.ID)
+		return nil
+	}
+
+	// Fails closed: when the marker cannot be read, a revoked admin cannot be
+	// told from a new seed entry, and recreating it is the thing to avoid.
+	seededAt, err := markers.Get(ctx, marker)
+	if err != nil {
+		return fmt.Errorf("read seeded admin marker: %w", err)
+	}
+	if seededAt != "" {
+		fmt.Printf("seed: admin %q was created from the seed file at %s and has since been revoked; not recreating it. "+
+			"Remove it from the seed file, or create a new admin through POST /admin/admins\n", as.Username, seededAt)
 		return nil
 	}
 
@@ -471,6 +516,13 @@ func seedAdmin(ctx context.Context, as AdminSeed, admins repository.AdminUserRep
 
 	if err := admins.Create(ctx, admin); err != nil {
 		return fmt.Errorf("create: %w", err)
+	}
+
+	// After the admin exists, as EnsureFirstAdmin orders its marker: a failure
+	// here leaves a usable admin and an error, and the next boot finds the
+	// account and records the marker on the branch above.
+	if _, err := markers.ClaimIfAbsent(ctx, marker, now.UTC().Format(time.RFC3339)); err != nil {
+		return fmt.Errorf("record seeded admin marker: %w", err)
 	}
 
 	fmt.Printf("seed: admin %q created (id=%s, role=%s)\n", as.Username, id, as.Role)

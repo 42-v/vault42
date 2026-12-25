@@ -114,7 +114,7 @@ func TestTOTPVerify_UnconfirmedSecretDoesNotCompleteALogin(t *testing.T) {
 	svc.SetMFALockouts(lockouts)
 	h := NewTOTPHandler(totpRepo, masterKey, "VaultTest", c, svc, false)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify",
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify",
 		jsonBody(t, map[string]string{"code": code}))
 	req.RemoteAddr = "203.0.113.7:5000"
 	req = acctChallengeRequest(req, "user-1", "chal-planted")
@@ -161,7 +161,7 @@ func TestTOTPVerify_UnconfirmedSetupExpires(t *testing.T) {
 			c := &mocks.MockCache{}
 			h := NewTOTPHandler(totpRepo, masterKey, "VaultTest", c, acctMFAAuthService(t, fixUsers(), c, nil, nil), false)
 
-			req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify",
+			req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify",
 				jsonBody(t, map[string]string{"code": code}))
 			req = setAuthContext(req, "user-1")
 			rec := httptest.NewRecorder()
@@ -225,7 +225,7 @@ func TestSecondFactorVerify_RefusedWhileLocked(t *testing.T) {
 			svc.RecordMFAFailure(context.Background(), "user-1", "203.0.113.7", "UA")
 		}
 		h := NewTOTPHandler(totpRepo, masterKey, "VaultTest", c, svc, false)
-		req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify",
+		req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify",
 			jsonBody(t, map[string]string{"code": code}))
 		req.RemoteAddr = "203.0.113.7:5000"
 		req = acctChallengeRequest(req, "user-1", "chal-locked")
@@ -283,7 +283,7 @@ func TestSecondFactorLock_HoldsAtTheBackupAndMailedCodeEndpoints(t *testing.T) {
 				looked = true
 				return &model.User{ID: "user-1", Email: "owner@example.com"}, nil
 			}}
-			req := httptest.NewRequest(http.MethodPost, "/auth/2fa/x",
+			req := newJSONRequest(http.MethodPost, "/auth/2fa/x",
 				jsonBody(t, map[string]string{"code": "123456"}))
 			req.RemoteAddr = "203.0.113.7:5000"
 			req = acctChallengeRequest(req, "user-1", "chal-locked")
@@ -309,7 +309,7 @@ func fixPasswordHandler(c *mocks.MockCache, users *mocks.MockUserRepo) *Password
 
 func fixResetConfirm(t *testing.T, h *PasswordHandler, token, password string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm",
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm",
 		jsonBody(t, map[string]string{"token": token, "password": password}))
 	req.RemoteAddr = "127.0.0.1:9999"
 	rec := httptest.NewRecorder()
@@ -509,7 +509,7 @@ func TestSecondFactorLock_OnlyAChallengeTokenAdvancesIt(t *testing.T) {
 	}
 	verify := func(t *testing.T, h *TOTPHandler, c string, asChallenge bool, jti string) *httptest.ResponseRecorder {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify", jsonBody(t, map[string]string{"code": c}))
+		req := newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify", jsonBody(t, map[string]string{"code": c}))
 		req.RemoteAddr = "203.0.113.7:5000"
 		if asChallenge {
 			req = acctChallengeRequest(req, "user-1", jti)

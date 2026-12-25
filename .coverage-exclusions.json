@@ -173,7 +173,7 @@
     {
       "package": "internal/adminapi",
       "file": "internal/adminapi/frontend.go",
-      "line": 38,
+      "line": 44,
       "occurrence": 1,
       "source": "\t\tlog.Fatalf(\"admin-gateway: failed to parse layout template: %v\", err)",
       "bucket": "C",
@@ -183,7 +183,7 @@
     {
       "package": "internal/adminapi",
       "file": "internal/adminapi/frontend.go",
-      "line": 50,
+      "line": 56,
       "occurrence": 1,
       "source": "\t\t\tlog.Fatalf(\"admin-gateway: failed to parse template %s: %v\", page, err)",
       "bucket": "C",
@@ -323,7 +323,7 @@
     {
       "package": "internal/handler",
       "file": "internal/handler/webauthn.go",
-      "line": 321,
+      "line": 327,
       "occurrence": 9,
       "source": "\t\tWriteError(w, http.StatusInternalServerError, \"internal_error\")",
       "bucket": "C",
@@ -333,8 +333,8 @@
     {
       "package": "internal/handler",
       "file": "internal/handler/webauthn.go",
-      "line": 322,
-      "occurrence": 26,
+      "line": 328,
+      "occurrence": 27,
       "source": "\t\treturn",
       "bucket": "C",
       "confirmed": true,
@@ -483,12 +483,12 @@
     {
       "package": "internal/service",
       "file": "internal/service/mint.go",
-      "line": 419,
+      "line": 420,
       "occurrence": 1,
       "source": "\t\treturn nil, ErrMintRoleNotPermitted",
       "bucket": "C",
       "confirmed": true,
-      "justification": "checkRoles' second, defence-in-depth role filter. Reaching it needs a role that the loop above accepted, meaning !seed.IsReservedAdminRole(r), and that seed.FilterUserRoles then dropped. FilterUserRoles (internal/seed/seed.go:150) drops exactly the roles for which IsReservedAdminRole(r) is true, so the two predicates are the same case-folded lookup on the same slice and the lengths cannot differ. The early return at internal/service/mint.go:407 means requested is never empty, which is FilterUserRoles' only other way to shorten the result."
+      "justification": "checkRoles' second, defence-in-depth role filter. Reaching it needs a role that the loop above accepted, meaning !seed.IsReservedAdminRole(r), and that seed.FilterUserRoles then dropped. FilterUserRoles (internal/seed/seed.go:158) drops exactly the roles for which IsReservedAdminRole(r) is true, so the two predicates are the same case-folded lookup on the same slice and the lengths cannot differ. The early return at internal/service/mint.go:407 means requested is never empty, which is FilterUserRoles' only other way to shorten the result."
     },
     {
       "package": "internal/service",

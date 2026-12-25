@@ -121,14 +121,15 @@ func MintTTLFromSeconds(seconds int) (time.Duration, error) {
 // service" into "operate vault42's privileged endpoints as that subject",
 // which is the escalation this endpoint exists to avoid.
 var mintDeniedScopes = map[string]bool{
-	"mint:token":   true,
-	"kms:unwrap":   true,
-	"svcdoc:read":  true,
-	"svcdoc:write": true,
-	"login:status": true,
-	"admin":        true,
-	"admin:read":   true,
-	"admin:write":  true,
+	"mint:token":       true,
+	"kms:unwrap":       true,
+	"svcdoc:read":      true,
+	"svcdoc:write":     true,
+	"login:status":     true,
+	"revocations:read": true,
+	"admin":            true,
+	"admin:read":       true,
+	"admin:write":      true,
 }
 
 // mintSubjectRe constrains the asserted subject. It is caller-supplied and ends

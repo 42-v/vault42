@@ -272,7 +272,7 @@ func redeemResetLinkTwice(t *testing.T) (first, second *httptest.ResponseRecorde
 	confirm := func() *httptest.ResponseRecorder {
 		body := strings.NewReader(`{"token":"` + token + `","password":"a-new-password-long-enough"}`)
 		rec := httptest.NewRecorder()
-		h.ResetConfirm(rec, httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", body))
+		h.ResetConfirm(rec, newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", body))
 		return rec
 	}
 	first = confirm()

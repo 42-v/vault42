@@ -233,7 +233,7 @@ func TestPasswordEndpoints_Argon2OverloadFailsClosed(t *testing.T) {
 		{
 			name: "register",
 			call: func(rec *httptest.ResponseRecorder) {
-				req := httptest.NewRequest(http.MethodPost, "/auth/register", jsonBody(t, map[string]string{
+				req := newJSONRequest(http.MethodPost, "/auth/register", jsonBody(t, map[string]string{
 					"email": "newcomer@example.com", "password": password,
 				}))
 				registerHandler.Register(rec, req)
@@ -242,7 +242,7 @@ func TestPasswordEndpoints_Argon2OverloadFailsClosed(t *testing.T) {
 		{
 			name: "login",
 			call: func(rec *httptest.ResponseRecorder) {
-				req := httptest.NewRequest(http.MethodPost, "/auth/login", jsonBody(t, map[string]string{
+				req := newJSONRequest(http.MethodPost, "/auth/login", jsonBody(t, map[string]string{
 					"email": "user@example.com", "password": password,
 				}))
 				req.RemoteAddr = "203.0.113.10:4000"
@@ -252,7 +252,7 @@ func TestPasswordEndpoints_Argon2OverloadFailsClosed(t *testing.T) {
 		{
 			name: "confirm",
 			call: func(rec *httptest.ResponseRecorder) {
-				req := httptest.NewRequest(http.MethodPost, "/auth/confirm", jsonBody(t, map[string]string{
+				req := newJSONRequest(http.MethodPost, "/auth/confirm", jsonBody(t, map[string]string{
 					"password": password,
 				}))
 				req = setAuthContext(req, "user-confirm")
@@ -262,7 +262,7 @@ func TestPasswordEndpoints_Argon2OverloadFailsClosed(t *testing.T) {
 		{
 			name: "account_delete",
 			call: func(rec *httptest.ResponseRecorder) {
-				req := httptest.NewRequest(http.MethodDelete, "/user/account", jsonBody(t, map[string]string{
+				req := newJSONRequest(http.MethodDelete, "/user/account", jsonBody(t, map[string]string{
 					"password": password,
 				}))
 				req = setAuthContext(req, "user-erase")
@@ -272,7 +272,7 @@ func TestPasswordEndpoints_Argon2OverloadFailsClosed(t *testing.T) {
 		{
 			name: "change_password",
 			call: func(rec *httptest.ResponseRecorder) {
-				req := httptest.NewRequest(http.MethodPost, "/user/password", jsonBody(t, map[string]string{
+				req := newJSONRequest(http.MethodPost, "/user/password", jsonBody(t, map[string]string{
 					"current_password": password, "new_password": "a brand new passphrase",
 				}))
 				req = setAuthContext(req, "user-change")
@@ -282,7 +282,7 @@ func TestPasswordEndpoints_Argon2OverloadFailsClosed(t *testing.T) {
 		{
 			name: "reset_confirm",
 			call: func(rec *httptest.ResponseRecorder) {
-				req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", jsonBody(t, map[string]string{
+				req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", jsonBody(t, map[string]string{
 					"token": "a-live-reset-token", "password": "a brand new passphrase",
 				}))
 				resetHandler.ResetConfirm(rec, req)
@@ -384,7 +384,7 @@ func TestChangePassword_Argon2OverloadOnRehashDoesNotStoreEmptyHash(t *testing.T
 
 	acctHoldArgon2Slots(t, vaultcrypto.Argon2MaxConcurrent()-1)
 
-	req := httptest.NewRequest(http.MethodPost, "/user/password", jsonBody(t, map[string]string{
+	req := newJSONRequest(http.MethodPost, "/user/password", jsonBody(t, map[string]string{
 		"current_password": currentPassword,
 		"new_password":     "an entirely different passphrase",
 	}))
@@ -450,7 +450,7 @@ func TestChangePassword_Argon2OverloadOnHistoryCheckRefusesInsteadOfAccepting(t 
 
 	h := newTestPasswordHandler(t, users, history)
 
-	req := httptest.NewRequest(http.MethodPost, "/user/password", jsonBody(t, map[string]string{
+	req := newJSONRequest(http.MethodPost, "/user/password", jsonBody(t, map[string]string{
 		"current_password": currentPassword,
 		"new_password":     reused,
 	}))

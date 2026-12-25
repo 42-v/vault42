@@ -12,7 +12,7 @@ func TestEmailOTPVerify_InvalidCode(t *testing.T) {
 	h := NewEmailOTPHandler(nil, &mocks.MockUserRepo{}, false)
 
 	// Missing code
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/email-otp/verify", nil)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/email-otp/verify", nil)
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
 	h.Verify(rec, req)
@@ -22,7 +22,7 @@ func TestEmailOTPVerify_InvalidCode(t *testing.T) {
 
 	// Code too short
 	body := jsonBody(t, map[string]string{"code": "123"})
-	req = httptest.NewRequest(http.MethodPost, "/auth/2fa/email-otp/verify", body)
+	req = newJSONRequest(http.MethodPost, "/auth/2fa/email-otp/verify", body)
 	req = setAuthContext(req, "user-1")
 	rec = httptest.NewRecorder()
 	h.Verify(rec, req)
@@ -32,7 +32,7 @@ func TestEmailOTPVerify_InvalidCode(t *testing.T) {
 
 	// Code with letters
 	body = jsonBody(t, map[string]string{"code": "12ab56"})
-	req = httptest.NewRequest(http.MethodPost, "/auth/2fa/email-otp/verify", body)
+	req = newJSONRequest(http.MethodPost, "/auth/2fa/email-otp/verify", body)
 	req = setAuthContext(req, "user-1")
 	rec = httptest.NewRecorder()
 	h.Verify(rec, req)
@@ -45,7 +45,7 @@ func TestEmailOTPVerify_Unauthorized(t *testing.T) {
 	h := NewEmailOTPHandler(nil, &mocks.MockUserRepo{}, false)
 
 	body := jsonBody(t, map[string]string{"code": "123456"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/email-otp/verify", body)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/email-otp/verify", body)
 	// No auth context set
 	rec := httptest.NewRecorder()
 	h.Verify(rec, req)

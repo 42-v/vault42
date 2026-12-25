@@ -133,7 +133,7 @@ func TestBackupCodeRace_DoubleSpendPrevention(t *testing.T) {
 			defer wg.Done()
 
 			body := `{"code":"` + code + `"}`
-			req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(body))
+			req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			ctx := context.WithValue(req.Context(), middleware.ClaimsKey, userClaims)
 			req = req.WithContext(ctx)
@@ -195,7 +195,7 @@ func TestBackupCodeRace_UsedCodeRejected(t *testing.T) {
 
 	// First attempt: should succeed
 	body := `{"code":"` + code + `"}`
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(body))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	ctx := context.WithValue(req.Context(), middleware.ClaimsKey, userClaims)
 	req = req.WithContext(ctx)
@@ -208,7 +208,7 @@ func TestBackupCodeRace_UsedCodeRejected(t *testing.T) {
 	}
 
 	// Second attempt with same code: should fail
-	req2 := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(body))
+	req2 := newJSONRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(body))
 	req2.Header.Set("Content-Type", "application/json")
 	ctx2 := context.WithValue(req2.Context(), middleware.ClaimsKey, userClaims)
 	req2 = req2.WithContext(ctx2)
@@ -244,7 +244,7 @@ func TestBackupCodeRace_WrongUserCodeRejected(t *testing.T) {
 	wrongClaims.Subject = "user-b"
 
 	body := `{"code":"` + code + `"}`
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(body))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	ctx := context.WithValue(req.Context(), middleware.ClaimsKey, wrongClaims)
 	req = req.WithContext(ctx)
@@ -268,7 +268,7 @@ func TestBackupCodeRace_EmptyCodeRejected(t *testing.T) {
 	userClaims.Subject = "user-1"
 
 	body := `{"code":""}`
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(body))
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-code/verify", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	ctx := context.WithValue(req.Context(), middleware.ClaimsKey, userClaims)
 	req = req.WithContext(ctx)

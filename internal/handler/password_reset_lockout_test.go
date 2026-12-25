@@ -156,7 +156,7 @@ func (f *resetLockoutFixture) resetPassword(t *testing.T, newPassword, fromIP st
 		t.Fatalf("seed the reset token: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset-confirm",
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset-confirm",
 		jsonBody(t, map[string]string{"token": token, "password": newPassword}))
 	req.RemoteAddr = fromIP + ":54321"
 	rec := httptest.NewRecorder()

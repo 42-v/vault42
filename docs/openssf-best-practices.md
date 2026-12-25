@@ -77,7 +77,7 @@ read on 2026-08-20.
 | `build_floss_tools` (SHOULD) | Met | All three are FLOSS and run on a FLOSS operating system. |
 | `test` (MUST) | Met | Ten suites; see the Testing section of [`CLAUDE.md`](../CLAUDE.md) and [`docs/test-coverage.md`](test-coverage.md). |
 | `test_invocation` (SHOULD) | Met | `scripts/t.sh` runs the Go suites, `pnpm test` the frontend, `scripts/dotnet-coverage.sh` the .NET SDKs. |
-| `test_most` (SHOULD) | Met, and well past the bar | Go: 100.00% of reachable statements, with a reviewed 51-entry exclusion set and a CI gate asserting `covered + excluded == total`. Vue: 99.76%. C#: 100.00%. |
+| `test_most` (SHOULD) | Met, and well past the bar | Go: 100.00% of reachable statements, with a reviewed 51-entry exclusion set and a CI gate asserting `covered + excluded == total`. Vue: 99.80%. C#: 100.00%. |
 | `test_continuous_integration` (SUGGESTED) | Met | Every pull request runs the full suite plus both coverage gates; thirteen checks are required by branch protection. |
 | `test_policy` (MUST) | Met | [`CONTRIBUTING.md`](../CONTRIBUTING.md) and the coverage gates: new code that is neither covered nor explicitly excluded fails the build, which is a test policy with teeth rather than a stated intention. |
 | `tests_are_added` (MUST) | Met | Enforced rather than requested — see above. |

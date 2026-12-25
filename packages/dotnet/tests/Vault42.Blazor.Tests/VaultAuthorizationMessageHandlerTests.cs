@@ -155,6 +155,37 @@ public class VaultAuthorizationMessageHandlerTests
         Assert.Equal(new Uri("https://api.example.com/things"), h.Inner.Requests[1].Uri);
     }
 
+    // V42C-15. The token went to whatever host the client was pointed at, and a
+    // 401 from that host made the handler refresh and send it the new token too.
+    [Theory]
+    [InlineData("https://third-party.example.net/collect")]
+    [InlineData("http://api.example.com/things")]
+    [InlineData("https://api.example.com:8443/things")]
+    [InlineData("https://api.example.com.evil.example/things")]
+    public async Task ARequestToAnotherOrigin_CarriesNoTokenAndIsNotRefreshedFor(string uri)
+    {
+        var h = new Harness(accessToken: "access-1");
+        h.Inner.Enqueue(HttpStatusCode.Unauthorized);
+
+        var response = await h.Invoker.SendAsync(new HttpRequestMessage(HttpMethod.Get, uri), default);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Null(Assert.Single(h.Inner.Requests).Authorization);
+        Assert.Empty(h.Refresh.Requests);
+    }
+
+    // The Authority's own origin needs no listing: logout and the user routes live there.
+    [Fact]
+    public async Task TheAuthorityOrigin_GetsTheToken()
+    {
+        var h = new Harness(accessToken: "access-1");
+        h.Inner.Enqueue(HttpStatusCode.OK);
+
+        await h.Invoker.SendAsync(new HttpRequestMessage(HttpMethod.Get, "https://VAULT.example.com/user/profile"), default);
+
+        Assert.Equal("Bearer access-1", Assert.Single(h.Inner.Requests).Authorization);
+    }
+
     private static string TokenJson(string access) =>
         $"{{\"access_token\":\"{access}\",\"token_type\":\"Bearer\",\"expires_in\":900}}";
 
@@ -167,6 +198,7 @@ public class VaultAuthorizationMessageHandlerTests
                 Authority = "https://vault.example.com",
                 ClientId = "blazor-app",
                 RedirectUri = "https://app.example.com/auth/callback",
+                ApiOrigins = ["https://api.example.com"],
                 AutoRefresh = false,
             };
             var js = new FakeJsRuntime();

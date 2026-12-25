@@ -363,10 +363,10 @@ The product is two binaries. `cmd/vault` serves the 62-route public API. `cmd/ad
 
 **Providers:** Google (OIDC + PKCE S256), GitHub (OAuth2 + PKCE S256), Facebook (OAuth2 + PKCE S256)
 
-**Authorize:** `GET /auth/oauth2/authorize?provider=google|github|facebook`
+**Authorize:** `GET /auth/oauth2/authorize?provider=google|github|facebook[&app_state=...][&code_challenge=...&code_challenge_method=S256]`
 
 1. PKCE code verifier generated, challenge computed
-2. State parameter constructed: `provider.nonce.expiry` + HMAC-SHA256 signature
+2. State parameter constructed: `provider.nonce.expiry.csrfHash.appState.codeChallenge` + HMAC-SHA256 signature. `appState` and `codeChallenge` are the app's optional binding of the browser leg (V42C-16), empty when not sent; a four-part state minted before them is still accepted for its ten minutes
 3. PKCE verifier stored in cache keyed by nonce (10-minute TTL)
 4. Client redirected to provider's authorization URL
 
@@ -381,16 +381,17 @@ The product is two binaries. `cmd/vault` serves the 62-route public API. `cmd/ad
    - Existing social account link found: use that user
    - Provider does not prove address ownership (no per-address signal, e.g. Facebook, or `email_verified:false`): a first-time sign-in is refused with a neutral `{origin}/oauth/callback#error=verification_required` redirect **before** any directory lookup -- no account created, no mail, and identical whether or not the address is registered (prevents mailbox squatting and directory enumeration)
    - Email matches existing user: link only if **both** OAuth provider confirms email verified AND existing account email is verified (prevents takeover via unverified OAuth emails)
+   - Email matches a never-verified pending signup: a provider trusted to offer a link (first-party, or generic with `ALLOWED_EMAIL_DOMAINS`) takes the row over; any other provider gets `409 email_already_registered`
    - No match: create new user (reached only for a provider that proved ownership, so the account is created verified)
 7. MFA check (same as email/password login)
 8. A one-time exchange code generated, token data cached (`oauth_code:{hash}:{fingerprint}`, 60s TTL)
-9. Redirect to `{origin}/oauth/callback#code={exchangeCode}`
+9. Redirect to `{origin}/oauth/callback#code={exchangeCode}`. Every fragment redirect of the callback (`code`, `error`, `requires_2fa`) carries `state={appState}` when the flow had one; the app refuses a callback whose state is not the one it kept
 
 **Exchange:** `POST /auth/oauth2/exchange` (rate-limited 10/min/IP)
 
-1. Client submits `code` from the callback fragment
+1. Client submits `code` from the callback fragment, plus `code_verifier` when the flow carried a `code_challenge`
 2. Code hashed and looked up in cache (keyed by hash + fingerprint)
-3. Atomically deleted after retrieval (single-use)
+3. Atomically deleted after retrieval (single-use); a stored challenge then requires a verifier whose S256 matches it (constant time), and a flow without one refuses any verifier (RFC 9700 4.8.2); either refusal is `400 invalid_code_verifier` with an `oauth2_exchange_refused` audit row
 4. Access + refresh tokens returned, refresh token set as cookie
 
 **Source:** `internal/handler/oauth.go`, `internal/oauth2/google.go`, `internal/oauth2/github.go`, `internal/oauth2/facebook.go`
@@ -544,10 +545,10 @@ and are addressed by their key on `GET /auth/oauth2/callback/{provider}`.
   - `token_type` -- `"Bearer"` (user access token), `"2fa_challenge"`, `"client"`
     (client-credentials token; `sub` is the client id) or `"mint"`. Every verifier, vault42's
     own middleware included, accepts a named set and refuses a token with no `token_type`
-  - `cnf.jkt` -- RFC 9449 confirmation thumbprint. Set on an access or challenge token when
-    the issuing request presented a valid DPoP proof (`internal/service/token.go`). Absent on
-    a token issued without a proof, on every refresh token, and on every token from
-    `POST /client/token`. Section 0.6.2.
+  - `cnf.jkt` -- RFC 9449 confirmation thumbprint. Set on an access, challenge or
+    client-credentials token when the issuing request presented a valid DPoP proof
+    (`internal/service/token.go`), `POST /client/token` included. Absent on a token issued
+    without a proof and on every refresh token. Section 0.6.2.
 - **Max size:** 8KB enforced at parse time
 - **Dangerous headers rejected:** `jku`, `x5u`, `x5c`, `jwk` -- rejected at parse time
 - **`kid` validation:** UUID format only (hex + dashes, max 64 chars), prevents path traversal
@@ -626,7 +627,7 @@ and are addressed by their key on `GET /auth/oauth2/callback/{provider}`.
 
 - 6-digit code validated with +/-1 period skew (30-second periods)
 - Constant-time comparison (`crypto/subtle`)
-- TOTP replay prevention: `last_totp_counter` stored per-user in DB -- replayed codes (same or earlier counter) rejected. Returns HTTP 429 `totp_code_already_used`
+- TOTP replay prevention: an accepted code claims the cache key `totp_used:<user>:<step>` with `SetIfNotExists` and a 90 second TTL (the period plus the skew window) (`internal/handler/totp.go`). A second use of the same step is refused with HTTP 429 `totp_code_already_used`. A cache error also refuses (fails closed). The guard is only as durable as the cache: a cache flush inside the 90 seconds forgets it. The admin plane is different: it stores `last_totp_counter` per admin in the database (section 21)
 - If verifying during login (challenge token): issues real access + refresh tokens
 - If first-time verification: marks TOTP as verified
 
@@ -741,6 +742,7 @@ A mailed code completes a login in two cases, both only for an account with no e
 - 6-digit numeric code sent to user's verified email address
 - Code cached with 5-minute TTL, single-use (`GetAndDelete`)
 - The code is bound to the challenge that requested it (cache key `email_otp:<user>:<challenge jti>`). A code mailed for one login is refused on any other challenge token of the same account; each `resend` replaces the code for its own challenge only.
+- The stored value is an HMAC under the server secret over the cache key and the code, so a value copied to another account's or another challenge's key does not verify.
 - Shares the TOTP rate limiter (5 attempts / 5 min / IP) and the durable second-factor lock (section 4.6)
 
 **Assurance level.** A mailed code proves control of the mailbox, which is also what resets the password, so it is not an independent second factor. A login completed with a password (or a federated identity) and a mailed code is issued `acr: urn:vault42:aal:1` with `amr: ["pwd","otp"]` and no `mfa` entry. Only TOTP, WebAuthn or a backup code yields `urn:vault42:aal:2`. A relying party that requires `aal:2` therefore refuses users who have enrolled no factor, even when `VAULT_MFA_REQUIRED=true`.
@@ -854,6 +856,10 @@ Seed files define clients and users declaratively. Seeding is idempotent -- exis
 - Requested scopes intersected with client's allowed scopes
 - Returns an access token with `token_type: client`, `sub` = `client_id` = the client id, the
   client's role and the granted scopes. No refresh token, no fingerprint. User routes refuse it
+- DPoP issuance path: with `VAULT_DPOP_ENABLED=true` the route is wrapped in the DPoP
+  middleware. A request that presents a valid proof gets a token carrying that proof's
+  `cnf.jkt`; HTTP Basic and body credentials both work with a proof, since `ath` is checked
+  only under the `Bearer` and `DPoP` schemes. A request without a proof gets an unbound token
 - The role is one of `seed.ClientRoles` (`service`, `frontend`), checked by every writer and by
   migration 047; an admin-tier name on a legacy row is not signed
 
@@ -896,7 +902,7 @@ A KEK envelope-unwrap oracle: a caller presents a wrapped-key envelope and vault
 
 - **Key derivation:** per-`kid` KEKs are derived from a single KMS root secret (`KMS_ROOT_KEY_FILE`, >= 32 bytes) via HKDF-SHA256 with a versioned, domain-separated info label (`vault42/kms/kek/v1/<kid>`). This keeps the KMS keyspace cryptographically separate from the master key that encrypts TOTP/identity/blob at rest, and supports rotation without provisioning a new secret per kid.
 - **Envelope format:** `nonce || AES-256-GCM ciphertext`, with `kid` bound as GCM AAD, base64 (std) on the wire. Reuses `internal/crypto` AEAD; no new crypto.
-- **Authorization:** requires a client-credential access token carrying the `kms:unwrap` scope (`middleware.RequireScope`). Those tokens come from `POST /client/token`, which is not a DPoP issuance path, so they never carry `cnf.jkt` and `VAULT_DPOP_ENABLED=true` adds no required proof here. Replay resistance rests on the short access-token TTL, TLS, and the fail-closed per-IP limit. Section 0.6.2.
+- **Authorization:** requires a client-credential access token carrying the `kms:unwrap` scope (`middleware.RequireScope`). Those tokens come from `POST /client/token`, which is a DPoP issuance path: a token issued to a caller that presented a proof carries `cnf.jkt`, and this route then requires the `DPoP` scheme and a matching proof. A token issued without a proof is a plain bearer token, so `VAULT_DPOP_ENABLED=true` adds no required proof for it. For unbound tokens, replay resistance rests on the short access-token TTL, TLS, and the fail-closed per-IP limit. Section 0.6.2.
 - **Oracle resistance:** every failure mode (empty kid, malformed envelope, bad base64, tampered ciphertext, wrong KEK) collapses to a single opaque `400 unwrap_failed` with a byte-identical body and audit outcome. No branch reveals which check failed.
 - **Rate limiting:** per-IP, fail-closed (a cache/Redis outage rejects with 503 rather than degrading to a weaker per-pod limiter).
 - **Audit:** every attempt is written synchronously (never dropped under buffer pressure), recording `kid` and outcome only. Key material is never logged, and KEKs plus the root secret are wiped after use.
@@ -948,7 +954,7 @@ trusts vault42's JWKS. The controls are:
 - **Deny-by-default roles and scopes.** Both allow-lists start empty, so a freshly enabled mint
   issues bare subject assertions. `admin` and `super_admin` are refused whatever the list says, as
   are the vault42 capability scopes `mint:token`, `kms:unwrap`, `svcdoc:read`, `svcdoc:write`,
-  `admin`, `admin:read` and `admin:write`. A listed admin role or capability scope aborts startup.
+  `login:status`, `revocations:read`, `admin`, `admin:read` and `admin:write`. A listed admin role or capability scope aborts startup.
 - **Short, unclampable lifetimes.** A minted token cannot be revoked, because vault42 holds no
   record of it beyond the audit event, so its exposure window is its whole security story. The
   ceiling is 15 minutes, enforced in the constructor rather than left to configuration, and a
@@ -969,6 +975,28 @@ that is the point.
 
 **Source:** `internal/service/mint.go`, `internal/handler/mint.go`, `internal/server/server.go`,
 `internal/config/config.go`, `cmd/vault/main.go`
+
+### 6.6 Revocation Feed
+
+`GET /revocations` tells a relying party which accounts' access tokens stopped counting, so that it
+can refuse them without a call to vault42 per request. `api.md` is authoritative on the contract.
+
+- **Off by default** (`VAULT_REVOCATION_FEED`), and mounted for client-credentials tokens with the
+  scope `revocations:read` whose client is still active.
+- **What it reads.** The instants vault42's own account gate reads: `auth.users.sessions_valid_after`
+  (migration 048) and `auth.global_session_epoch` (051), plus `deleted_at` for an erased account,
+  whose erasure writes no stamp. A token counts when its `iat` is not earlier than the instant. While
+  an account is locked, banned, disabled or erased the instant is the end of the current second, so
+  it moves with every poll: such an account has no token that counts.
+- **The window** is `VAULT_ACCESS_TOKEN_TTL` plus a minute. A token issued before that has expired.
+  After lowering the lifetime, tokens issued under the longer one are not covered until they expire.
+- **Paging** is by account id, 1000 to a page. There is no "since" parameter: a revocation commits
+  after the instant it is stamped with, and an incremental reader would miss some.
+- **Rate limiting:** 60/min per `client_id`, falling back to the per-pod counter. It does not fail
+  closed, because a relying party that cannot read the feed honors a banned user's token for longer.
+
+**Source:** `internal/handler/revocations.go`, `internal/repository/postgres/revocation_feed.go`,
+`migrations/055_revocation_feed.sql`
 
 ---
 
@@ -1364,6 +1392,7 @@ material.
 | `GET /user/blobs/{id}` | 30 | 1 min | IP | In-memory fallback |
 | `GET /user/blobs/named/{name}` | 30 | 1 min | IP | In-memory fallback |
 | `GET /user/data-export` | 5 | 1 min | IP | In-memory fallback |
+| `GET /revocations` | 60 | 1 min | client_id | In-memory fallback |
 | `PUT /service/documents/{subject}/{key}` | 60 | 1 min | client_id (see below) | In-memory fallback |
 | `DELETE /service/documents/{subject}/{key}` | 60 | 1 min | client_id (see below) | In-memory fallback |
 | `GET /service/documents/{subject}/{key}` | 300 | 1 min | client_id (see below) | In-memory fallback |
@@ -1463,6 +1492,7 @@ The dev, embedded and honeypot profiles keep the memory fallback, reported as `c
 | `fingerprint_anomaly` | `FingerprintAnomaly` | Fingerprint mismatch on refresh |
 | `oauth2_authorize` | `OAuth2Authorize` | OAuth2 redirect initiated |
 | `oauth2_callback` | `OAuth2Callback` | OAuth2 callback processed |
+| `oauth2_exchange_refused` | `OAuth2ExchangeRefused` | OAuth2 exchange code refused for its PKCE binding (`reason`: `verifier_missing`, `verifier_mismatch`, `verifier_without_challenge`); the code is spent |
 | `admin_action` | `AdminAction` | CLI admin operation |
 | `honeypot_trigger` | `HoneypotTrigger` | Trap credential used in honeypot mode |
 | `honeypot_alert` | `HoneypotAlert` | Webhook alert dispatched in honeypot mode |
@@ -1470,6 +1500,7 @@ The dev, embedded and honeypot profiles keep the memory fallback, reported as `c
 | `admin_login_failure` | `AdminLoginFailure` | Admin gateway login failure |
 | `admin_logout` | `AdminLogout` | Admin gateway logout |
 | `admin_2fa_setup` | `AdminTwoFASetup` | Admin enrolled their own second factor on the admin gateway |
+| `admin_password_change` | `AdminPasswordChange` | Admin changed their own password on the admin gateway; their other sessions were ended |
 | `admin_session_revoke` | `AdminSessionRevoke` | Admin session revoked |
 | `admin_user_lock` | `AdminUserLock` | User locked by admin |
 | `admin_user_unlock` | `AdminUserUnlock` | User unlocked by admin |
@@ -1634,8 +1665,10 @@ type Cache interface {
 
 ### 11.3 Degradation
 
-Cache failures are mostly non-fatal: TOTP replay prevention and MFA challenge storage degrade
-gracefully, and an ordinary rate limiter falls back to a per-process counter.
+Cache failures are mostly non-fatal: MFA challenge storage degrades gracefully, and an
+ordinary rate limiter falls back to a per-process counter. TOTP replay prevention fails
+closed: when the cache cannot record the used step, the code is refused with 429
+`totp_code_already_used` (section 4).
 
 The exception is deliberate. The limiters listed as fail-closed in section 8.1 reject with
 `503 rate_limiter_unavailable` during a cache outage rather than fall back, because a per-pod
@@ -2152,7 +2185,7 @@ Threat observation deployment. Extends production with auto-migration, embedded 
 
 ## 16. Endpoint Inventory
 
-**111 API routes: 63 on the main binary, 48 on the admin gateway.** This inventory is the complete
+**114 API routes: 64 on the main binary, 50 on the admin gateway.** This inventory is the complete
 set. `tests/spec/route_drift_test.go` parses `internal/server/server.go` and
 `internal/adminapi/router.go` with `go/ast` and fails the build if a route here does not exist, or
 if a route exists that is not here. Adding an endpoint without a row is not possible.
@@ -2263,6 +2296,7 @@ probing.
 | `DELETE` | `/user/blobs/named/{name}` | Bearer + Confirmed | 5/15m user | `VAULT_BLOB_QUOTA_BYTES` > 0 | Delete a blob by name |
 | `POST` | `/kms/unwrap` | Bearer + scope `kms:unwrap` | 30/m IP, fail-closed | `KMS_ROOT_KEY_FILE` set | KEK envelope-unwrap oracle (6.4) |
 | `POST` | `/mint` | Bearer + scope `mint:token` | 60/m client, fail-closed | `VAULT_MINT_ENABLED` | Sign a token for a caller-asserted subject (6.5) |
+| `GET` | `/revocations` | Bearer + scope `revocations:read` | 60/m client | `VAULT_REVOCATION_FEED` | Subjects whose access tokens no longer count (6.6) |
 | `PUT` | `/service/documents/{subject}/{key}` | Bearer + scope `svcdoc:write` | 60/m client | `VAULT_SVCDOC_ENABLED` | Store a service-scoped JSON document (7.8) |
 | `GET` | `/service/documents/{subject}/{key}` | Bearer + scope `svcdoc:read` | 300/m client | `VAULT_SVCDOC_ENABLED` | Read a service-scoped JSON document (7.8) |
 | `DELETE` | `/service/documents/{subject}/{key}` | Bearer + scope `svcdoc:write` | 60/m client | `VAULT_SVCDOC_ENABLED` | Delete a service-scoped JSON document (7.8) |
@@ -2281,6 +2315,7 @@ role must hold. Section 21 describes the behaviour.
 | `GET` | `/admin/status` | Session | -- | Always | Current admin identity and 2FA state |
 | `POST` | `/admin/admins/me/totp/setup` | Session | -- | Always | Provision the caller's TOTP secret |
 | `POST` | `/admin/admins/me/totp/verify` | Session | -- | Always | Verify and enable the caller's TOTP |
+| `POST` | `/admin/admins/me/password` | Session | -- | Always | Change the caller's own password (current password + current TOTP code); revokes the caller's other sessions |
 | `GET` | `/admin/keys` | Session | `keys:list` | Always | Signing key metadata |
 | `POST` | `/admin/keys/rotate` | Session | `keys:rotate` | Always | Generate a key, retire the old one |
 | `DELETE` | `/admin/keys/{kid}` | Session | `keys:revoke` | Always | Remove a key from the JWKS immediately |
@@ -2323,6 +2358,7 @@ role must hold. Section 21 describes the behaviour.
 | `GET` | `/admin/admins` | Session | `admins:manage` | Always | List admin accounts |
 | `POST` | `/admin/admins` | Session | `admins:create` | Always | Create an admin (20-char minimum password) |
 | `POST` | `/admin/admins/{id}/revoke` | Session | `admins:revoke` | Always | Revoke an admin; self-revocation refused |
+| `POST` | `/admin/admins/{id}/sessions/revoke` | Session | `admins:revoke` | Always | End an admin's sessions, keeping the account; on the caller's own id the current session stays |
 | `POST` | `/admin/admins/{id}/unlock` | Session | `admins:create` | Always | Clear an admin's login lock and failed-login count |
 
 <!-- END ROUTE INVENTORY -->
@@ -2686,7 +2722,7 @@ wrong -- they denied features that ship -- so every row below cites what was che
 
 | Feature | Status |
 |---------|--------|
-| **DPoP (Demonstration of Proof-of-Possession)** | **Shipped.** `cnf.jkt` is stamped at issuance on the access, rotation and challenge paths when a valid proof is presented, and enforced by a constant-time thumbprint comparison under the `DPoP` authorization scheme. Refresh tokens remain unbound and there is no `DPoP-Nonce`; those two limits are excluded from the stability contract. Not advertised in discovery. `POST /client/token` and `GET /auth/oauth2/callback/{provider}` are not DPoP issuance paths. Section 0.6.2. |
+| **DPoP (Demonstration of Proof-of-Possession)** | **Shipped.** `cnf.jkt` is stamped at issuance on the access, rotation and challenge paths when a valid proof is presented, and enforced by a constant-time thumbprint comparison under the `DPoP` authorization scheme. Refresh tokens remain unbound and there is no `DPoP-Nonce`; those two limits are excluded from the stability contract. Not advertised in discovery. `POST /client/token` is an issuance path too (a client-credentials token carries `cnf.jkt` when the request presented a proof); `GET /auth/oauth2/callback/{provider}` is not. Section 0.6.2. |
 | **Facebook OAuth** | Fully implemented. `FacebookProvider` in `internal/oauth2/facebook.go`, PKCE S256 enforced, Vue login button added. |
 | **Honeypot Bridge** | Fully implemented. `cmd/bridge/` is a standalone reverse proxy (stdlib only) that routes between real and honeypot Vault42 instances. Score-based detection (UA patterns, rate tracking, login failures, decoy page hits), admin API, Redis persistence, and fake login pages for scanner paths. Helm chart support via `bridge.enabled`. See [Bridge Deployment Guide](bridge.md). |
 | **OIDC auto-discovery for providers** | **Implemented, and a headline feature.** `internal/oauth2/oidc.go` fetches and caches `{issuer}/.well-known/openid-configuration`, and `internal/config/config.go` registers arbitrary providers from `VAULT_OIDC_PROVIDERS` plus `VAULT_OIDC_<NAME>_{ISSUER,CLIENT_ID,SCOPES}`. Google and GitHub remain hardcoded because they predate it. Section 2.11. |

@@ -91,7 +91,7 @@ func TestSetPassword_BreachedPasswordIsRejectedOnEveryPath(t *testing.T) {
 		)
 		h := NewAuthHandler(svc, users, c, newTestAuditLogger(), "", false, nil)
 
-		req := httptest.NewRequest(http.MethodPost, "/auth/register", jsonBody(t, map[string]string{
+		req := newJSONRequest(http.MethodPost, "/auth/register", jsonBody(t, map[string]string{
 			"email": "newcomer@example.com", "password": breached,
 		}))
 		rec := httptest.NewRecorder()
@@ -125,7 +125,7 @@ func TestSetPassword_BreachedPasswordIsRejectedOnEveryPath(t *testing.T) {
 		}
 		h := acctBreachPasswordHandler(t, users, &mocks.MockPasswordHistoryRepo{}, c)
 
-		req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", jsonBody(t, map[string]string{
+		req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", jsonBody(t, map[string]string{
 			"token": "a-live-reset-token", "password": breached,
 		}))
 		rec := httptest.NewRecorder()
@@ -160,7 +160,7 @@ func TestSetPassword_BreachedPasswordIsRejectedOnEveryPath(t *testing.T) {
 		}
 		h := acctBreachPasswordHandler(t, users, &mocks.MockPasswordHistoryRepo{}, &mocks.MockCache{})
 
-		req := httptest.NewRequest(http.MethodPost, "/user/password", jsonBody(t, map[string]string{
+		req := newJSONRequest(http.MethodPost, "/user/password", jsonBody(t, map[string]string{
 			"current_password": current, "new_password": breached,
 		}))
 		req = setAuthContext(req, "user-change")
@@ -203,7 +203,7 @@ func TestSetPassword_BreachCheckOutageFailsOpen(t *testing.T) {
 	}
 	h := acctBreachPasswordHandler(t, users, &mocks.MockPasswordHistoryRepo{}, c)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", jsonBody(t, map[string]string{
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", jsonBody(t, map[string]string{
 		"token": "a-live-reset-token", "password": "a perfectly fine new passphrase",
 	}))
 	rec := httptest.NewRecorder()
@@ -250,7 +250,7 @@ func TestChangePassword_RecentlyUsedPasswordIsRejected(t *testing.T) {
 	}
 	h := newTestPasswordHandler(t, users, history)
 
-	req := httptest.NewRequest(http.MethodPost, "/user/password", jsonBody(t, map[string]string{
+	req := newJSONRequest(http.MethodPost, "/user/password", jsonBody(t, map[string]string{
 		"current_password": current, "new_password": reused,
 	}))
 	req = setAuthContext(req, "user-change")

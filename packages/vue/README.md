@@ -91,6 +91,8 @@ async function submit() {
 
 A login can come back needing a second factor. When it does, `login()` resolves normally with `requires2FA` set to true and `availableMethods` listing what the server accepts; complete it with `verify2FA`, `verify2FABackupCode`, `verify2FAEmailOTP` or `verify2FAWebAuthn`. `VaultLoginForm` handles that whole sequence for you.
 
+Social sign-in needs a Vault42 server on 1.4.0 or later. `authorize()` keeps a random state and a PKCE verifier in `sessionStorage`; `parseCallback()` answers `{ error: 'invalid_state' }` for a code or a challenge that does not carry that state, and `exchangeCode()` sends the verifier. The callback has to land in the tab that started the flow, and `parseCallback()` works once per flow.
+
 Route guards run outside a component, so they cannot inject. Use `getAuthState()`, which reads the same state:
 
 ```ts
@@ -121,7 +123,7 @@ Waiting for `initialized` matters. Before `init()` settles, `isAuthenticated` is
 | `use2FA` | Second-factor enrolment: TOTP setup and removal, backup codes |
 | `usePasswordReset` | Reset request, reset confirmation, password change |
 | `useWebAuthn` | Security key enrolment, assertion and management |
-| `useOAuth` | Social login: authorize, parse the callback, exchange the code |
+| `useOAuth` | Social login: authorize, parse the callback, exchange the code. Each flow is bound to its tab |
 | `useConfirm` | Password re-confirmation, the elevation gate before sensitive actions |
 | `useIdentity` | The stored identity record and billing details |
 | `useBlobs` | Encrypted binary storage, anonymous and named |

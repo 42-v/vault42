@@ -503,6 +503,20 @@ describe('LoginView', () => {
     expect(mockAuthorize.mock.calls).toEqual([['github'], ['google'], ['facebook']])
   })
 
+  it('says so when the browser cannot start the flow', async () => {
+    mockOAuthProviders.value = ['github']
+    mockAuthorize.mockRejectedValueOnce(new Error('sessionStorage denied'))
+    const wrapper = mountView()
+
+    await wrapper.find('.vault42-btn-outline').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.vault42-alert-error').text()).toBe('Social sign-in failed. Please try again.')
+
+    await wrapper.find('.vault42-btn-outline').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.vault42-alert-error').exists()).toBe(false)
+  })
+
   it('says the account is gone after an erasure', async () => {
     mockRoute.query = { reason: 'account_deleted' }
     const wrapper = mountView()

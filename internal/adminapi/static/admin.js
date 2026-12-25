@@ -17,7 +17,8 @@
         if (token) opts.headers['Authorization'] = 'Bearer ' + token;
         if (body) opts.body = JSON.stringify(body);
         return fetch(path, opts).then(function(r) {
-            if (r.status === 401) {
+            // On the login itself a 401 is the answer to the credentials.
+            if (r.status === 401 && path !== '/admin/auth/login') {
                 sessionStorage.removeItem('admin_token');
                 window.location.href = '/admin/login?expired=1';
                 return Promise.reject(new Error('session_expired'));
@@ -782,6 +783,13 @@
             revokeBtn.setAttribute('data-action', 'revoke-admin');
             revokeBtn.setAttribute('data-id', a.id);
             revokeBtn.setAttribute('aria-label', 'Revoke admin ' + a.username);
+            const signOutBtn = document.createElement('button');
+            signOutBtn.className = 'btn btn-sm';
+            signOutBtn.textContent = 'Sign Out';
+            signOutBtn.setAttribute('data-action', 'revoke-admin-sessions');
+            signOutBtn.setAttribute('data-id', a.id);
+            signOutBtn.setAttribute('aria-label', 'End the sessions of admin ' + a.username);
+            td.appendChild(signOutBtn);
             td.appendChild(revokeBtn);
             tr.appendChild(td);
             tbody.appendChild(tr);
@@ -878,6 +886,16 @@
     // ========== Sidebar Toggle ==========
 
     function initSidebar() {
+        // The pages are served without a session, so the server cannot name the
+        // admin; the sidebar asks for it once the token is known (V42C-20).
+        const who = document.getElementById('adminInfoName');
+        if (who && token) {
+            api('GET', '/admin/status').then(function(d) {
+                if (!d || !d.admin) return;
+                who.textContent = d.admin.username;
+                el('adminInfoRole', d.admin.role);
+            }).catch(function() {});
+        }
         const toggle = document.getElementById('sidebarToggle');
         const sidebar = document.getElementById('sidebar');
         if (toggle && sidebar) {
@@ -979,7 +997,7 @@
 
             // ---- Sessions ----
             case 'revoke-all-sessions':
-                confirmModal('Revoke ALL admin sessions? You will be logged out.').then(function(yes) {
+                confirmModal('Sign out EVERY user? This ends all user sessions and access tokens service-wide. Admin sessions are not revoked; this page will return to the login screen.').then(function(yes) {
                     if (!yes) return;
                     setLoading(btn, true);
                     api('POST', '/admin/sessions/revoke-all').then(function() {
@@ -1111,6 +1129,42 @@
             case 'refresh-admins':
                 refreshAdmins();
                 break;
+
+            // ---- Own account ----
+            case 'change-password': {
+                const cur = document.getElementById('pwCurrent');
+                const nxt = document.getElementById('pwNew');
+                const code = document.getElementById('pwTotp');
+                if (!cur.value || !nxt.value || !code.value.trim()) { showToast('All three fields required', 'error'); break; }
+                if (nxt.value.length < 20) { showToast('Password must be at least 20 characters', 'error'); break; }
+                setLoading(btn, true);
+                api('POST', '/admin/admins/me/password', {
+                    current_password: cur.value,
+                    new_password: nxt.value,
+                    totp_code: code.value.trim()
+                }).then(function(d) {
+                    setLoading(btn, false);
+                    code.value = '';
+                    if (d && d.error) {
+                        const why = {
+                            invalid_credentials: 'Current password or code not accepted',
+                            password_too_short: 'Password must be at least 20 characters',
+                            password_unchanged: 'New password must differ from the current one',
+                            server_busy: 'Server busy, retry'
+                        };
+                        showToast(why[d.error] || ('Error: ' + d.error), 'error');
+                        return;
+                    }
+                    cur.value = '';
+                    nxt.value = '';
+                    if (d && d.other_sessions_revoked === false) {
+                        showToast('Password changed; other sessions could not be signed out, a super admin can end them on the Admins page', 'error');
+                        return;
+                    }
+                    showToast('Password changed; other sessions signed out', 'success');
+                }).catch(function() { setLoading(btn, false); });
+                break;
+            }
             case 'revoke-admin':
                 confirmModal('Revoke admin account? This is irreversible.').then(function(yes) {
                     if (!yes) return;
@@ -1120,6 +1174,18 @@
                         if (d && d.error) { showToast('Error: ' + d.error, 'error'); return; }
                         showToast('Admin revoked', 'success');
                         refreshAdmins();
+                    }).catch(function() { setLoading(btn, false); });
+                });
+                break;
+
+            case 'revoke-admin-sessions':
+                confirmModal('End every session of this admin? On your own account this session stays.').then(function(yes) {
+                    if (!yes) return;
+                    setLoading(btn, true);
+                    api('POST', '/admin/admins/' + encodeURIComponent(id) + '/sessions/revoke').then(function(d) {
+                        setLoading(btn, false);
+                        if (d && d.error) { showToast('Error: ' + d.error, 'error'); return; }
+                        showToast(d && d.current_session_kept ? 'Your other sessions ended' : 'Admin signed out', 'success');
                     }).catch(function() { setLoading(btn, false); });
                 });
                 break;

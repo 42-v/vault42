@@ -292,6 +292,9 @@ func TestClientRepo_SurfacesDatabaseFailures(t *testing.T) {
 	if err := repo.Deactivate(ctx, "c-1"); err == nil {
 		t.Error("Deactivate reported success — a client believed disabled could still complete an OAuth flow")
 	}
+	if err := repo.RotateSecret(ctx, "c-1", "$argon2id$new"); err == nil {
+		t.Error("RotateSecret reported success — the operator would hold a secret the server never stored")
+	}
 }
 
 // Social links are how an OAuth identity maps to an account. A GetByProviderAndID that

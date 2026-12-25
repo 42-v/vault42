@@ -490,16 +490,27 @@ func TestKeyStoreRefreshResilience(t *testing.T) {
 			t.Fatalf("MarshalPKIXPublicKey: %v", err)
 		}
 		// Nothing seals this row, so the private_key column is junk and the
-		// public key parses: the decrypt is the only thing that can reject it.
-		insertRetiredKey(t, pool, "kid-foreign", foreignPub)
+		// public key parses. The kid is the one derived from that public key,
+		// so the decrypt is the only thing that can reject it.
+		foreignKID := vaultcrypto.KIDFromPublicKey(&foreign.PublicKey)
+		insertRetiredKey(t, pool, foreignKID, foreignPub)
 
 		// Sealed by this vault under its own master key, then paired with a
-		// public key it does not match.
+		// public key it does not match, under that public key's kid.
 		mine, err := vaultcrypto.GenerateRSAKeyPair()
 		if err != nil {
 			t.Fatalf("GenerateRSAKeyPair: %v", err)
 		}
-		insertSealedKey(t, pool, "kid-swapped", mine, masterKey(0x26), foreignPub, "retired")
+		stranger, err := vaultcrypto.GenerateRSAKeyPair()
+		if err != nil {
+			t.Fatalf("GenerateRSAKeyPair: %v", err)
+		}
+		strangerPub, err := x509.MarshalPKIXPublicKey(&stranger.PublicKey)
+		if err != nil {
+			t.Fatalf("MarshalPKIXPublicKey: %v", err)
+		}
+		swappedKID := vaultcrypto.KIDFromPublicKey(&stranger.PublicKey)
+		insertSealedKey(t, pool, swappedKID, mine, masterKey(0x26), strangerPub, "retired")
 
 		if err := ks.Refresh(ctx); err != nil {
 			t.Fatalf("Refresh must skip keys it cannot open, got: %v", err)
@@ -508,10 +519,10 @@ func TestKeyStoreRefreshResilience(t *testing.T) {
 		if pubs[goodKID] == nil {
 			t.Error("the vault's own key was dropped along with the rows it rejected")
 		}
-		if pubs["kid-foreign"] != nil {
+		if pubs[foreignKID] != nil {
 			t.Error("a key sealed by nobody is published as a verification key")
 		}
-		if pubs["kid-swapped"] != nil {
+		if pubs[swappedKID] != nil {
 			t.Error("a row whose public key is not the public half of its private key is published")
 		}
 	})
@@ -533,7 +544,9 @@ func TestKeyStoreRefreshResilience(t *testing.T) {
 		if err != nil {
 			t.Fatalf("MarshalPKIXPublicKey: %v", err)
 		}
-		insertSealedKey(t, pool, "kid-active-swapped", mine, masterKey(0x27), otherPub, "active")
+		// Under the kid of the public key it carries, so the kid check passes
+		// and the public-half comparison is what refuses it.
+		insertSealedKey(t, pool, vaultcrypto.KIDFromPublicKey(&other.PublicKey), mine, masterKey(0x27), otherPub, "active")
 
 		// Skipping this row instead would leave the process signing with a key
 		// that is absent from its own JWKS.
@@ -565,7 +578,7 @@ func TestKeyStoreRefreshResilience(t *testing.T) {
 		if err != nil {
 			t.Fatalf("MarshalPKIXPublicKey: %v", err)
 		}
-		const kid = "kid-bad-priv"
+		kid := vaultcrypto.KIDFromPublicKey(&rsaKey.PublicKey)
 		encPriv, err := vaultcrypto.Encrypt([]byte("not a pem"), masterKey(0x25), []byte(kid))
 		if err != nil {
 			t.Fatalf("Encrypt: %v", err)

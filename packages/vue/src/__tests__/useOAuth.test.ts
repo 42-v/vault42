@@ -53,9 +53,33 @@ function stubLocation(): { href: string } {
   return fake
 }
 
+/** Leaves this tab as authorize() would, without the navigation. */
+function startedFlow(state = 'st-1', verifier = 'v'.repeat(43)) {
+  sessionStorage.setItem('vault42.oauth.state', state)
+  sessionStorage.setItem('vault42.oauth.verifier', verifier)
+  return { state, verifier }
+}
+
+/** A composable whose callback has been accepted, so exchangeCode has a verifier. */
+function mountAccepted() {
+  const mounted = mountComposable()
+  const flow = startedFlow()
+  mounted.composable.parseCallback(`#code=c&state=${flow.state}`)
+  return { ...mounted, ...flow }
+}
+
+async function s256(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
+  return btoa(String.fromCharCode(...new Uint8Array(digest)))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '')
+}
+
 describe('useOAuth', () => {
   beforeEach(() => {
     mockFetch.mockReset()
+    sessionStorage.clear()
     realLocation = window.location
   })
 
@@ -65,53 +89,72 @@ describe('useOAuth', () => {
   })
 
   describe('authorize', () => {
-    it('navigates to the server-side authorize endpoint for the provider', () => {
+    it('binds the flow to this tab with a state and an S256 challenge', async () => {
       const location = stubLocation()
       const { composable } = mountComposable()
 
-      composable.authorize('github')
-
-      expect(location.href).toBe(`${BASE}/auth/oauth2/authorize?provider=github`)
-    })
-
-    it('never mints client-side PKCE or state parameters', () => {
-      // PKCE S256 + the signed state nonce are generated and verified server-side
-      // (GET /auth/oauth2/authorize). A client that started emitting its own
-      // code_challenge would be able to negotiate method=plain, which the project
-      // forbids on every OAuth2 flow. Pin that the SDK contributes nothing here.
-      const location = stubLocation()
-      const { composable } = mountComposable()
-
-      composable.authorize('google')
+      await composable.authorize('github')
 
       const url = new URL(location.href)
       expect(url.origin + url.pathname).toBe(`${BASE}/auth/oauth2/authorize`)
-      expect([...url.searchParams.keys()]).toEqual(['provider'])
-      expect(url.searchParams.get('code_challenge')).toBeNull()
-      expect(url.searchParams.get('code_challenge_method')).toBeNull()
-      expect(url.searchParams.get('state')).toBeNull()
-      expect(url.searchParams.get('redirect_uri')).toBeNull()
+      expect([...url.searchParams.keys()]).toEqual(['provider', 'app_state', 'code_challenge', 'code_challenge_method'])
+      expect(url.searchParams.get('provider')).toBe('github')
+      expect(url.searchParams.get('code_challenge_method')).toBe('S256')
+      expect(url.searchParams.get('app_state')).toMatch(/^[A-Za-z0-9_-]{43}$/)
+      expect(url.searchParams.get('app_state')).toBe(sessionStorage.getItem('vault42.oauth.state'))
+
+      // The verifier stays in the tab; only its digest is in the URL.
+      const verifier = sessionStorage.getItem('vault42.oauth.verifier')!
+      expect(verifier).toMatch(/^[A-Za-z0-9_-]{43}$/)
+      expect(location.href).not.toContain(verifier)
+      expect(url.searchParams.get('code_challenge')).toBe(await s256(verifier))
     })
 
-    it('hands the flow to the browser rather than fetching the authorize endpoint', () => {
+    it('uses a fresh state and verifier for every flow', async () => {
+      const location = stubLocation()
+      const { composable } = mountComposable()
+
+      await composable.authorize('github')
+      const first = [location.href, sessionStorage.getItem('vault42.oauth.verifier')]
+      await composable.authorize('github')
+
+      expect(location.href).not.toBe(first[0])
+      expect(sessionStorage.getItem('vault42.oauth.verifier')).not.toBe(first[1])
+    })
+
+    it('rejects without navigating when the tab cannot keep the flow', async () => {
+      const location = stubLocation()
+      const { composable } = mountComposable()
+      vi.stubGlobal('sessionStorage', { setItem: () => { throw new Error('denied') } })
+
+      try {
+        await expect(composable.authorize('github')).rejects.toThrow('denied')
+      } finally {
+        vi.unstubAllGlobals()
+        vi.stubGlobal('fetch', mockFetch)
+      }
+      expect(location.href).toBe('')
+    })
+
+    it('hands the flow to the browser rather than fetching the authorize endpoint', async () => {
       // The authorize step must be a top-level navigation: an XHR/fetch would
       // never carry the user to the provider and would strip the redirect.
       const location = stubLocation()
       const { composable } = mountComposable()
 
-      composable.authorize('facebook')
+      await composable.authorize('facebook')
 
-      expect(location.href).toBe(`${BASE}/auth/oauth2/authorize?provider=facebook`)
+      expect(location.href).toContain(`${BASE}/auth/oauth2/authorize?provider=facebook&`)
       expect(mockFetch).not.toHaveBeenCalled()
     })
 
-    it('keeps a provider name inside the provider parameter', () => {
+    it('keeps a provider name inside the provider parameter', async () => {
       // OIDC providers are named by the operator, so this is no longer only three
       // known values, and a name must not be able to add parameters to the request.
       const location = stubLocation()
       const { composable } = mountComposable()
 
-      composable.authorize('github&redirect_uri=https://evil.example' as OAuthProvider)
+      await composable.authorize('github&redirect_uri=https://evil.example' as OAuthProvider)
 
       const params = new URL(location.href).searchParams
       expect(params.get('provider')).toBe('github&redirect_uri=https://evil.example')
@@ -137,24 +180,29 @@ describe('useOAuth', () => {
 
     it('lists the factors that can complete a federated challenge', () => {
       const { composable } = mountComposable()
-      const parsed = composable.parseCallback('#requires_2fa=true&challenge_token=t&mfa_methods=totp,backup_code')
+      startedFlow()
+      const parsed = composable.parseCallback('#state=st-1&requires_2fa=true&challenge_token=t&mfa_methods=totp,backup_code')
       expect(parsed?.mfa_methods).toEqual(['totp', 'backup_code'])
     })
 
     it('names no factor when the server named none', () => {
       const { composable } = mountComposable()
-      expect(composable.parseCallback('#requires_2fa=true&challenge_token=t')?.mfa_methods).toBeUndefined()
-      expect(composable.parseCallback('#requires_2fa=true&mfa_methods=')?.mfa_methods).toEqual([])
+      startedFlow()
+      expect(composable.parseCallback('#state=st-1&requires_2fa=true&challenge_token=t')?.mfa_methods).toBeUndefined()
+      startedFlow()
+      expect(composable.parseCallback('#state=st-1&requires_2fa=true&mfa_methods=')?.mfa_methods).toEqual([])
     })
 
     it('parses the success fragment into a code', () => {
       const { composable } = mountComposable()
-      expect(composable.parseCallback('#code=9f8e7d6c')).toEqual({ code: '9f8e7d6c' })
+      startedFlow()
+      expect(composable.parseCallback('#state=st-1&code=9f8e7d6c')).toEqual({ code: '9f8e7d6c' })
     })
 
     it('parses the 2FA continuation fragment', () => {
       const { composable } = mountComposable()
-      expect(composable.parseCallback('#requires_2fa=true&challenge_token=ch-1')).toEqual({
+      startedFlow()
+      expect(composable.parseCallback('#state=st-1&requires_2fa=true&challenge_token=ch-1')).toEqual({
         requires_2fa: true,
         challenge_token: 'ch-1',
       })
@@ -170,8 +218,9 @@ describe('useOAuth', () => {
 
     it('returns only the four known fields, dropping attacker-supplied extras', () => {
       const { composable } = mountComposable()
+      startedFlow()
       const result = composable.parseCallback(
-        '#code=good&access_token=injected&refresh_token=injected&admin=true&scope=all',
+        '#state=st-1&code=good&access_token=injected&refresh_token=injected&admin=true&scope=all',
       )
 
       expect(Object.keys(result!)).toEqual(['code'])
@@ -182,14 +231,16 @@ describe('useOAuth', () => {
       // Fragment parameter pollution: an attacker appending a second code must
       // not be able to override the one the server minted.
       const { composable } = mountComposable()
-      expect(composable.parseCallback('#code=server-minted&code=attacker')).toEqual({
+      startedFlow()
+      expect(composable.parseCallback('#state=st-1&code=server-minted&code=attacker')).toEqual({
         code: 'server-minted',
       })
     })
 
     it('percent-decodes values', () => {
       const { composable } = mountComposable()
-      expect(composable.parseCallback('#challenge_token=a%2Bb%2Fc%3D')).toEqual({
+      startedFlow()
+      expect(composable.parseCallback('#state=st-1&challenge_token=a%2Bb%2Fc%3D')).toEqual({
         challenge_token: 'a+b/c=',
       })
     })
@@ -200,7 +251,8 @@ describe('useOAuth', () => {
       // completed sign-in with no code — the caller falls through to
       // exchangeCode(undefined) rather than into the 2FA step.
       const { composable } = mountComposable()
-      expect(composable.parseCallback('#requires_2fa=1&challenge_token=ch-1')).toEqual({
+      startedFlow()
+      expect(composable.parseCallback('#state=st-1&requires_2fa=1&challenge_token=ch-1')).toEqual({
         requires_2fa: false,
         challenge_token: 'ch-1',
       })
@@ -211,7 +263,8 @@ describe('useOAuth', () => {
       // fragment. A caller that checks `code` first signs in on a fragment that
       // also says the provider denied the request.
       const { composable } = mountComposable()
-      expect(composable.parseCallback('#error=access_denied&code=attacker-supplied')).toEqual({
+      startedFlow()
+      expect(composable.parseCallback('#state=st-1&error=access_denied&code=attacker-supplied')).toEqual({
         error: 'access_denied',
         code: 'attacker-supplied',
       })
@@ -226,12 +279,46 @@ describe('useOAuth', () => {
     })
   })
 
+  describe('a callback this tab did not ask for', () => {
+    // V42C-16, login CSRF: the attacker completes a sign-in as themselves and
+    // plants the resulting fragment in the victim's tab.
+    it.each([
+      ['a code with another state', '#code=planted&state=attacker'],
+      ['a code with no state', '#code=planted'],
+      ['a challenge with another state', '#requires_2fa=true&challenge_token=planted&state=attacker'],
+      ['a challenge token alone', '#challenge_token=planted'],
+    ])('refuses %s and spends the flow', async (_name, hash) => {
+      const { composable } = mountComposable()
+      const { state } = startedFlow()
+
+      expect(composable.parseCallback(hash)).toEqual({ error: 'invalid_state' })
+      expect(sessionStorage.length).toBe(0)
+      expect(composable.parseCallback(`#code=c&state=${state}`)).toEqual({ error: 'invalid_state' })
+      await expect(composable.exchangeCode('planted')).rejects.toMatchObject({ code: 'invalid_state', status: 0 })
+      expect(mockFetch).not.toHaveBeenCalled()
+    })
+
+    it('refuses a code when no flow was started, whatever state it names', () => {
+      const { composable } = mountComposable()
+      expect(composable.parseCallback('#code=planted&state=null')).toEqual({ error: 'invalid_state' })
+      expect(composable.parseCallback('#code=planted&state=')).toEqual({ error: 'invalid_state' })
+    })
+
+    it('reports an error that carries no state, and leaves the flow alone', () => {
+      // The link confirmation page redirects with an error outside any flow.
+      const { composable } = mountComposable()
+      startedFlow()
+      expect(composable.parseCallback('#error=link_expired')).toEqual({ error: 'link_expired' })
+      expect(sessionStorage.getItem('vault42.oauth.state')).toBe('st-1')
+    })
+  })
+
   describe('exchangeCode', () => {
     it('posts the one-time code and stores the returned access token', async () => {
       mockFetch.mockResolvedValueOnce(
         jsonResponse({ access_token: 'oauth-tok', token_type: 'Bearer', expires_in: 900 }),
       )
-      const { composable, client } = mountComposable()
+      const { composable, client, verifier } = mountAccepted()
 
       const result = await composable.exchangeCode('one-time-code')
 
@@ -243,12 +330,12 @@ describe('useOAuth', () => {
       expect(init.method).toBe('POST')
       expect(init.credentials).toBe('include')
       expect(init.headers['X-Requested-With']).toBe('XMLHttpRequest')
-      expect(JSON.parse(init.body)).toEqual({ code: 'one-time-code' })
+      expect(JSON.parse(init.body)).toEqual({ code: 'one-time-code', code_verifier: verifier })
     })
 
     it('throws and leaves no token behind when the code is rejected', async () => {
       mockFetch.mockResolvedValueOnce(errorResponse('invalid_or_expired_code', 400))
-      const { composable, client } = mountComposable()
+      const { composable, client } = mountAccepted()
 
       await expect(composable.exchangeCode('spent-code')).rejects.toMatchObject({
         code: 'invalid_or_expired_code',
@@ -259,7 +346,7 @@ describe('useOAuth', () => {
 
     it('throws with the status intact when the error body is not JSON', async () => {
       mockFetch.mockResolvedValueOnce(new Response('<html>502 Bad Gateway</html>', { status: 502 }))
-      const { composable, client } = mountComposable()
+      const { composable, client } = mountAccepted()
 
       await expect(composable.exchangeCode('code')).rejects.toMatchObject({
         code: 'unknown_error',
@@ -270,7 +357,7 @@ describe('useOAuth', () => {
 
     it('propagates a network failure without storing a token', async () => {
       mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'))
-      const { composable, client } = mountComposable()
+      const { composable, client } = mountAccepted()
 
       await expect(composable.exchangeCode('code')).rejects.toThrow('Failed to fetch')
       expect(client.accessToken).toBeNull()
@@ -278,7 +365,7 @@ describe('useOAuth', () => {
 
     it('propagates an abort without storing a token', async () => {
       mockFetch.mockRejectedValueOnce(new DOMException('The operation was aborted.', 'AbortError'))
-      const { composable, client } = mountComposable()
+      const { composable, client } = mountAccepted()
 
       await expect(composable.exchangeCode('code')).rejects.toMatchObject({ name: 'AbortError' })
       expect(client.accessToken).toBeNull()
@@ -286,7 +373,7 @@ describe('useOAuth', () => {
 
     it('rejects a 200 whose body is not JSON', async () => {
       mockFetch.mockResolvedValueOnce(new Response('not json at all', { status: 200 }))
-      const { composable, client } = mountComposable()
+      const { composable, client } = mountAccepted()
 
       await expect(composable.exchangeCode('code')).rejects.toMatchObject({
         code: 'invalid_response',
@@ -301,7 +388,7 @@ describe('useOAuth', () => {
       // instead of clearing it. The caller sees a resolved exchange and a client
       // that is still authenticated as the old principal.
       mockFetch.mockResolvedValueOnce(jsonResponse({ requires_2fa: true, challenge_token: 'ch-1' }))
-      const { composable, client } = mountComposable()
+      const { composable, client } = mountAccepted()
       client.accessToken = 'previous-session-token'
 
       const result = await composable.exchangeCode('code')
@@ -310,64 +397,17 @@ describe('useOAuth', () => {
       expect(client.accessToken).toBe('previous-session-token')
     })
 
-    it('re-sends the one-time code after a 401 triggers a refresh', async () => {
-      // DEFECT (reported): exchangeOAuthCode goes through the default retry path,
-      // unlike every other pre-authentication call (login, verifyTOTP,
-      // webauthnVerifyFinish all pass retry=false). With a stale token in memory
-      // the single-use exchange code is spent twice.
-      mockFetch.mockResolvedValueOnce(errorResponse('invalid_or_expired_code', 401))
-      mockFetch.mockResolvedValueOnce(
-        jsonResponse({ access_token: 'refreshed', token_type: 'Bearer', expires_in: 900 }),
-      )
-      mockFetch.mockResolvedValueOnce(
-        jsonResponse({ access_token: 'oauth-tok', token_type: 'Bearer', expires_in: 900 }),
-      )
-      const { composable, client } = mountComposable()
+    it('never sends the single-use code twice', async () => {
+      mockFetch.mockResolvedValueOnce(errorResponse('unauthorized', 401))
+      const { composable, client } = mountAccepted()
       client.accessToken = 'stale-token'
 
-      await composable.exchangeCode('single-use-code')
+      await expect(composable.exchangeCode('single-use-code')).rejects.toMatchObject({ status: 401 })
+      expect(mockFetch).toHaveBeenCalledOnce()
 
-      expect(mockFetch).toHaveBeenCalledTimes(3)
-      expect(mockFetch.mock.calls[0][0]).toBe(`${BASE}/auth/oauth2/exchange`)
-      expect(mockFetch.mock.calls[1][0]).toBe(`${BASE}/auth/refresh`)
-      expect(mockFetch.mock.calls[2][0]).toBe(`${BASE}/auth/oauth2/exchange`)
-      expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ code: 'single-use-code' })
-      expect(JSON.parse(mockFetch.mock.calls[2][1].body)).toEqual({ code: 'single-use-code' })
-    })
-
-    it('clears the stale token and reports session_expired when that refresh also fails', async () => {
-      mockFetch.mockResolvedValueOnce(errorResponse('invalid_or_expired_code', 401))
-      mockFetch.mockResolvedValueOnce(errorResponse('invalid_refresh_token', 401))
-      const { composable, client } = mountComposable()
-      client.accessToken = 'stale-token'
-
-      await expect(composable.exchangeCode('code')).rejects.toMatchObject({
-        code: 'session_expired',
-        status: 401,
-      })
-      expect(client.accessToken).toBeNull()
-    })
-
-    it('shares a single refresh between two exchanges racing the same expired token', async () => {
-      mockFetch.mockResolvedValueOnce(errorResponse('unauthorized', 401))
-      mockFetch.mockResolvedValueOnce(errorResponse('unauthorized', 401))
-      mockFetch.mockResolvedValueOnce(
-        jsonResponse({ access_token: 'refreshed', token_type: 'Bearer', expires_in: 900 }),
-      )
-      mockFetch.mockResolvedValueOnce(
-        jsonResponse({ access_token: 'tok-a', token_type: 'Bearer', expires_in: 900 }),
-      )
-      mockFetch.mockResolvedValueOnce(
-        jsonResponse({ access_token: 'tok-b', token_type: 'Bearer', expires_in: 900 }),
-      )
-      const { composable, client } = mountComposable()
-      client.accessToken = 'expired'
-
-      await Promise.all([composable.exchangeCode('code-a'), composable.exchangeCode('code-b')])
-
-      const refreshCalls = mockFetch.mock.calls.filter((c) => c[0] === `${BASE}/auth/refresh`)
-      expect(refreshCalls).toHaveLength(1)
-      expect(mockFetch).toHaveBeenCalledTimes(5)
+      // And the verifier went with it.
+      await expect(composable.exchangeCode('single-use-code')).rejects.toMatchObject({ code: 'invalid_state' })
+      expect(mockFetch).toHaveBeenCalledOnce()
     })
   })
 })

@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="/admin/static/style.css">
 </head>
 <body data-page="{{.Page}}">
-{{if .Admin}}
+{{if or .Admin .Nav}}
 <nav class="sidebar" id="sidebar" role="navigation" aria-label="Admin navigation">
     <div class="sidebar-header">
         <div class="logo">VAULT<span class="accent">ADMIN</span></div>
@@ -24,16 +24,16 @@
         <a href="/admin/ui/config" class="nav-link{{if eq .Page "config"}} active{{end}}">Config</a>
     </div>
     <div class="nav-footer">
-        <div class="admin-info">{{.Admin.Username}} <span class="role-badge">{{.Admin.Role}}</span></div>
+        {{if .Admin}}<div class="admin-info">{{.Admin.Username}} <span class="role-badge">{{.Admin.Role}}</span></div>{{else}}<div class="admin-info"><span id="adminInfoName"></span> <span class="role-badge" id="adminInfoRole"></span></div>{{end}}
         <button class="btn btn-sm" data-action="logout" aria-label="Log out">Logout</button>
     </div>
 </nav>
 {{end}}
-<main class="content{{if not .Admin}} full-width{{end}}" role="main">
+<main class="content{{if not (or .Admin .Nav)}} full-width{{end}}" role="main">
     {{template "page-content" .}}
 </main>
 <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="false"></div>
-<div id="modalOverlay" class="modal-overlay" style="display:none" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+<div id="modalOverlay" class="modal-overlay start-hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <div class="modal">
         <div class="modal-header" id="modalTitle"></div>
         <div class="modal-body" id="modalBody"></div>

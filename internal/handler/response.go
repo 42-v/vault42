@@ -20,42 +20,67 @@ func WriteError(w http.ResponseWriter, status int, message string) {
 	httputil.WriteError(w, status, message)
 }
 
-// errBodyContentType is decodeJSON's refusal of a body labeled as an HTML form,
-// or labeled with something that does not parse as a media type at all.
-var errBodyContentType = errors.New("request body content type is a form type or malformed")
+// errBodyContentType is decodeJSON's refusal of a body that is not labeled
+// application/json: no Content-Type, a form type, any other media type, or a
+// label that does not parse as a media type at all. Callers answer it with
+// 415 unsupported_media_type (refusedMediaType).
+var errBodyContentType = errors.New("request body is not labeled application/json")
+
+// requireJSONContentType is the check decodeJSON makes before it reads a byte,
+// for the handlers that hand the body to a parser of their own (the WebAuthn
+// finish routes).
+//
+// Only application/json is accepted, with any parameters (charset). A body
+// labeled with one of the three content types an HTML form can submit is what
+// login CSRF needs: a cross-site <form enctype="text/plain"> whose input name
+// and value split a JSON object around the "=" the encoding inserts -- name
+// {"email":"a@evil","password":"pw and value x"} -- submits
+// {"email":"a@evil","password":"pw=x"} plus a CRLF the decoder reads as
+// whitespace. It needs no preflight and is a top-level navigation, so the
+// browser stores the __Host-refresh_token cookie the response sets even though
+// it is SameSite=Strict, and the victim's browser is signed in to the attacker's
+// account. Refusing only the form types left a body with no Content-Type
+// decoded, so the routes leaned on SameSite and the __Host- prefix for that
+// case (V42C-18). Requiring the JSON label instead means a simple, preflight-free
+// request can never reach a JSON route, whatever it omits.
+//
+// A malformed parameter still yields the media type, and is judged by it:
+// "application/json; charset" is a sloppy JSON client and passes. Only a media
+// type that does not parse at all is refused for that alone.
+func requireJSONContentType(r *http.Request) error {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil && !errors.Is(err, mime.ErrInvalidMediaParameter) {
+		return errBodyContentType
+	}
+	if mt != "application/json" {
+		return errBodyContentType
+	}
+	return nil
+}
+
+// refusedMediaType answers 415 unsupported_media_type, in the error shape every
+// other refusal uses, when err is decodeJSON's content-type refusal, and
+// reports whether it did. Every caller of decodeJSON asks it first, so the
+// refusal is the same on every JSON route, whatever 400 the caller gives a body
+// that does not decode.
+func refusedMediaType(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, errBodyContentType) {
+		return false
+	}
+	WriteError(w, http.StatusUnsupportedMediaType, "unsupported_media_type")
+	return true
+}
 
 // decodeJSON decodes a JSON request body into dst. Unknown fields are rejected
 // to enforce strict API contracts — clients must not send unrecognized fields.
 //
-// A body labeled with one of the three content types an HTML form can submit
-// is refused. That is what closes login CSRF: a cross-site
-// <form enctype="text/plain"> whose input name and value split a JSON object
-// around the "=" the encoding inserts -- name {"email":"a@evil","password":"pw
-// and value x"} -- submits {"email":"a@evil","password":"pw=x"} plus a CRLF the
-// decoder reads as whitespace. It needs no preflight and is a top-level
-// navigation, so the browser stores the __Host-refresh_token cookie the
-// response sets even though it is SameSite=Strict (SameSite governs sending, and
-// storing on a navigation is allowed), and the victim's browser is signed in to
-// the attacker's account. A cross-site fetch cannot do the same: it is not a
-// navigation, so the response may not set a SameSite cookie. A request with no
-// Content-Type is still decoded, since no form submission omits one and the
-// first-party clients always label their JSON.
+// The body must be labeled application/json (requireJSONContentType); anything
+// else is errBodyContentType, which the caller answers with refusedMediaType.
 //
 // Anything after the JSON value is refused too, so a body has one reading.
 func decodeJSON(r *http.Request, dst any) error {
-	if ct := r.Header.Get("Content-Type"); ct != "" {
-		// A malformed parameter still yields the media type, and is judged by
-		// it: "application/json; charset" is a sloppy JSON client, while
-		// "text/plain; charset" is still a form. Only a media type that does
-		// not parse at all is refused for that alone.
-		mt, _, err := mime.ParseMediaType(ct)
-		if err != nil && !errors.Is(err, mime.ErrInvalidMediaParameter) {
-			return errBodyContentType
-		}
-		switch mt {
-		case "text/plain", "application/x-www-form-urlencoded", "multipart/form-data":
-			return errBodyContentType
-		}
+	if err := requireJSONContentType(r); err != nil {
+		return err
 	}
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()

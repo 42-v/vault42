@@ -232,7 +232,7 @@ func TestNIST_MFA_TOTPSecretEncryption(t *testing.T) {
 	}
 	body := strings.NewReader(`{"code":"` + code + `"}`)
 	verify := httptest.NewRecorder()
-	h.Verify(verify, as(httptest.NewRequest(http.MethodPost, "/auth/2fa/totp/verify", body)))
+	h.Verify(verify, as(newJSONRequest(http.MethodPost, "/auth/2fa/totp/verify", body)))
 	if verify.Code != http.StatusOK {
 		t.Fatalf("NIST MFA: a real code against the stored form answered %d: %s", verify.Code, verify.Body.String())
 	}

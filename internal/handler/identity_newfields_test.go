@@ -22,7 +22,7 @@ func TestIdentityPut_NewFieldsRoundTrip(t *testing.T) {
 	h := newTestIdentityHandler(repo)
 
 	body := `{"given_name":"Ada","username":"ada","country":"GB","state":"ENG","sex":"female","marketing_emails":true,"dynamic":{"legacy.forum":{"reputation":42}}}`
-	req := setAuthContext(httptest.NewRequest(http.MethodPut, "/user/identity", strings.NewReader(body)), "user-123")
+	req := setAuthContext(newJSONRequest(http.MethodPut, "/user/identity", strings.NewReader(body)), "user-123")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	h.Put(rec, req)
@@ -62,7 +62,7 @@ func TestIdentityPut_DynamicAbuseRejected(t *testing.T) {
 	h := newTestIdentityHandler(repo)
 
 	body := `{"dynamic":{"the legacy platform Bad Key":{"x":1}}}`
-	req := setAuthContext(httptest.NewRequest(http.MethodPut, "/user/identity", strings.NewReader(body)), "user-123")
+	req := setAuthContext(newJSONRequest(http.MethodPut, "/user/identity", strings.NewReader(body)), "user-123")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	h.Put(rec, req)

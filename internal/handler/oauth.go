@@ -83,6 +83,12 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The app's own binding of this flow (V42C-16), optional.
+	binding, ok := readOAuthClientBinding(w, r.URL.Query())
+	if !ok {
+		return
+	}
+
 	// Generate PKCE challenge
 	verifier, err := vaultcrypto.RandomHex(32)
 	if err != nil {
@@ -111,7 +117,10 @@ func (h *OAuthHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	csrfHash := vaultcrypto.SHA256Hex(csrfToken)
 
-	statePayload := fmt.Sprintf("%s.%s.%s.%s", providerName, nonce, expiry, csrfHash)
+	// app_state and the app's code_challenge ride inside the signed payload,
+	// so the callback reads them back exactly as the app sent them. Both are
+	// base64url (no '.'), and empty when the app sent none.
+	statePayload := fmt.Sprintf("%s.%s.%s.%s.%s.%s", providerName, nonce, expiry, csrfHash, binding.AppState, binding.CodeChallenge)
 	sig := vaultcrypto.HMACSign([]byte(statePayload), h.hmacSecret)
 	state := fmt.Sprintf("%s.%s", statePayload, sig)
 
@@ -244,6 +253,43 @@ func normalizedProviderEmail(raw string) string {
 
 // logRefusedLink records a refused identity link. Both refusal sites log the
 // same shape so the two are indistinguishable in an incident review.
+// takeOverPendingSignup lets the owner of an address, proven by a provider
+// that verified it, have the account a stranger's never-verified password
+// signup is holding (V42C-19). Anyone can register an address they do not
+// own, and until then the owner's first federated sign-in was answered 409.
+//
+// Only a pending row yields: never verified, never signed in to, not banned,
+// disabled, erased, import-pending or under a forced reset. The repository
+// checks that in the same statement that takes the row over, so a verification
+// or a sign-in that lands first wins and this returns false, and the caller
+// keeps the 409. A verified account is never taken over: it gets the 409, or
+// the owner's link confirmation, as before.
+//
+// The row keeps its id and becomes a verified account with no password and the
+// provider's profile; the earlier registrant's password, its history and its
+// verification link are gone. The caller then links the identity and signs in.
+func (h *OAuthHandler) takeOverPendingSignup(r *http.Request, providerName string, userInfo *oauth2.UserInfo, existing *model.User) (bool, error) {
+	// The same trust rule a link offer has (mayOfferLink): a generic provider
+	// that may assert any address does not get to evict a registrant from it.
+	if !userInfo.EmailVerified || existing.EmailVerified || !h.mayOfferLink(providerName) {
+		return false, nil
+	}
+	taken, err := h.users.SupersedePendingRegistration(r.Context(), existing.ID,
+		sanitize.String(userInfo.Name, 100), sanitize.AvatarURL(userInfo.AvatarURL))
+	if err != nil || !taken {
+		return false, err
+	}
+	log.Printf("oauth: a verified %s sign-in took over the pending signup %s", httputil.SafeLogValue(providerName), existing.ID) // #nosec G706 -- sanitized via SafeLogValue
+	if h.auditLog != nil {
+		h.auditLog.Log(r.Context(), audit.Registration, existing.ID, "", middleware.ClientIP(r), // #nosec G104 -- audit is best-effort, never blocks auth flow
+			r.Header.Get("User-Agent"), "", "", map[string]interface{}{
+				"action":   "pending_registration_superseded",
+				"provider": providerName,
+			})
+	}
+	return true, nil
+}
+
 func logRefusedLink(providerName string, userInfo *oauth2.UserInfo, existing *model.User) {
 	log.Printf("oauth: refusing to link %s to existing user %s (oauth_verified=%v, user_verified=%v)", // #nosec G706 -- sanitized via SafeLogValue
 		httputil.SafeLogValue(providerName), existing.ID, userInfo.EmailVerified, existing.EmailVerified)
@@ -293,13 +339,18 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Parse payload parts: "provider.nonce.expiry.csrfHash"
-	parts := strings.SplitN(payload, ".", 4)
-	if len(parts) != 4 || parts[0] != providerName {
+	// Parse payload parts: "provider.nonce.expiry.csrfHash.appState.codeChallenge".
+	// A four-part state was minted before V42C-16 and carries no client
+	// binding; it is accepted for its ten-minute life across an upgrade.
+	parts := strings.Split(payload, ".")
+	if (len(parts) != 4 && len(parts) != 6) || parts[0] != providerName {
 		WriteError(w, http.StatusBadRequest, "invalid_state")
 		return
 	}
 	nonce := parts[1]
+	if len(parts) == 6 {
+		r = withOAuthClientBinding(r, oauthClientBinding{AppState: parts[4], CodeChallenge: parts[5]})
+	}
 
 	// Verify the flow completes in the same browser that started it (audit M3):
 	// the state embeds the hash of a CSRF token mirrored in a host-only cookie.
@@ -453,7 +504,7 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			log.Printf("oauth: refusing first-time sign-in from unverified provider %s (no per-address ownership proof)", httputil.SafeLogValue(providerName)) // #nosec G706 -- sanitized via SafeLogValue
 			fragment := url.Values{}
 			fragment.Set("error", "verification_required")
-			http.Redirect(w, r, h.origin+"/oauth/callback#"+fragment.Encode(), http.StatusFound)
+			h.redirectToAppCallback(w, r, fragment)
 			return
 		}
 		// A provider restricted to a set of domains is not believed about an
@@ -479,15 +530,23 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if existingUser != nil {
-			if !linkableToExistingAccount(userInfo, existingUser) {
+			if linkableToExistingAccount(userInfo, existingUser) {
+				// The account exists and this identity is not linked to it.
+				// Neither link nor sign in: ask the owner (oauth_link.go).
+				h.beginLinkConfirmation(w, r, providerName, userInfo, existingUser)
+				return
+			}
+			taken, err := h.takeOverPendingSignup(r, providerName, userInfo, existingUser)
+			if err != nil {
+				WriteError(w, http.StatusInternalServerError, "internal_error")
+				return
+			}
+			if !taken {
 				logRefusedLink(providerName, userInfo, existingUser)
 				WriteError(w, http.StatusConflict, "email_already_registered")
 				return
 			}
-			// The account exists and this identity is not linked to it. Neither
-			// link nor sign in: ask the owner (oauth_link.go).
-			h.beginLinkConfirmation(w, r, providerName, userInfo, existingUser)
-			return
+			userID = existingUser.ID
 		} else {
 			// Create new user
 			newID, err := vaultcrypto.RandomUUID()
@@ -527,15 +586,23 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 						WriteError(w, http.StatusInternalServerError, "internal_error")
 						return
 					}
-					if !linkableToExistingAccount(userInfo, raceUser) {
+					if linkableToExistingAccount(userInfo, raceUser) {
+						// Somebody else's row won the race, so this is the
+						// existing-account case and takes the same path.
+						h.beginLinkConfirmation(w, r, providerName, userInfo, raceUser)
+						return
+					}
+					taken, takeErr := h.takeOverPendingSignup(r, providerName, userInfo, raceUser)
+					if takeErr != nil {
+						WriteError(w, http.StatusInternalServerError, "internal_error")
+						return
+					}
+					if !taken {
 						logRefusedLink(providerName, userInfo, raceUser)
 						WriteError(w, http.StatusConflict, "email_already_registered")
 						return
 					}
-					// Somebody else's row won the race, so this is the
-					// existing-account case and takes the same path.
-					h.beginLinkConfirmation(w, r, providerName, userInfo, raceUser)
-					return
+					userID = raceUser.ID
 				} else {
 					WriteError(w, http.StatusInternalServerError, "internal_error")
 					return
@@ -661,8 +728,7 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 			if methods := h.federatedChallengeMethods(r.Context(), acct.ID, acct.Email, challengeID); len(methods) > 0 {
 				fragment.Set("mfa_methods", strings.Join(methods, ","))
 			}
-			redirectURL := h.origin + "/oauth/callback#" + fragment.Encode()
-			http.Redirect(w, r, redirectURL, http.StatusFound)
+			h.redirectToAppCallback(w, r, fragment)
 			return
 		}
 	}
@@ -820,10 +886,14 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	exchangeCodeHash := vaultcrypto.SHA256Hex(exchangeCode)
-	exchangeData, _ := json.Marshal(OAuthExchangeData{ // #nosec G117 -- OAuth2 response field name per RFC 6749
-		AccessToken: pair.AccessToken,
-		TokenType:   "Bearer",
-		ExpiresIn:   int(h.tokenSvc.AccessTokenTTL().Seconds()),
+	exchangeData, _ := json.Marshal(oauthExchangeRecord{
+		OAuthExchangeData: OAuthExchangeData{ // #nosec G117 -- OAuth2 response field name per RFC 6749
+			AccessToken: pair.AccessToken,
+			TokenType:   "Bearer",
+			ExpiresIn:   int(h.tokenSvc.AccessTokenTTL().Seconds()),
+		},
+		CodeChallenge: oauthClientBindingFrom(r.Context()).CodeChallenge,
+		UserID:        userID,
 	})
 	// A-5: fp is part of the cache key (not just a payload field) so a wrong-
 	// fingerprint Exchange call returns the same "invalid_or_expired_code"
@@ -834,8 +904,7 @@ func (h *OAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 
 	fragment := url.Values{}
 	fragment.Set("code", exchangeCode)
-	redirectURL := h.origin + "/oauth/callback#" + fragment.Encode()
-	http.Redirect(w, r, redirectURL, http.StatusFound)
+	h.redirectToAppCallback(w, r, fragment)
 }
 
 // Exchange handles POST /auth/oauth2/exchange.
@@ -848,8 +917,18 @@ func (h *OAuthHandler) Exchange(w http.ResponseWriter, r *http.Request) {
 		// fingerprint change is 400 invalid_or_expired_code so the two
 		// cases cannot be distinguished.
 		Code string `json:"code"`
+		// CodeVerifier answers the code_challenge the app sent to
+		// /auth/oauth2/authorize (V42C-16). Required when one was sent, and
+		// then its S256 must equal the challenge: 400 invalid_code_verifier
+		// otherwise, with the code spent. Refused the same way for a flow
+		// without one (RFC 9700 4.8.2).
+		CodeVerifier string `json:"code_verifier,omitempty"`
 	}
-	if err := decodeJSON(r, &input); err != nil || input.Code == "" {
+	decodeErr := decodeJSON(r, &input)
+	if refusedMediaType(w, decodeErr) {
+		return
+	}
+	if decodeErr != nil || input.Code == "" {
 		WriteError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
@@ -867,13 +946,25 @@ func (h *OAuthHandler) Exchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var tokenData OAuthExchangeData
-	if err := json.Unmarshal([]byte(data), &tokenData); err != nil {
+	var record oauthExchangeRecord
+	if err := json.Unmarshal([]byte(data), &record); err != nil {
 		WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
+	// The code was deleted by the read above, so a refused verifier spends
+	// it: there is no second guess.
+	if reason := verifierRefusal(record.CodeChallenge, input.CodeVerifier); reason != "" {
+		if h.auditLog != nil {
+			h.auditLog.Log(r.Context(), audit.OAuth2ExchangeRefused, record.UserID, "", middleware.ClientIP(r), // #nosec G104 -- audit is best-effort, never blocks auth flow
+				r.Header.Get("User-Agent"), fp, "", map[string]interface{}{
+					"reason": reason,
+				})
+		}
+		WriteError(w, http.StatusBadRequest, "invalid_code_verifier")
+		return
+	}
 
-	WriteJSON(w, http.StatusOK, tokenData)
+	WriteJSON(w, http.StatusOK, record.OAuthExchangeData)
 }
 
 // federatedChallengeMethods names the second factors that can complete a challenge this

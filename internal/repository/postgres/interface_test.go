@@ -26,6 +26,7 @@ var (
 	_ repository.IdentityRepository        = (*IdentityRepo)(nil)
 	_ repository.BlobRepository            = (*BlobRepo)(nil)
 	_ repository.AccountRecoveryRepository = (*AccountRecoveryRepo)(nil)
+	_ repository.RevocationFeedRepository  = (*RevocationFeedRepo)(nil)
 )
 
 func TestInterfaceSatisfaction(t *testing.T) {

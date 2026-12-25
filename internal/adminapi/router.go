@@ -27,7 +27,12 @@ type RouterOpts struct {
 func NewRouter(auth *AuthHandler, api *Handler, opts ...RouterOpts) http.Handler {
 	mux := http.NewServeMux()
 
-	sessionAuth := SessionAuth(auth.sessions, auth.admins, api.auditLog)
+	// Every session rejection is an audit row, and the caller needs no account
+	// to cause one, so the rows a source can cause are capped like its logins
+	// are (see SessionAuth). Sixty a minute is far above what a dashboard with
+	// an expired token sends before it lands on the login page.
+	rejectRL := NewLoginRateLimit(60, time.Minute)
+	sessionAuth := SessionAuth(auth.sessions, auth.admins, api.auditLog, rejectRL)
 
 	// recordMutation writes the admin_request row a state-changing route must
 	// leave before it runs, and refuses the route when it cannot (see
@@ -48,9 +53,11 @@ func NewRouter(auth *AuthHandler, api *Handler, opts ...RouterOpts) http.Handler
 		return sessionAuth(RBACCheck(perm, api.auditLog)(h))
 	}
 
-	// Public: login (rate-limited — 10 attempts per minute per IP)
+	// Public: login (rate-limited — 10 attempts per minute per IP). The
+	// same-origin check runs first, so a request a web page could have sent
+	// neither reaches Login nor spends the shared budget (see SameOriginJSON).
 	loginRL := NewLoginRateLimit(10, time.Minute)
-	mux.HandleFunc("POST /admin/auth/login", loginRL.Wrap(auth.Login))
+	mux.HandleFunc("POST /admin/auth/login", SameOriginJSON(loginRL.Wrap(auth.Login)))
 
 	// Authenticated (session only, no RBAC)
 	// Logout is not behind recordMutation (R5-PLAT-7). Ending one's own
@@ -62,6 +69,12 @@ func NewRouter(auth *AuthHandler, api *Handler, opts ...RouterOpts) http.Handler
 	// TOTP setup (allowed without 2FA being verified — that's the point)
 	mux.Handle("POST /admin/admins/me/totp/setup", sessionAuth(recordMutation(http.HandlerFunc(auth.TOTPSetup))))
 	mux.Handle("POST /admin/admins/me/totp/verify", sessionAuth(recordMutation(http.HandlerFunc(auth.TOTPVerify))))
+
+	// Self-service password change (V42C-7). Session only, no RBAC: every
+	// admin may change their own password, and only their own. SessionAuth
+	// keeps an unenrolled session out, and the handler asks for the current
+	// password and a current TOTP code on top of the session.
+	mux.Handle("POST /admin/admins/me/password", sessionAuth(recordMutation(http.HandlerFunc(auth.ChangePassword))))
 
 	// Key management
 	mux.Handle("GET /admin/keys", withPerm(sessionAuth, rbac.KeysList, api.ListKeys))
@@ -161,6 +174,9 @@ func NewRouter(auth *AuthHandler, api *Handler, opts ...RouterOpts) http.Handler
 	mux.Handle("GET /admin/admins", withPerm(sessionAuth, rbac.AdminsManage, api.ListAdmins))
 	mux.Handle("POST /admin/admins", withPerm(sessionAuth, rbac.AdminsCreate, api.CreateAdmin))
 	mux.Handle("POST /admin/admins/{id}/revoke", withPerm(sessionAuth, rbac.AdminsRevoke, api.RevokeAdmin))
+	// Signing an admin out is less than revoking the account, which ends the
+	// same sessions, so it takes the permission that already allows more.
+	mux.Handle("POST /admin/admins/{id}/sessions/revoke", withPerm(sessionAuth, rbac.AdminsRevoke, api.RevokeAdminSessions))
 	// admins:create, not a permission of its own. Lifting a lock hands an
 	// account back its ability to log in, which is the authority that created
 	// it; it is held by super_admin only, and a lower tier able to unlock a

@@ -66,7 +66,25 @@ public class VaultBlazorOptions
     /// <summary>
     /// Gets or sets base URL of the Vault server (e.g., "https://vault.example.com").
     /// </summary>
+    /// <remarks>
+    /// Must be an absolute <c>https://</c> URI. <c>http://</c> is accepted only for a loopback host
+    /// (localhost, 127.0.0.0/8, ::1), for development. Over plain HTTP the authorize redirect, the
+    /// one-time code and the bearer sent to logout all travel in clear, so
+    /// <see cref="VaultBlazorExtensions.AddVaultAuth"/> refuses anything else.
+    /// </remarks>
     public string Authority { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets the origins, besides the <see cref="Authority"/>'s own, that
+    /// <see cref="VaultAuthorizationMessageHandler"/> may send the access token to, for example
+    /// "https://api.example.com". Default: none.
+    /// </summary>
+    /// <remarks>
+    /// An origin is scheme, host and port; a path given here is ignored. Each entry is held to the
+    /// same rule as <see cref="Authority"/>. A request to any other origin goes out without the
+    /// token, and a 401 from it does not trigger a refresh.
+    /// </remarks>
+    public string[] ApiOrigins { get; set; } = [];
 
     /// <summary>
     /// Gets or sets the upstream identity provider to sign in with, as registered on the Vault
@@ -136,12 +154,13 @@ public class VaultBlazorOptions
     /// Default: "/auth/oauth2/authorize".
     /// </summary>
     /// <remarks>
-    /// The server redirects this straight on to the upstream IdP named by <see cref="Provider"/>.
-    /// It reads no other query parameter: <c>client_id</c>, <c>redirect_uri</c>,
-    /// <c>code_challenge</c>, <c>scope</c> and <c>state</c> are all ignored, because the server
-    /// mints its own PKCE verifier and its own HMAC-signed state and binds the flow to the
-    /// initiating browser with a <c>__Host-oauth_state</c> cookie. Client-side PKCE sent here
-    /// would prove nothing to anybody, which is why this SDK no longer generates any.
+    /// The server redirects this straight on to the upstream IdP named by <see cref="Provider"/>,
+    /// with its own PKCE verifier and HMAC-signed state for that leg. Besides <c>provider</c> it
+    /// reads the app's binding of the browser leg (V42C-16): <c>app_state</c>, echoed back as
+    /// <c>state</c> in the callback fragment, and <c>code_challenge</c> with
+    /// <c>code_challenge_method=S256</c>, which the exchange then holds to the verifier.
+    /// <see cref="VaultAuthService.LoginAsync"/> sends both. <c>client_id</c>,
+    /// <c>redirect_uri</c> and <c>scope</c> are not read.
     /// </remarks>
     public string AuthorizePath { get; set; } = "/auth/oauth2/authorize";
 
@@ -185,4 +204,39 @@ public class VaultBlazorOptions
     public string ProfilePath { get; set; } = "/user/profile";
 
     internal string EffectiveAuthority => Authority.TrimEnd('/');
+
+    /// <summary>
+    /// Whether <paramref name="value"/> is an absolute HTTPS URI, or HTTP on a loopback host,
+    /// with no user information.
+    /// </summary>
+    internal static bool IsSecureEndpoint(string? value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri)
+        && string.IsNullOrEmpty(uri.UserInfo)
+        && (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback));
+
+    /// <summary>
+    /// Whether the access token may go to <paramref name="requestUri"/>: its origin is the
+    /// Authority's or one of <see cref="ApiOrigins"/>. A relative or missing URI is refused.
+    /// </summary>
+    internal bool MaySendTokenTo(Uri? requestUri)
+    {
+        if (requestUri is null || !requestUri.IsAbsoluteUri)
+            return false;
+        if (IsSameOrigin(requestUri, EffectiveAuthority))
+            return true;
+        foreach (var origin in ApiOrigins ?? [])
+        {
+            if (IsSameOrigin(requestUri, origin))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsSameOrigin(Uri request, string? configured) =>
+        IsSecureEndpoint(configured)
+        && Uri.TryCreate(configured, UriKind.Absolute, out var origin)
+        && string.Equals(request.Scheme, origin.Scheme, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(request.IdnHost, origin.IdnHost, StringComparison.OrdinalIgnoreCase)
+        && request.Port == origin.Port;
 }

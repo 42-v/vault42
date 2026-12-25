@@ -70,7 +70,7 @@ func TestNamedBlobAuditNeverCarriesPlaintextName(t *testing.T) {
 	}
 
 	for _, op := range ops {
-		req := httptest.NewRequest(op.method, "/user/blobs/named/"+namedBlobRefName, strings.NewReader(op.body))
+		req := newJSONRequest(op.method, "/user/blobs/named/"+namedBlobRefName, strings.NewReader(op.body))
 		req.SetPathValue("name", namedBlobRefName)
 		req = setAuthContext(req, "user-123")
 		rec := httptest.NewRecorder()
@@ -123,7 +123,7 @@ func TestUploadNamedRejectsCharsetViolation(t *testing.T) {
 			}
 			h := newTestBlobHandler(repo)
 
-			req := httptest.NewRequest(http.MethodPut, "/user/blobs/named/x", strings.NewReader(strings.Repeat("x", 128)))
+			req := newJSONRequest(http.MethodPut, "/user/blobs/named/x", strings.NewReader(strings.Repeat("x", 128)))
 			req.SetPathValue("name", tt.refName)
 			req = setAuthContext(req, "user-123")
 			rec := httptest.NewRecorder()

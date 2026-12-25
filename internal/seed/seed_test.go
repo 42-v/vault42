@@ -54,6 +54,10 @@ func (m *mockUserRepo) ReplacePendingPassword(context.Context, string, string) (
 	return true, nil
 }
 
+func (m *mockUserRepo) SupersedePendingRegistration(context.Context, string, string, string) (bool, error) {
+	return false, nil
+}
+
 func (m *mockUserRepo) VerifyEmailForPassword(context.Context, string, string) (bool, error) {
 	return true, nil
 }
@@ -100,6 +104,7 @@ func (m *mockClientRepo) GetByID(context.Context, string) (*model.Client, error)
 func (m *mockClientRepo) List(context.Context) ([]*model.Client, error)          { return nil, nil }
 func (m *mockClientRepo) Update(context.Context, *model.Client) error            { return nil }
 func (m *mockClientRepo) Deactivate(context.Context, string) error               { return nil }
+func (m *mockClientRepo) RotateSecret(context.Context, string, string) error     { return nil }
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -469,9 +474,10 @@ func (m *errorClientRepo) GetByName(context.Context, string) (*model.Client, err
 
 func (m *errorClientRepo) GetByID(context.Context, string) (*model.Client, error) { return nil, nil }
 
-func (m *errorClientRepo) List(context.Context) ([]*model.Client, error) { return nil, nil }
-func (m *errorClientRepo) Update(context.Context, *model.Client) error   { return nil }
-func (m *errorClientRepo) Deactivate(context.Context, string) error      { return nil }
+func (m *errorClientRepo) List(context.Context) ([]*model.Client, error)      { return nil, nil }
+func (m *errorClientRepo) Update(context.Context, *model.Client) error        { return nil }
+func (m *errorClientRepo) Deactivate(context.Context, string) error           { return nil }
+func (m *errorClientRepo) RotateSecret(context.Context, string, string) error { return nil }
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -543,11 +549,23 @@ func (m *mockAdminUserRepo) GetByID(context.Context, string) (*model.AdminUser, 
 func (m *mockAdminUserRepo) List(context.Context) ([]*model.AdminUser, error) { return nil, nil }
 func (m *mockAdminUserRepo) Count(context.Context) (int, error)               { return 0, nil }
 func (m *mockAdminUserRepo) Update(context.Context, *model.AdminUser) error   { return nil }
+func (m *mockAdminUserRepo) SetPendingTOTPSecret(context.Context, string, string) error {
+	return nil
+}
+
+func (m *mockAdminUserRepo) EnrollTOTP(context.Context, string, string) error { return nil }
+
+func (m *mockAdminUserRepo) UpdatePassword(context.Context, string, string, string) error {
+	return nil
+}
+
 func (m *mockAdminUserRepo) IncrementFailedLogin(context.Context, string) (int, error) {
 	return 0, nil
 }
 
 func (m *mockAdminUserRepo) ResetFailedLogin(context.Context, string) error { return nil }
+
+func (m *mockAdminUserRepo) RefundLoginAttempt(context.Context, string) error { return nil }
 
 func (m *mockAdminUserRepo) LockUntil(context.Context, string, time.Time) error { return nil }
 
@@ -631,7 +649,7 @@ func TestRunAdmins_Table(t *testing.T) {
 			if tt.setup != nil {
 				tt.setup(a)
 			}
-			err := RunAdmins(context.Background(), tt.sf, a, "")
+			err := RunAdmins(context.Background(), tt.sf, a, &mocks.MockAdminConfigRepo{}, "")
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Errorf("err %v want %q", err, tt.wantErr)

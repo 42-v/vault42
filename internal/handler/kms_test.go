@@ -45,7 +45,7 @@ func withKMSClaims(req *http.Request, scopes []string) *http.Request {
 
 func kmsPost(t *testing.T, kid, ciphertextB64 string) *http.Request {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/kms/unwrap",
+	req := newJSONRequest(http.MethodPost, "/kms/unwrap",
 		jsonBody(t, KMSUnwrapRequest{Kid: kid, Ciphertext: ciphertextB64}))
 	req.RemoteAddr = "127.0.0.1:9999"
 	return req
@@ -106,7 +106,7 @@ func TestKMSUnwrap_UniformFailure(t *testing.T) {
 		"wrong_kid":  kmsPost(t, "unknown-kid", base64.StdEncoding.EncodeToString(goodEnv)),
 		"wrong_kek":  kmsPost(t, "life42-root-kek", base64.StdEncoding.EncodeToString(wrongKEKEnv)),
 		"empty_kid":  kmsPost(t, "", base64.StdEncoding.EncodeToString(goodEnv)),
-		"bad_json":   httptest.NewRequest(http.MethodPost, "/kms/unwrap", jsonBody(t, map[string]int{"kid": 1})),
+		"bad_json":   newJSONRequest(http.MethodPost, "/kms/unwrap", jsonBody(t, map[string]int{"kid": 1})),
 	}
 
 	var wantCode int

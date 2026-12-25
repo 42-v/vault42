@@ -30,7 +30,21 @@ const testOAuthCSRFToken = "test-csrf-token-fixed"
 func signedOAuthState(provider, nonce, expiry string, hmacSecret []byte) string {
 	csrfHash := vaultcrypto.SHA256Hex(testOAuthCSRFToken)
 	payload := fmt.Sprintf("%s.%s.%s.%s", provider, nonce, expiry, csrfHash)
+	if testOAuthBinding != (oauthClientBinding{}) {
+		payload += "." + testOAuthBinding.AppState + "." + testOAuthBinding.CodeChallenge
+	}
 	return payload + "." + vaultcrypto.HMACSign([]byte(payload), hmacSecret)
+}
+
+// testOAuthBinding is the app binding signedOAuthState signs into the state.
+// Zero (the default) mints the four-part state of a flow without one, which is
+// also the shape minted before V42C-16. Set it with withTestOAuthBinding.
+var testOAuthBinding oauthClientBinding
+
+func withTestOAuthBinding(t *testing.T, b oauthClientBinding) {
+	t.Helper()
+	testOAuthBinding = b
+	t.Cleanup(func() { testOAuthBinding = oauthClientBinding{} })
 }
 
 // testOAuthCookie returns the browser-binding cookie matching signedOAuthState.
@@ -893,7 +907,7 @@ func TestOAuth_Exchange_Valid(t *testing.T) {
 	h := newTestOAuthHandler(t, nil, withCache(mockCache))
 
 	body := strings.NewReader(`{"code":"abc123"}`)
-	req := httptest.NewRequest(http.MethodPost, "/auth/oauth2/exchange", body)
+	req := newJSONRequest(http.MethodPost, "/auth/oauth2/exchange", body)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
@@ -923,7 +937,7 @@ func TestOAuth_Exchange_InvalidCode(t *testing.T) {
 	h := newTestOAuthHandler(t, nil, withCache(mockCache))
 
 	body := strings.NewReader(`{"code":"bad-code"}`)
-	req := httptest.NewRequest(http.MethodPost, "/auth/oauth2/exchange", body)
+	req := newJSONRequest(http.MethodPost, "/auth/oauth2/exchange", body)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 
@@ -944,7 +958,7 @@ func TestOAuth_Exchange_MissingCode(t *testing.T) {
 	h := newTestOAuthHandler(t, nil)
 
 	body := strings.NewReader(`{}`)
-	req := httptest.NewRequest(http.MethodPost, "/auth/oauth2/exchange", body)
+	req := newJSONRequest(http.MethodPost, "/auth/oauth2/exchange", body)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 

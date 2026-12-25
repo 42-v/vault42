@@ -49,7 +49,7 @@ func TestBackupCodeVerify_LockedAccountIsRefusedBeforeAnyCodeIsChecked(t *testin
 
 	h := NewBackupCodeHandler(repo, []byte("hmac-key"), backupCodeAuthService(t, users), false)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-codes/verify",
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-codes/verify",
 		jsonBody(t, map[string]string{"code": "0123456789abcdef"}))
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
@@ -90,7 +90,7 @@ func TestBackupCodeVerify_WrongCodeIsRefusedAndConsumesNothing(t *testing.T) {
 
 	h := NewBackupCodeHandler(repo, []byte("hmac-key"), backupCodeAuthService(t, users), false)
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/backup-codes/verify",
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/backup-codes/verify",
 		jsonBody(t, map[string]string{"code": "0123456789abcdef"}))
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()

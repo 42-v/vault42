@@ -25,7 +25,7 @@ func TestUpdateProfile_UserNotFound(t *testing.T) {
 	}
 	h := NewUserHandler(users, &mocks.MockDeviceRepo{}, &mocks.MockRefreshTokenRepo{}, nil)
 
-	req := httptest.NewRequest(http.MethodPut, "/user/profile", jsonBody(t, map[string]string{"display_name": "Alice"}))
+	req := newJSONRequest(http.MethodPut, "/user/profile", jsonBody(t, map[string]string{"display_name": "Alice"}))
 	req = setAuthContext(req, "ghost-user")
 	rec := httptest.NewRecorder()
 
@@ -44,7 +44,7 @@ func TestUpdateProfile_InvalidJSON(t *testing.T) {
 	}
 	h := NewUserHandler(users, &mocks.MockDeviceRepo{}, &mocks.MockRefreshTokenRepo{}, nil)
 
-	req := httptest.NewRequest(http.MethodPut, "/user/profile", strings.NewReader("{not json"))
+	req := newJSONRequest(http.MethodPut, "/user/profile", strings.NewReader("{not json"))
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
 
@@ -66,7 +66,7 @@ func TestUpdateProfile_UpdateError(t *testing.T) {
 	}
 	h := NewUserHandler(users, &mocks.MockDeviceRepo{}, &mocks.MockRefreshTokenRepo{}, nil)
 
-	req := httptest.NewRequest(http.MethodPut, "/user/profile", jsonBody(t, map[string]string{"display_name": "Alice"}))
+	req := newJSONRequest(http.MethodPut, "/user/profile", jsonBody(t, map[string]string{"display_name": "Alice"}))
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
 
@@ -93,7 +93,7 @@ func TestUpdateProfile_Success(t *testing.T) {
 	h := NewUserHandler(users, &mocks.MockDeviceRepo{}, &mocks.MockRefreshTokenRepo{}, nil)
 
 	body := jsonBody(t, map[string]string{"display_name": "Alice", "locale": locale, "avatar_url": avatar})
-	req := httptest.NewRequest(http.MethodPut, "/user/profile", body)
+	req := newJSONRequest(http.MethodPut, "/user/profile", body)
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
 
@@ -355,7 +355,7 @@ func TestIdentityPut_ServiceRejectsProfile(t *testing.T) {
 	h := newTestIdentityHandler(repo)
 
 	body := jsonBody(t, map[string]string{"username": "this-username-violates-service-rules"})
-	req := httptest.NewRequest(http.MethodPut, "/user/identity", body)
+	req := newJSONRequest(http.MethodPut, "/user/identity", body)
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
 

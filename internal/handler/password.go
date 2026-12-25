@@ -200,7 +200,11 @@ func refusedByAccountState(u *model.User) bool {
 // ResetRequest handles POST /auth/password/reset.
 func (h *PasswordHandler) ResetRequest(w http.ResponseWriter, r *http.Request) {
 	var input PasswordResetRequestInput
-	if err := decodeJSON(r, &input); err != nil || input.Email == "" {
+	decodeErr := decodeJSON(r, &input)
+	if refusedMediaType(w, decodeErr) {
+		return
+	}
+	if decodeErr != nil || input.Email == "" {
 		WriteError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
@@ -307,16 +311,30 @@ const resetRequestWindow = 5 * time.Minute
 
 func resetWindowKey(userID string) string { return "pwreset_sent:" + userID }
 
-// ResetConfirm handles POST /auth/password/reset/confirm.
-func (h *PasswordHandler) ResetConfirm(w http.ResponseWriter, r *http.Request) {
+// readResetConfirm decodes and checks the body of a reset confirmation, and
+// answers the refusal itself: 415 for a body not labeled JSON, 400 for one
+// that is incomplete or whose password is too short.
+func (h *PasswordHandler) readResetConfirm(w http.ResponseWriter, r *http.Request) (PasswordResetConfirmInput, bool) {
 	var input PasswordResetConfirmInput
-	if err := decodeJSON(r, &input); err != nil || input.Token == "" || input.Password == "" {
-		WriteError(w, http.StatusBadRequest, "invalid_request")
-		return
+	decodeErr := decodeJSON(r, &input)
+	if refusedMediaType(w, decodeErr) {
+		return input, false
 	}
-
+	if decodeErr != nil || input.Token == "" || input.Password == "" {
+		WriteError(w, http.StatusBadRequest, "invalid_request")
+		return input, false
+	}
 	if utf8.RuneCountInString(input.Password) < h.minLength {
 		WriteError(w, http.StatusBadRequest, "password_too_short")
+		return input, false
+	}
+	return input, true
+}
+
+// ResetConfirm handles POST /auth/password/reset/confirm.
+func (h *PasswordHandler) ResetConfirm(w http.ResponseWriter, r *http.Request) {
+	input, ok := h.readResetConfirm(w, r)
+	if !ok {
 		return
 	}
 
@@ -536,6 +554,9 @@ func (h *PasswordHandler) ChangePassword(w http.ResponseWriter, r *http.Request)
 		NewPassword string `json:"new_password"`
 	}
 	if err := decodeJSON(r, &input); err != nil {
+		if refusedMediaType(w, err) {
+			return
+		}
 		WriteError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}

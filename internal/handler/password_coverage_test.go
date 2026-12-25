@@ -34,7 +34,7 @@ func TestResetRequest_RejectsBodyWithoutAnAddress(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTestPasswordHandler(t, &mocks.MockUserRepo{}, &mocks.MockPasswordHistoryRepo{})
 
-			req := httptest.NewRequest(http.MethodPost, "/auth/password/reset", strings.NewReader(tc.body))
+			req := newJSONRequest(http.MethodPost, "/auth/password/reset", strings.NewReader(tc.body))
 			rec := httptest.NewRecorder()
 
 			h.ResetRequest(rec, req)
@@ -71,7 +71,7 @@ func TestResetConfirm_RejectsIncompleteBody(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTestPasswordHandler(t, &mocks.MockUserRepo{}, &mocks.MockPasswordHistoryRepo{})
 
-			req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", strings.NewReader(tc.body))
+			req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", strings.NewReader(tc.body))
 			rec := httptest.NewRecorder()
 
 			h.ResetConfirm(rec, req)
@@ -113,7 +113,7 @@ func TestResetConfirm_ExpiredToken(t *testing.T) {
 		"token":    "expired-token-xyz",
 		"password": "aNewStrongPassword!123",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", body)
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", body)
 	rec := httptest.NewRecorder()
 
 	h.ResetConfirm(rec, req)
@@ -167,7 +167,7 @@ func TestResetConfirm_UserNotFound(t *testing.T) {
 		"token":    token,
 		"password": "aNewStrongPassword!123",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", body)
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", body)
 	rec := httptest.NewRecorder()
 
 	h.ResetConfirm(rec, req)
@@ -233,7 +233,7 @@ func TestResetConfirm_PasswordHistoryReject(t *testing.T) {
 		"token":    token,
 		"password": password, // reusing old password
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", body)
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", body)
 	req.RemoteAddr = "127.0.0.1:9999"
 	rec := httptest.NewRecorder()
 
@@ -297,7 +297,7 @@ func TestResetConfirm_UpdatePasswordError(t *testing.T) {
 		"token":    token,
 		"password": "aNewStrongPassword!123",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/auth/password/reset/confirm", body)
+	req := newJSONRequest(http.MethodPost, "/auth/password/reset/confirm", body)
 	rec := httptest.NewRecorder()
 
 	h.ResetConfirm(rec, req)
@@ -314,7 +314,7 @@ func TestResetConfirm_UpdatePasswordError(t *testing.T) {
 func TestChangePassword_InvalidJSON(t *testing.T) {
 	h := newTestPasswordHandler(t, &mocks.MockUserRepo{}, &mocks.MockPasswordHistoryRepo{})
 
-	req := httptest.NewRequest(http.MethodPost, "/user/password", strings.NewReader("not json"))
+	req := newJSONRequest(http.MethodPost, "/user/password", strings.NewReader("not json"))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -338,7 +338,7 @@ func TestChangePassword_UserNotFound(t *testing.T) {
 		"current_password": "oldPassword12345678",
 		"new_password":     "newPassword12345678",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/user/password", body)
+	req := newJSONRequest(http.MethodPost, "/user/password", body)
 	req = setAuthContext(req, "nonexistent-user")
 	rec := httptest.NewRecorder()
 
@@ -368,7 +368,7 @@ func TestChangePassword_UserRepoError(t *testing.T) {
 		"current_password": "oldPassword12345678",
 		"new_password":     "newPassword12345678",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/user/password", body)
+	req := newJSONRequest(http.MethodPost, "/user/password", body)
 	req = setAuthContext(req, "user-err")
 	rec := httptest.NewRecorder()
 
@@ -409,7 +409,7 @@ func TestChangePassword_PasswordHistoryReject(t *testing.T) {
 		"current_password": currentPassword,
 		"new_password":     newPassword,
 	})
-	req := httptest.NewRequest(http.MethodPost, "/user/password", body)
+	req := newJSONRequest(http.MethodPost, "/user/password", body)
 	req = setAuthContext(req, "user-hist")
 	rec := httptest.NewRecorder()
 
@@ -449,7 +449,7 @@ func TestChangePassword_UpdatePasswordError(t *testing.T) {
 		"current_password": currentPassword,
 		"new_password":     "brandNewPassword!xyz!",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/user/password", body)
+	req := newJSONRequest(http.MethodPost, "/user/password", body)
 	req = setAuthContext(req, "user-upd-err")
 	rec := httptest.NewRecorder()
 

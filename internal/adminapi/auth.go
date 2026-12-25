@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/42-v/vault42/internal/audit"
@@ -108,18 +109,34 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		_, _ = vaultcrypto.VerifyPassword(req.Password, vaultcrypto.DummyHash, h.pepper)
 		_ = h.auditLog.Log(ctx, audit.AdminLoginFailure, "", "", clientIP, r.UserAgent(), "", "", map[string]interface{}{
 			"reason":   "user_not_found",
-			"username": req.Username,
+			"username": auditClamp(req.Username),
 		})
 		httputil.WriteError(w, http.StatusUnauthorized, "invalid_credentials")
 		return
 	}
 
-	// Check account lockout
+	// Check account lockout. The dummy hash runs here as well: refused before
+	// Argon2, a locked account answered in microseconds where an unknown
+	// username takes a full hash, and five wrong passwords put any existing
+	// username in that state, so the gap told a caller which usernames exist.
 	if admin.LockedUntil != nil && time.Now().Before(*admin.LockedUntil) {
+		_, _ = vaultcrypto.VerifyPassword(req.Password, vaultcrypto.DummyHash, h.pepper)
 		_ = h.auditLog.Log(ctx, audit.AdminLoginFailure, admin.ID, "", clientIP, r.UserAgent(), "", "", map[string]interface{}{
 			"reason": "account_locked",
 		})
 		httputil.WriteError(w, http.StatusUnauthorized, "invalid_credentials")
+		return
+	}
+
+	// Reserve the attempt before Argon2 runs (V42C-20). The lockout check above
+	// reads a row fetched before the hash, so a burst of parallel logins all
+	// passed it and each got a full password check: up to twice the budget
+	// before any of them had written a failure. The counter is now charged
+	// first, in one UPDATE ... RETURNING, and an attempt whose reservation is
+	// past the budget is refused without checking anything. A right credential
+	// is refunded below; a wrong one keeps its charge.
+	reserved, ok := h.reserveLoginAttempt(ctx, w, admin, req.Password, clientIP, r.UserAgent())
+	if !ok {
 		return
 	}
 
@@ -133,55 +150,24 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	// (internal/handler/auth.go and account.go); the admin plane did not.
 	valid, err := vaultcrypto.VerifyPassword(req.Password, admin.PasswordHash, h.pepper)
 	if errors.Is(err, vaultcrypto.ErrArgon2Overloaded) {
+		h.refundAttempt(ctx, admin)
 		httputil.WriteError(w, http.StatusServiceUnavailable, "server_busy")
 		return
 	}
 	if err != nil || !valid {
-		h.handleFailedLogin(ctx, admin, clientIP, r.UserAgent())
+		h.handleFailedLogin(ctx, admin, reserved, clientIP, r.UserAgent())
 		httputil.WriteError(w, http.StatusUnauthorized, "invalid_credentials")
 		return
 	}
 
 	// Verify TOTP if configured — always require code, never reveal password-correctness
-	if admin.TOTPVerified && admin.TOTPSecretEnc != "" {
-		if req.TOTPCode == "" {
-			// Return same error as invalid password — never reveal "password OK but TOTP missing"
-			h.handleFailedLogin(ctx, admin, clientIP, r.UserAgent())
-			httputil.WriteError(w, http.StatusUnauthorized, "invalid_credentials")
-			return
-		}
-
-		secret, err := decryptTOTPSecret(admin.TOTPSecretEnc, h.masterKey, admin.ID)
-		if err != nil {
-			log.Printf("admin-gateway: failed to decrypt TOTP secret for %s: %v", admin.Username, err)
-			httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
-			return
-		}
-
-		counter, err := vaultcrypto.ValidateTOTPCode(secret, req.TOTPCode, time.Now())
-		if err != nil || counter < 0 {
-			h.handleFailedLogin(ctx, admin, clientIP, r.UserAgent())
-			httputil.WriteError(w, http.StatusUnauthorized, "invalid_credentials")
-			return
-		}
-
-		// TOTP replay prevention: reject codes that have already been used
-		if counter <= admin.LastTOTPCounter {
-			h.handleFailedLogin(ctx, admin, clientIP, r.UserAgent())
-			httputil.WriteError(w, http.StatusUnauthorized, "invalid_credentials")
-			return
-		}
-
-		// Record the accepted counter to prevent replay. The check above read a
-		// snapshot; this write is the one that decides, because only one of two
-		// concurrent requests presenting the same code can advance it. Any error
-		// refuses, since an unrecorded code is a replayable one.
-		if err := h.admins.UpdateLastTOTPCounter(ctx, admin.ID, counter); err != nil {
-			h.handleFailedLogin(ctx, admin, clientIP, r.UserAgent())
-			httputil.WriteError(w, http.StatusUnauthorized, "invalid_credentials")
-			return
-		}
+	if !h.loginSecondFactorHolds(ctx, w, admin, req.TOTPCode, reserved, clientIP, r.UserAgent()) {
+		return
 	}
+
+	// Both factors held: the reservation is given back. UpdateLastLogin below
+	// clears the counter as well, once the session exists.
+	h.refundAttempt(ctx, admin)
 
 	// Create session
 	tokenBytes, err := vaultcrypto.RandomBytes(64)
@@ -329,16 +315,24 @@ func (h *AuthHandler) TOTPSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	admin.TOTPSecretEnc = encSecret
-	admin.TOTPVerified = false
-	if err := h.admins.Update(r.Context(), admin); err != nil {
+	// Only while the account is still unenrolled, decided by the statement: the
+	// check above read the row SessionAuth loaded, and an enrolment that
+	// committed since then must not be undone (see SetPendingTOTPSecret).
+	if err := h.admins.SetPendingTOTPSecret(r.Context(), admin.ID, encSecret); err != nil {
+		if errors.Is(err, repository.ErrTOTPAlreadyVerified) {
+			httputil.WriteError(w, http.StatusConflict, "totp_already_configured")
+			return
+		}
 		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
+	admin.TOTPSecretEnc = encSecret
 
 	// Build otpauth URI
+	// The label is escaped: a username created before names were validated
+	// (V42C-20) may still carry characters that would rewrite the URI.
 	otpauthURI := fmt.Sprintf("otpauth://totp/Vault%%20Admin:%s?secret=%s&issuer=Vault%%20Admin&algorithm=SHA1&digits=6&period=30",
-		admin.Username, secret)
+		url.PathEscape(admin.Username), secret)
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{
 		"secret":      secret,
@@ -394,11 +388,19 @@ func (h *AuthHandler) TOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	admin.TOTPVerified = true
-	if err := h.admins.Update(r.Context(), admin); err != nil {
+	// Only for the secret this code was checked against, and only while the
+	// account is still unenrolled, decided by the statement for the reason
+	// TOTPSetup gives: this row was read before the body, and the caller
+	// chooses when the body arrives.
+	if err := h.admins.EnrollTOTP(r.Context(), admin.ID, admin.TOTPSecretEnc); err != nil {
+		if errors.Is(err, repository.ErrTOTPAlreadyVerified) {
+			httputil.WriteError(w, http.StatusConflict, "totp_already_verified")
+			return
+		}
 		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
+	admin.TOTPVerified = true
 
 	// Every other session of this account predates the second factor: it was
 	// opened with the password alone. SessionAuth reads totp_verified off the
@@ -534,7 +536,8 @@ func EnsureFirstAdmin(
 	}
 
 	log.Printf("FIRST BOOT: super_admin %q created; its password was written to %s and is not in this log. "+
-		"Rotate it after the first login, at which point TOTP enrolment is also required.", admin.Username, dest)
+		"Log in, enroll TOTP (required before anything else), then change it with POST /admin/admins/me/password "+
+		"or the dashboard's Change password form.", admin.Username, dest)
 
 	// Written after the admin exists, so a failure here leaves a usable admin and
 	// a loud error rather than a marker for a bootstrap that did not happen. The
@@ -546,37 +549,312 @@ func EnsureFirstAdmin(
 	return nil
 }
 
-func (h *AuthHandler) handleFailedLogin(ctx context.Context, admin *model.AdminUser, ip, ua string) {
-	newCount, err := h.admins.IncrementFailedLogin(ctx, admin.ID)
-	if err != nil {
-		// On error, fall back to in-memory count (best-effort lockout). The
-		// repository starts a new count once a lock has expired (see
-		// AdminUserRepo.IncrementFailedLogin); the fallback has to agree, or a
-		// broken counter write would bring the permanent re-lock back.
-		newCount = admin.FailedLoginCount + 1
-		if admin.LockedUntil != nil && !time.Now().Before(*admin.LockedUntil) {
-			newCount = 1
-		}
-	}
-	if newCount >= h.maxFailed {
-		lockUntil := time.Now().Add(h.lockoutDur)
-		_ = h.admins.LockUntil(ctx, admin.ID, lockUntil)
-		_ = h.auditLog.Log(ctx, audit.AdminLockout, admin.ID, "", ip, ua, "", "", map[string]interface{}{
-			"username":     admin.Username,
-			"failed_count": newCount,
-			"locked_until": lockUntil.Format(time.RFC3339),
-		})
+// minAdminPasswordLen is the admin-plane password floor, in bytes. CreateAdmin
+// and ChangePassword share it, so a change cannot set what creation refuses.
+const minAdminPasswordLen = 20
+
+// passwordChangeRequest is the body of POST /admin/admins/me/password.
+type passwordChangeRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+	TOTPCode        string `json:"totp_code"`
+}
+
+// ChangePassword handles POST /admin/admins/me/password (V42C-7).
+//
+// The admin plane had no way to change an admin's password, while the
+// first-boot log line and docs/admin-gateway.md told the operator to rotate the
+// bootstrap one. A session alone is not enough to do it: the current password
+// and a current, unused TOTP code are both required, so a stolen session token
+// cannot turn itself into a credential. A wrong password or code counts against
+// the account's lockout budget like a failed login, and a locked account cannot
+// change its password until the lock runs out.
+//
+// Refusals answer 403, not 401: the session is valid, and the dashboard treats
+// 401 as "session ended" and drops the token.
+//
+// On success every other session of the account is revoked (the caller's own
+// stays), and an admin_password_change row is written.
+func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
+	admin := GetAdmin(r.Context())
+	session := GetSession(r.Context())
+	if admin == nil || session == nil {
+		httputil.WriteError(w, http.StatusUnauthorized, "unauthorized")
+		return
 	}
 
+	var req passwordChangeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if req.CurrentPassword == "" || req.NewPassword == "" || req.TOTPCode == "" {
+		httputil.WriteError(w, http.StatusBadRequest, "missing_fields")
+		return
+	}
+	if len(req.NewPassword) < minAdminPasswordLen {
+		httputil.WriteError(w, http.StatusBadRequest, "password_too_short")
+		return
+	}
+	if req.NewPassword == req.CurrentPassword {
+		httputil.WriteError(w, http.StatusBadRequest, "password_unchanged")
+		return
+	}
+
+	ctx := r.Context()
+	ip, ua := r.RemoteAddr, r.UserAgent()
+
+	if admin.LockedUntil != nil && time.Now().Before(*admin.LockedUntil) {
+		h.refusePasswordChange(ctx, w, admin, ip, ua, "account_locked", 0)
+		return
+	}
+
+	// Reserved before Argon2, as Login does (V42C-20).
+	reserved, err := h.admins.IncrementFailedLogin(ctx, admin.ID)
+	if err != nil {
+		log.Printf("admin-gateway: password change for %s not checked: the attempt counter could not be written: %v", admin.Username, err)
+		httputil.WriteError(w, http.StatusServiceUnavailable, "server_busy")
+		return
+	}
+	if reserved > h.maxFailed {
+		_, _ = vaultcrypto.VerifyPassword(req.CurrentPassword, vaultcrypto.DummyHash, h.pepper)
+		h.refusePasswordChange(ctx, w, admin, ip, ua, "attempt_budget_spent", reserved)
+		return
+	}
+
+	valid, err := vaultcrypto.VerifyPassword(req.CurrentPassword, admin.PasswordHash, h.pepper)
+	if errors.Is(err, vaultcrypto.ErrArgon2Overloaded) {
+		h.refundAttempt(ctx, admin)
+		httputil.WriteError(w, http.StatusServiceUnavailable, "server_busy")
+		return
+	}
+	if err != nil || !valid {
+		h.refusePasswordChange(ctx, w, admin, ip, ua, "wrong_password", reserved)
+		return
+	}
+
+	accepted, err := h.spendCurrentTOTP(ctx, admin, req.TOTPCode)
+	if err != nil {
+		log.Printf("admin-gateway: password change for %s: TOTP secret unreadable: %v", admin.Username, err)
+		h.refundAttempt(ctx, admin)
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	if !accepted {
+		h.refusePasswordChange(ctx, w, admin, ip, ua, "wrong_totp", reserved)
+		return
+	}
+	h.refundAttempt(ctx, admin)
+
+	// HashPassword's one error is a full Argon2 semaphore (ErrArgon2Overloaded,
+	// internal/crypto/argon2.go:294-295): the salt read cannot fail.
+	newHash, err := vaultcrypto.HashPassword(req.NewPassword, h.pepper)
+	if err != nil {
+		httputil.WriteError(w, http.StatusServiceUnavailable, "server_busy")
+		return
+	}
+
+	// Conditional on the hash the current password was checked against: a
+	// second change that verified the same old password finds it gone.
+	if err := h.admins.UpdatePassword(ctx, admin.ID, admin.PasswordHash, newHash); err != nil {
+		if errors.Is(err, repository.ErrAdminPasswordStale) {
+			h.refusePasswordChange(ctx, w, admin, ip, ua, "password_changed_concurrently", 0)
+			return
+		}
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+
+	// Whoever else held a session of this account held it on the old
+	// password. A login that verified the old hash and has not created its
+	// session yet is caught by loginSessionStands, which re-reads the hash.
+	//
+	// The change has committed by now, so a sweep that fails is tried once
+	// more and then reported rather than answered with a 500: the caller must
+	// learn that the password did change, and that the other sessions still
+	// stand (POST /admin/admins/{id}/sessions/revoke ends them).
+	revoked := h.revokeOtherSessions(ctx, admin.ID, session) == nil
+	if !revoked {
+		if err := h.revokeOtherSessions(ctx, admin.ID, session); err != nil {
+			log.Printf("admin-gateway: password changed for %s but its other sessions could not be revoked: %v", admin.Username, err)
+		} else {
+			revoked = true
+		}
+	}
+
+	if err := h.auditLog.Log(audit.Required(ctx), audit.AdminPasswordChange, admin.ID, "", ip, ua, "", "", map[string]interface{}{
+		"outcome":                "changed",
+		"username":               admin.Username,
+		"other_sessions_revoked": revoked,
+	}); err != nil {
+		// The change has committed and cannot be taken back here; the
+		// admin_request row RecordMutation wrote before the handler ran still
+		// records the attempt.
+		log.Printf("admin-gateway: password changed for %s but the audit row was not written: %v", admin.Username, err)
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "password_changed", "other_sessions_revoked": revoked})
+}
+
+// refusePasswordChange writes the refused admin_password_change row and
+// answers 403 invalid_credentials. reserved is the attempt this refusal keeps
+// charged (0 for a refusal that checked no credential); at the budget it locks
+// the account, as a failed login does.
+func (h *AuthHandler) refusePasswordChange(ctx context.Context, w http.ResponseWriter, admin *model.AdminUser, ip, ua, reason string, reserved int) {
+	if reserved > 0 {
+		h.lockWhenSpent(ctx, admin, reserved, ip, ua)
+	}
+	_ = h.auditLog.Log(ctx, audit.AdminPasswordChange, admin.ID, "", ip, ua, "", "", map[string]interface{}{
+		"outcome":  "refused",
+		"reason":   reason,
+		"username": admin.Username,
+	})
+	httputil.WriteError(w, http.StatusForbidden, "invalid_credentials")
+}
+
+// spendCurrentTOTP reports whether code is a current code of the admin's
+// enrolled authenticator that has not been used, and records it as used. The
+// error is a secret that cannot be decrypted; a wrong, replayed or raced code
+// is (false, nil).
+func (h *AuthHandler) spendCurrentTOTP(ctx context.Context, admin *model.AdminUser, code string) (bool, error) {
+	if !admin.TOTPVerified || admin.TOTPSecretEnc == "" {
+		return false, nil
+	}
+	secret, err := decryptTOTPSecret(admin.TOTPSecretEnc, h.masterKey, admin.ID)
+	if err != nil {
+		return false, err
+	}
+	// A code that does not validate, or a counter another request has
+	// already advanced past, is a refusal and not an error.
+	counter, verr := vaultcrypto.ValidateTOTPCode(secret, code, time.Now())
+	if fresh := verr == nil && counter >= 0 && counter > admin.LastTOTPCounter; !fresh {
+		return false, nil
+	}
+	return h.admins.UpdateLastTOTPCounter(ctx, admin.ID, counter) == nil, nil
+}
+
+// loginSecondFactorHolds is Login's TOTP step for an enrolled account; an
+// unenrolled one passes. It answers the refusal itself: a missing, wrong,
+// replayed or raced code is charged as a failed login (reserved) and is the
+// same 401 as a wrong password, and an unreadable secret is a 500 with the
+// reservation refunded.
+func (h *AuthHandler) loginSecondFactorHolds(ctx context.Context, w http.ResponseWriter, admin *model.AdminUser, code string, reserved int, ip, ua string) bool {
+	if !admin.TOTPVerified || admin.TOTPSecretEnc == "" {
+		return true
+	}
+	if code == "" {
+		// Return same error as invalid password — never reveal "password OK but TOTP missing"
+		h.handleFailedLogin(ctx, admin, reserved, ip, ua)
+		httputil.WriteError(w, http.StatusUnauthorized, "invalid_credentials")
+		return false
+	}
+
+	secret, err := decryptTOTPSecret(admin.TOTPSecretEnc, h.masterKey, admin.ID)
+	if err != nil {
+		log.Printf("admin-gateway: failed to decrypt TOTP secret for %s: %v", admin.Username, err)
+		h.refundAttempt(ctx, admin)
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+		return false
+	}
+
+	counter, err := vaultcrypto.ValidateTOTPCode(secret, code, time.Now())
+	if err != nil || counter < 0 {
+		h.handleFailedLogin(ctx, admin, reserved, ip, ua)
+		httputil.WriteError(w, http.StatusUnauthorized, "invalid_credentials")
+		return false
+	}
+
+	// TOTP replay prevention: reject codes that have already been used
+	if counter <= admin.LastTOTPCounter {
+		h.handleFailedLogin(ctx, admin, reserved, ip, ua)
+		httputil.WriteError(w, http.StatusUnauthorized, "invalid_credentials")
+		return false
+	}
+
+	// Record the accepted counter to prevent replay. The check above read a
+	// snapshot; this write is the one that decides, because only one of two
+	// concurrent requests presenting the same code can advance it. Any error
+	// refuses, since an unrecorded code is a replayable one.
+	if err := h.admins.UpdateLastTOTPCounter(ctx, admin.ID, counter); err != nil {
+		h.handleFailedLogin(ctx, admin, reserved, ip, ua)
+		httputil.WriteError(w, http.StatusUnauthorized, "invalid_credentials")
+		return false
+	}
+
+	return true
+}
+
+// reserveLoginAttempt charges one attempt to the account before its password
+// is checked, and answers the refusal itself when the attempt may not run: 503
+// when the counter cannot be written (no reservation, no check, so a broken
+// counter cannot buy unlimited guesses), and 401 when the reservation is past
+// the budget. The over-budget refusal runs the dummy hash so it takes as long
+// as a check, and locks the account in case the attempt that reached the
+// budget did not get to.
+func (h *AuthHandler) reserveLoginAttempt(ctx context.Context, w http.ResponseWriter, admin *model.AdminUser, presented, ip, ua string) (int, bool) {
+	reserved, err := h.admins.IncrementFailedLogin(ctx, admin.ID)
+	if err != nil {
+		log.Printf("admin-gateway: login for %s not checked: the attempt counter could not be written: %v", admin.Username, err)
+		httputil.WriteError(w, http.StatusServiceUnavailable, "server_busy")
+		return 0, false
+	}
+	if reserved > h.maxFailed {
+		_, _ = vaultcrypto.VerifyPassword(presented, vaultcrypto.DummyHash, h.pepper)
+		h.lockWhenSpent(ctx, admin, reserved, ip, ua)
+		_ = h.auditLog.Log(ctx, audit.AdminLoginFailure, admin.ID, "", ip, ua, "", "", map[string]interface{}{
+			"username": admin.Username,
+			"reason":   "attempt_budget_spent",
+		})
+		httputil.WriteError(w, http.StatusUnauthorized, "invalid_credentials")
+		return reserved, false
+	}
+	return reserved, true
+}
+
+// refundAttempt gives back the attempt reserved for a credential that was
+// right or was never checked. A failed refund leaves one attempt charged,
+// which errs toward the lock.
+func (h *AuthHandler) refundAttempt(ctx context.Context, admin *model.AdminUser) {
+	if err := h.admins.RefundLoginAttempt(ctx, admin.ID); err != nil {
+		log.Printf("admin-gateway: could not refund a login attempt for %s: %v", admin.Username, err)
+	}
+}
+
+// handleFailedLogin records a wrong credential whose attempt was reserved as
+// the reserved-th, and locks the account when that spends the budget.
+func (h *AuthHandler) handleFailedLogin(ctx context.Context, admin *model.AdminUser, reserved int, ip, ua string) {
+	h.lockWhenSpent(ctx, admin, reserved, ip, ua)
 	_ = h.auditLog.Log(ctx, audit.AdminLoginFailure, admin.ID, "", ip, ua, "", "", map[string]interface{}{
 		"username": admin.Username,
 		"reason":   "wrong_password",
 	})
 }
 
+// lockWhenSpent locks the account once reserved reaches the budget. The
+// admin_lockout row is written by the attempt that reached it exactly.
+func (h *AuthHandler) lockWhenSpent(ctx context.Context, admin *model.AdminUser, reserved int, ip, ua string) {
+	if reserved < h.maxFailed {
+		return
+	}
+	lockUntil := time.Now().Add(h.lockoutDur)
+	_ = h.admins.LockUntil(ctx, admin.ID, lockUntil)
+	if reserved == h.maxFailed {
+		_ = h.auditLog.Log(ctx, audit.AdminLockout, admin.ID, "", ip, ua, "", "", map[string]interface{}{
+			"username":     admin.Username,
+			"failed_count": reserved,
+			"locked_until": lockUntil.Format(time.RFC3339),
+		})
+	}
+}
+
 // revokeOtherSessions revokes every live session of adminID except keep.
 func (h *AuthHandler) revokeOtherSessions(ctx context.Context, adminID string, keep *model.AdminSession) error {
-	live, err := h.sessions.ListByAdmin(ctx, adminID)
+	return revokeAdminSessionsExcept(ctx, h.sessions, adminID, keep)
+}
+
+// revokeAdminSessionsExcept revokes every live session of adminID except keep.
+func revokeAdminSessionsExcept(ctx context.Context, sessions repository.AdminSessionRepository, adminID string, keep *model.AdminSession) error {
+	live, err := sessions.ListByAdmin(ctx, adminID)
 	if err != nil {
 		return err
 	}
@@ -584,24 +862,23 @@ func (h *AuthHandler) revokeOtherSessions(ctx context.Context, adminID string, k
 		if keep != nil && s.ID == keep.ID {
 			continue
 		}
-		if err := h.sessions.Revoke(ctx, s.ID); err != nil {
+		if err := sessions.Revoke(ctx, s.ID); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// loginSessionStands is Login's R5-PLAT-6 check on the session it has just
-// created. An admin whose row already showed a second factor passed it, and the
-// session stands. Otherwise the account is re-read, and when it is now
-// TOTP-enrolled, or cannot be read, the session is revoked, the refusal is
+// loginSessionStands is Login's check on the session it has just created,
+// against the account as it is now rather than as it was read before Argon2.
+// The session is withdrawn when the account was password-only and has since
+// enrolled TOTP (R5-PLAT-6), when its password hash is no longer the one this
+// login verified (V42C-7: a password change's sweep of other sessions may
+// already have run), or when the account cannot be read. The refusal is
 // written and the answer is false.
 func (h *AuthHandler) loginSessionStands(ctx context.Context, w http.ResponseWriter, admin *model.AdminUser, sessionID string) bool {
-	if admin.TOTPVerified {
-		return true
-	}
 	fresh, err := h.admins.GetByID(ctx, admin.ID)
-	if err != nil || fresh == nil || fresh.TOTPVerified {
+	if err != nil || fresh == nil || (!admin.TOTPVerified && fresh.TOTPVerified) || fresh.PasswordHash != admin.PasswordHash {
 		if revokeErr := h.sessions.Revoke(context.WithoutCancel(ctx), sessionID); revokeErr != nil {
 			log.Printf("admin-gateway: could not withdraw a password-only session raced by TOTP enrolment: %v", revokeErr)
 		}

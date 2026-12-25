@@ -134,6 +134,9 @@ func (h *MintHandler) Mint(w http.ResponseWriter, r *http.Request) {
 	var req MintRequestBody
 	if err := decodeJSON(r, &req); err != nil {
 		h.audit(r, claims.ClientID, "", "invalid_request")
+		if refusedMediaType(w, err) {
+			return
+		}
 		WriteError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}

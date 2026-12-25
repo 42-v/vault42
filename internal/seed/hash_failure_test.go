@@ -102,7 +102,7 @@ func TestSeedRunAdmins_HashFailureCreatesNothing(t *testing.T) {
 	admins := newMockAdminUserRepo()
 	sf := &File{Admins: []AdminSeed{{Username: "root", Password: "correctP@ssw0rd!", Role: "super_admin"}}}
 
-	err := RunAdmins(context.Background(), sf, admins, "")
+	err := RunAdmins(context.Background(), sf, admins, &mocks.MockAdminConfigRepo{}, "")
 	if err == nil {
 		t.Fatal("admin seeding reported success though the password was never hashed")
 	}

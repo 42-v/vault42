@@ -37,7 +37,7 @@ func setAuthContextWithJTI(req *http.Request, subject, jti string) *http.Request
 func TestConfirmPassword_MissingPassword(t *testing.T) {
 	h, _ := newTestAuthHandler(t, &mocks.MockUserRepo{})
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/confirm", strings.NewReader(`{}`))
+	req := newJSONRequest(http.MethodPost, "/auth/confirm", strings.NewReader(`{}`))
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -62,7 +62,7 @@ func TestConfirmPassword_UserNotFound(t *testing.T) {
 	h, _ := newTestAuthHandler(t, users)
 
 	body := jsonBody(t, map[string]string{"password": "whatever12345678"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/confirm", body)
+	req := newJSONRequest(http.MethodPost, "/auth/confirm", body)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -90,7 +90,7 @@ func TestConfirmPassword_LockedOut(t *testing.T) {
 	}
 
 	body := jsonBody(t, map[string]string{"password": "correctP@ssw0rd!"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/confirm", body)
+	req := newJSONRequest(http.MethodPost, "/auth/confirm", body)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -123,7 +123,7 @@ func TestConfirmPassword_WrongPassword(t *testing.T) {
 	}
 
 	body := jsonBody(t, map[string]string{"password": "wrongPassword999"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/confirm", body)
+	req := newJSONRequest(http.MethodPost, "/auth/confirm", body)
 	req = setAuthContext(req, "user-123")
 	rec := httptest.NewRecorder()
 
@@ -161,7 +161,7 @@ func TestConfirmPassword_Success(t *testing.T) {
 	}
 
 	body := jsonBody(t, map[string]string{"password": password})
-	req := httptest.NewRequest(http.MethodPost, "/auth/confirm", body)
+	req := newJSONRequest(http.MethodPost, "/auth/confirm", body)
 	req = setAuthContextWithJTI(req, "user-123", "jti-abc")
 	rec := httptest.NewRecorder()
 
@@ -197,7 +197,7 @@ func TestConfirmPassword_CacheSetError(t *testing.T) {
 	}
 
 	body := jsonBody(t, map[string]string{"password": password})
-	req := httptest.NewRequest(http.MethodPost, "/auth/confirm", body)
+	req := newJSONRequest(http.MethodPost, "/auth/confirm", body)
 	req = setAuthContextWithJTI(req, "user-123", "jti-abc")
 	rec := httptest.NewRecorder()
 
@@ -458,7 +458,8 @@ func TestOAuth_Callback_RefreshTokenStoreError(t *testing.T) {
 func TestEmailOTPVerify_Success(t *testing.T) {
 	hmacSecret := []byte("test-hmac-secret-for-email-otp!!")
 	code := "123456"
-	sig := vaultcrypto.HMACSign([]byte(code), hmacSecret)
+	// The stored value covers the cache key as well as the code.
+	sig := vaultcrypto.HMACSign([]byte("email_otp:user-1:chal-1\x00"+code), hmacSecret)
 
 	mockCache := &mocks.MockCache{
 		GetAndDeleteFn: func(ctx context.Context, key string) (string, error) {
@@ -484,7 +485,7 @@ func TestEmailOTPVerify_Success(t *testing.T) {
 	h := NewEmailOTPHandler(authSvc, &mocks.MockUserRepo{}, false)
 
 	body := jsonBody(t, map[string]string{"code": code})
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/email-otp/verify", body)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/email-otp/verify", body)
 	req = setAuthContextWithJTI(req, "user-1", "chal-1")
 	rec := httptest.NewRecorder()
 
@@ -520,7 +521,7 @@ func TestEmailOTPVerify_WrongCodeRejected(t *testing.T) {
 	h := NewEmailOTPHandler(authSvc, &mocks.MockUserRepo{}, false)
 
 	body := jsonBody(t, map[string]string{"code": "999999"})
-	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/email-otp/verify", body)
+	req := newJSONRequest(http.MethodPost, "/auth/2fa/email-otp/verify", body)
 	req = setAuthContext(req, "user-1")
 	rec := httptest.NewRecorder()
 

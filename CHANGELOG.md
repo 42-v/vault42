@@ -1,8 +1,172 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 (2026-12-25)
+
+The fixes from the security review of 1.3.0, two additions, and the queued
+dependency updates. Three migrations (053 to 055). Four changes can need work
+from an operator or a client: JSON bodies must be labeled, Vault42.Blazor sends
+the token only to listed origins, `SIGNING_KEY_FILE` may hold nothing but the
+key, and a revoked admin has to leave the seed file before the upgrade. See
+`docs/UPGRADING.md`.
+
+### Added
+
+* **A revocation feed for relying parties** (`GET /revocations`, off by default behind
+  `VAULT_REVOCATION_FEED`). A service that verifies tokens against the JWKS had no way to learn of a
+  ban or a sign-out before the token expired. The feed lists the accounts whose tokens stopped
+  counting within the last token lifetime, for service clients holding the new scope
+  `revocations:read`; `docs/relying-parties.md` section 3 has a client. Migration 055.
+
+* **An admin's sessions can be ended without deleting the account** (V42C-3):
+  `POST /admin/admins/{id}/sessions/revoke` (`admins:revoke`) and a Sign Out button on the Admins
+  page. On the caller's own account the session in use stays.
 
 ### Fixed -- security
+
+* **A blob upload could be replayed as a signing key (V42C-1).** Blobs and
+  signing keys are sealed under one master key, so whoever could write
+  `auth.signing_keys` as an application role could insert a row whose
+  ciphertext was a blob they had uploaded, and JWKS published the key in it.
+  `Refresh` now loads a row only when its kid is the one derived from its public
+  key, and the PEM loader refuses bytes around the block. An active row that
+  fails stops the refresh; a retired one is skipped and logged. **Breaking for a
+  `SIGNING_KEY_FILE` with text around the key:** it stops the start.
+
+* **Cache entries that grant something were not all sealed (V42C-2, V42C-21).**
+  A writer on the cache backend could plant an `oauth_link:` record and attach
+  their own provider identity to any account, or keep a banned user's token
+  working through `acctstate:` and `clientactive:`. All three families are
+  sealed under the server's HMAC secret like the reset and verification links.
+  Links and entries written before the upgrade read as absent.
+
+* **A mailed login code verified for another account (V42C-5).** The stored
+  value covered the code alone, so a cache writer could copy their own entry
+  over the victim's. It now covers the account and the challenge. A code mailed
+  in the five minutes before an upgrade has to be sent again.
+
+* **Smaller admin-plane findings.** The dashboard's "Revoke All" said admin
+  sessions and signed out every user; it says so now (V42C-3). A rejected
+  gateway request stored up to 1 MiB of caller-chosen path per audit row, without
+  a limit; it is cut to 256 bytes and capped at 60 rows a minute per source
+  (V42C-4). A revoked admin named in `VAULT_SEED_FILE` came back at the next
+  restart with the seed password (V42C-6); its marker rows are written by the
+  admin plane only (migration 054). The login refuses cross-site posts
+  (V42C-8). A TOTP setup or verify in flight could undo or replace the owner's
+  enrollment (V42C-9). `cannot_revoke_self` did not recognize the caller's own id
+  in upper case, so the last `super_admin` could delete their account; the check
+  now compares the UUIDs, and a revoke whose target cannot be read answers `500`
+  and deletes nothing. A locked account answered without the Argon2 work, which
+  told it apart from an unknown one (V42C-10). Rotating a client secret could
+  undo a revoke that landed during it; it answers `409 client_not_active`
+  (V42C-11).
+
+* **`POST /client/token` refused a DPoP proof sent with HTTP Basic (V42C-13).**
+  The client secret was read as an access token and the proof was asked for its
+  hash. A standard proof now binds the token with either client authentication.
+
+* **Vault42.Blazor sent the bearer token to any host (V42C-14, V42C-15).** The
+  handler attaches it only to the Authority's origin and to those listed in the
+  new `ApiOrigins` option, and `AddVaultAuth` refuses an authority that is not
+  https (http on a loopback host stays allowed). **Breaking for an app that
+  calls another API through the handler:** list its origin.
+
+* **No admin could change their own password (V42C-7).** The first-boot log
+  line and `docs/admin-gateway.md` told the operator to rotate the bootstrap
+  `super_admin` password, and nothing on the admin plane could. `POST
+  /admin/admins/me/password` (session, TOTP enrolled) and a form on the
+  dashboard now change the caller's own password on the current password plus
+  a current, unused TOTP code, with the 20-character floor `POST /admin/admins`
+  uses. A wrong password or code is `403 invalid_credentials` and counts
+  against the lockout budget; a locked account is refused. The change revokes
+  every other session of the account, and a login that verified the old
+  password but had not created its session yet is withdrawn. A sweep that
+  fails after the change has committed is retried once and then reported as
+  `200` with `other_sessions_revoked: false` rather than a 500. Audited as
+  `admin_password_change`.
+
+* **Small admin-plane gaps (V42C-20, part).** Admin usernames are now
+  validated on creation (letters, digits, `._@-`, starting with a letter or
+  digit, at most 64 bytes; `400 invalid_username`), and TOTP setup escapes the
+  name in the `otpauth://` label, so a newline no longer reaches the process
+  log and `?`/`#` no longer rewrite the URI. `RejectProxyHeaders` refuses every
+  `X-Forwarded-*` header, as the docs said it did, and a proxy header present
+  with an empty value. Logout is allowed before TOTP enrolment. Every dashboard
+  page except login and TOTP setup renders the sidebar with Logout (it was
+  keyed on a server-side admin the page shells never have), and the TOTP setup
+  page has a Logout button.
+
+* **Admin lockout raced (V42C-20).** The lockout check read the admin row
+  before Argon2, so a burst of parallel logins all passed it and each got a
+  full password check, past the `ADMIN_GW_MAX_FAILED_LOGINS` budget. Each
+  attempt is now reserved on the counter before the check (one `UPDATE ...
+  RETURNING`), an attempt past the budget is refused without one, and a right
+  credential or an unchecked one (Argon2 busy) is refunded. A counter that
+  cannot be written refuses the attempt with `503 server_busy` instead of
+  falling back to an in-memory count. The password change reserves the same
+  way.
+
+* **Admin-plane gaps, the rest of V42C-20.** `POST /admin/users/import` checks
+  each record's roles the way `PUT /admin/users/{id}/roles` does: catalog names
+  only, at most 32 per record, duplicates collapsed (admin-tier names are still
+  stripped). A record that breaks this is not imported and reports
+  `unknown_role` or `too_many_roles`; a batch carrying roles with no catalog
+  wired is `503 roles_catalog_unavailable`. The batch cap stays 1000 records.
+  `GET /admin/audit` cuts the erasing admin's id in `account_erased` rows
+  (`deleted_by: "admin:<id>"`) to `"admin"` for a caller without
+  `admins:manage`, so the viewer tier no longer reads super_admin ids out of
+  the trail; super_admin still sees it. `vault add-client`, `vault
+  revoke-all-sessions` and `vault rotate-admin-token` now write the audit row
+  the gateway writes for the same action (`admin_client_create`,
+  `admin_session_revoke`, `admin_action`), with `actor: "cli"`, and exit
+  non-zero when it cannot be written.
+
+* **The app had no way to bind its own OAuth leg (V42C-16).** The server ran
+  state and PKCE against the provider, but the leg from its callback back to
+  the app carried neither, so an app could not tell a callback it started from
+  one planted by a link (login CSRF), and a code read from the fragment was
+  exchangeable by anyone on the same fingerprint. `GET /auth/oauth2/authorize`
+  now takes an optional `app_state` (base64url, at most 128 characters), signed
+  into the server state and echoed as `state` in every callback fragment, and
+  an optional `code_challenge` with `code_challenge_method=S256` (`plain` is
+  refused), stored with the exchange code; `POST /auth/oauth2/exchange` then
+  requires the matching `code_verifier` and answers `400 invalid_code_verifier`
+  otherwise, with the code spent; a verifier sent for a flow started without a
+  challenge is refused the same way (RFC 9700 4.8.2), and every refusal writes
+  an `oauth2_exchange_refused` audit row. Both are optional: a client that
+  sends neither gets the flow it had. The Blazor SDK, `@vault42/vue` and the
+  bundled web app send and check both, so a planted callback is refused there.
+
+* **An app role could tombstone any signing-key kid (V42C-12).** 026's two
+  `SECURITY DEFINER` tombstone trigger functions kept `EXECUTE` for `PUBLIC`,
+  so `vault_app` or `vault_admin` could attach the record function to a
+  temporary table of its own and write a permanent tombstone for any kid.
+  Migration 053 revokes it; the triggers on `auth.signing_keys` still fire.
+
+* **JSON routes read a body with no Content-Type (V42C-18, V42C-8).** Only
+  the three HTML form encodings were refused, so a request that omitted the
+  header was decoded and the routes relied on SameSite and the `__Host-`
+  prefix for it. Every user-plane route that reads a JSON body (through the
+  shared decoder, and the two WebAuthn finish routes) and the admin login now
+  require `Content-Type: application/json`, parameters such as `charset`
+  allowed, and answer `415 unsupported_media_type` otherwise. **Breaking for a
+  client that posts JSON without the header** (for example `curl -d` without
+  `-H`): the SPA, `@vault42/vue`, Vault42.Blazor and the admin dashboard
+  already send it. `POST /client/token` (form), the blob uploads and the
+  service-document PUT are not JSON routes and are unchanged.
+
+* **A stranger's unverified signup locked the owner out of federated sign-in
+  (V42C-19).** Anyone can register an address they do not own, and the owner's
+  first sign-in through a provider that verified it was answered 409
+  `email_already_registered`. A never-verified signup that has never signed in
+  now yields: the row is taken over in place in one conditional statement
+  (password removed, address verified, the earlier registrant's password
+  history and verification link gone), the identity is linked, and a
+  `registration` audit row records it. Only a provider trusted to offer a link
+  takes a row over: a first-party one, or a generic OIDC provider restricted
+  with `VAULT_OIDC_<NAME>_ALLOWED_EMAIL_DOMAINS`; an unrestricted generic
+  provider, which can assert any address, still gets the 409. A verified
+  account still gets the owner's link confirmation, and any other unverified
+  row still gets the 409.
 
 * **A verification link stored an unkeyed hash of the password hash.** 1.3.0
   bound each signup verification link to the password it was minted for by
@@ -22,6 +186,21 @@
   the setting and the rule in fixed text ("not set", "too short",
   "not 32 bytes"), and these errors end in the startup `log.Fatalf`.
 
+* **The admin dashboard could not be used with a mouse.** Its confirmation
+  dialog was hidden by a `style` attribute, which the gateway's own CSP makes a
+  browser drop, so an invisible layer covered every page and took the clicks. The
+  templates use stylesheet classes now.
+
+* **A wrong admin password was reported as "Session expired".** The dashboard
+  read every 401 as an ended session, the one from the login itself included.
+
+* **The web app's home page showed "Unverified" after a reload.** It asked for the
+  profile and the second-factor state before the session was restored and did not
+  ask again. It waits for the session now, and shows no badge without a profile.
+
+* **"Revoke All" left the sessions page looking signed in.** It ends the session in
+  use too, so the web app now signs out and goes to the login page.
+
 ### Changed
 
 * **The startup configuration line is an allow-list.** `cmd/vault` logs
@@ -30,6 +209,21 @@
   `password_min_length=` field reports the minimum against its profile floor
   (`15 (the floor)`, `above 15`), not as the configured number.
   `Config.String()` still redacts for its other callers.
+
+### Dependencies
+
+* **vite 8.4.2.** The nightly security scan had failed since 2026-12-17 on
+  CVE-2026-140097 (critical) in vite 8.3.5, the build tool of the web app and
+  the Vue SDK. vite is not in the image or in the published package. The same
+  job scans the Helm chart again: it had skipped it since the chart began to
+  require `trustedProxies`.
+* The Go module, npm, GitHub Actions and base image updates that were queued.
+  The npm versions are the newest that were at least 12 days old.
+* Not taken: StyleCop.Analyzers 1.3.180, whose new rules the code base does not
+  meet, and Microsoft.Bcl.Cryptography and Microsoft.Extensions.Http 11.0.1. The
+  .NET packages target net10.0, and requiring 11.x would move every .NET 10 app
+  that uses them off the framework's own assemblies. They come with a net11.0
+  target.
 
 ## 1.3.0 (2026-12-12)
 

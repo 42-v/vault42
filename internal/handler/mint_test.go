@@ -111,7 +111,7 @@ func withServiceClaims(req *http.Request, clientID string, scopes []string) *htt
 
 func mintRequest(t *testing.T, body MintRequestBody) *http.Request {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/mint", jsonBody(t, body))
+	req := newJSONRequest(http.MethodPost, "/mint", jsonBody(t, body))
 	req.RemoteAddr = "127.0.0.1:9999"
 	return req
 }
@@ -193,7 +193,7 @@ func TestMintHandler_AMintedTokenCarriesNoClientIDClaim(t *testing.T) {
 // the wrong service for the whole incident.
 func TestMintHandler_TheRequestBodyCannotChooseTheMintedByClaim(t *testing.T) {
 	h := newMintTestHandler(t, nil)
-	req := httptest.NewRequest(http.MethodPost, "/mint",
+	req := newJSONRequest(http.MethodPost, "/mint",
 		strings.NewReader(`{"subject":"user-1","minted_by":"another-tenants-client"}`))
 	req.RemoteAddr = "127.0.0.1:9999"
 	req = withServiceClaims(req, mintHandlerClient, []string{MintScope})
@@ -420,7 +420,7 @@ func TestMintHandler_TTLSecondsWithinTheConfiguredCeilingIsStillGrantedExactly(t
 // otherwise be silently issued a token without them.
 func TestMintHandler_RejectsUnknownFields(t *testing.T) {
 	h := newMintTestHandler(t, nil)
-	req := httptest.NewRequest(http.MethodPost, "/mint", strings.NewReader(`{"subject":"user-1","scope":"read"}`))
+	req := newJSONRequest(http.MethodPost, "/mint", strings.NewReader(`{"subject":"user-1","scope":"read"}`))
 	req.RemoteAddr = "127.0.0.1:9999"
 	req = withServiceClaims(req, mintHandlerClient, []string{MintScope})
 
@@ -434,7 +434,7 @@ func TestMintHandler_RejectsUnknownFields(t *testing.T) {
 func TestMintHandler_RejectsOversizeBody(t *testing.T) {
 	h := newMintTestHandler(t, nil)
 	huge := `{"subject":"user-1","roles":["` + strings.Repeat("a", mintMaxBody) + `"]}`
-	req := httptest.NewRequest(http.MethodPost, "/mint", strings.NewReader(huge))
+	req := newJSONRequest(http.MethodPost, "/mint", strings.NewReader(huge))
 	req.RemoteAddr = "127.0.0.1:9999"
 	req = withServiceClaims(req, mintHandlerClient, []string{MintScope})
 

@@ -213,6 +213,7 @@ var chainRouteGuards = map[string][]chainExpectation{
 	"DELETE /service/documents/{subject}/{key}": {{guards: chainMachine, limiter: "svcDocWriteRL", scope: `"svcdoc:write"`}},
 	"GET /service/documents/{subject}":          {{guards: chainMachine, limiter: "svcDocReadRL", scope: `"svcdoc:read"`}},
 	"POST /kms/unwrap":                          {{guards: chainMachine, limiter: "kmsUnwrapRL", scope: `"kms:unwrap"`}},
+	"GET /revocations":                          {{guards: chainMachine, limiter: "revocationsRL", scope: "handler.RevocationsScope"}},
 	"POST /mint":                                {{guards: chainMachine, limiter: "mintRL", scope: "handler.MintScope"}},
 }
 
@@ -628,6 +629,7 @@ var chainLimiterBudgets = map[string]struct{ limit, window string }{
 	"dataExportRL":    {"5", "time.Minute"},
 	"kmsUnwrapRL":     {"30", "time.Minute"},
 	"mintRL":          {"60", "time.Minute"},
+	"revocationsRL":   {"60", "time.Minute"},
 }
 
 // chainLimiterWeights pins the IP-intel weight on the credential-guessing
@@ -860,12 +862,15 @@ func TestTheAdminRouterPinsTheMaxBodyCap(t *testing.T) {
 // /admin/admins and mints a new super-admin.
 //
 // An empty value means the route is authenticated by session only, with no
-// permission gate; those four are deliberate and named rather than absent.
+// permission gate; those five are deliberate and named rather than absent. The
+// password change acts on the caller's own account only and asks for the
+// current password and a TOTP code itself.
 var chainAdminRoutePerms = map[string]string{ // #nosec G101 -- route to RBAC permission names, no credentials
 	"POST /admin/auth/logout":           "",
 	"GET /admin/status":                 "",
 	"POST /admin/admins/me/totp/setup":  "",
 	"POST /admin/admins/me/totp/verify": "",
+	"POST /admin/admins/me/password":    "",
 
 	"GET /admin/keys":                               "rbac.KeysList",
 	"POST /admin/keys/rotate":                       "rbac.KeysRotate",
@@ -909,6 +914,7 @@ var chainAdminRoutePerms = map[string]string{ // #nosec G101 -- route to RBAC pe
 	"GET /admin/admins":                             "rbac.AdminsManage",
 	"POST /admin/admins":                            "rbac.AdminsCreate",
 	"POST /admin/admins/{id}/revoke":                "rbac.AdminsRevoke",
+	"POST /admin/admins/{id}/sessions/revoke":       "rbac.AdminsRevoke",
 	"POST /admin/admins/{id}/unlock":                "rbac.AdminsCreate",
 }
 
@@ -1014,7 +1020,7 @@ func TestTheAdminLoginRouteKeepsItsRateLimiter(t *testing.T) {
 	src := commentFreeSource(t, filepath.Join(root, chainAdminSource))
 	for _, want := range []string{
 		"loginRL := NewLoginRateLimit(10, time.Minute)",
-		`mux.HandleFunc("POST /admin/auth/login", loginRL.Wrap(auth.Login))`,
+		`mux.HandleFunc("POST /admin/auth/login", SameOriginJSON(loginRL.Wrap(auth.Login)))`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("%s no longer contains %q. Admin login is an Argon2id verification reachable "+

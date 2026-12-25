@@ -364,7 +364,7 @@ func TestASVSAuth_V6_2_2_UserCanChangePassword(t *testing.T) {
 	)
 
 	body := `{"current_password":"` + currentPassword + `","new_password":"` + newPassword + `"}`
-	req := httptest.NewRequest(http.MethodPost, "/user/password", strings.NewReader(body))
+	req := newJSONRequest(http.MethodPost, "/user/password", strings.NewReader(body))
 	claims := &vaultcrypto.VaultClaims{RegisteredClaims: vjwt.RegisteredClaims{Subject: userID}}
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ClaimsKey, claims))
 	rec := httptest.NewRecorder()
@@ -398,7 +398,7 @@ func TestASVSAuth_V6_2_2_UserCanChangePassword(t *testing.T) {
 	// Negative control: the same handler rejects a change when the current
 	// password is wrong, proving the success above went through verification.
 	badBody := `{"current_password":"totally-wrong-current","new_password":"another-fresh-pass-3344"}`
-	badReq := httptest.NewRequest(http.MethodPost, "/user/password", strings.NewReader(badBody))
+	badReq := newJSONRequest(http.MethodPost, "/user/password", strings.NewReader(badBody))
 	badReq = badReq.WithContext(context.WithValue(badReq.Context(), middleware.ClaimsKey, claims))
 	badRec := httptest.NewRecorder()
 	h.ChangePassword(badRec, badReq)

@@ -508,7 +508,7 @@ func (h *Handler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	admin := GetAdmin(r.Context())
-	if err := h.erasure.DeleteAccount(r.Context(), id, "admin:"+admin.ID, "admin_request"); err != nil {
+	if err := h.erasure.DeleteAccount(r.Context(), id, adminActorPrefix+admin.ID, "admin_request"); err != nil {
 		if errors.Is(err, service.ErrUserNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "user_not_found")
 			return
@@ -816,8 +816,18 @@ func (h *Handler) QueryAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The admin's id also reaches user-plane rows: an erasure started from
+	// DELETE /admin/users/{id} writes account_erased with deleted_by
+	// "admin:<id>" (migration 046), a class nothing above withholds. For a
+	// caller who may not read the roster the id is cut to "admin"; the row,
+	// and the fact that an operator erased the account, stay (V42C-20).
+	mayReadRoster := callerMayReadTheAdminRoster(r)
 	views := make([]auditEntryView, 0, len(entries))
 	for _, e := range entries {
+		metadata := e.Metadata
+		if !mayReadRoster {
+			metadata = withoutAdminActorIDs(metadata)
+		}
 		views = append(views, auditEntryView{
 			ID:        e.ID,
 			Timestamp: e.Timestamp,
@@ -827,7 +837,7 @@ func (h *Handler) QueryAudit(w http.ResponseWriter, r *http.Request) {
 			IP:        e.IP,
 			UserAgent: e.UserAgent,
 			DeviceID:  e.DeviceID,
-			Metadata:  e.Metadata,
+			Metadata:  metadata,
 			RiskScore: e.RiskScore,
 		})
 	}
@@ -838,6 +848,34 @@ func (h *Handler) QueryAudit(w http.ResponseWriter, r *http.Request) {
 		"limit":   limit,
 		"offset":  offset,
 	})
+}
+
+// adminActorPrefix marks a metadata value naming the admin who acted, as
+// DeleteUser passes it to the erasure function: "admin:<admin id>".
+const adminActorPrefix = "admin:"
+
+// withoutAdminActorIDs returns md with every "admin:<id>" string value cut to
+// "admin". md itself is not changed; a map without such a value is returned
+// as is.
+func withoutAdminActorIDs(md map[string]interface{}) map[string]interface{} {
+	var out map[string]interface{}
+	for k, v := range md {
+		str, ok := v.(string)
+		if !ok || !strings.HasPrefix(str, adminActorPrefix) || len(str) == len(adminActorPrefix) {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]interface{}, len(md))
+			for k2, v2 := range md {
+				out[k2] = v2
+			}
+		}
+		out[k] = "admin"
+	}
+	if out == nil {
+		return md
+	}
+	return out
 }
 
 // ========== Client Management ==========
@@ -1049,9 +1087,14 @@ func (h *Handler) RotateClientSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client.SecretHash = secretHash
-	client.UpdatedAt = time.Now()
-	if err := h.clients.Update(r.Context(), client); err != nil {
+	// The hash alone, and only while the client is still active: a revoke that
+	// committed after the read above stands, and the rotation is refused rather
+	// than handing out a secret for a client that is no longer live.
+	if err := h.clients.RotateSecret(r.Context(), id, secretHash); err != nil {
+		if errors.Is(err, repository.ErrClientInactive) {
+			httputil.WriteError(w, http.StatusConflict, "client_not_active")
+			return
+		}
 		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
@@ -1299,6 +1342,12 @@ func (h *Handler) ListAdmins(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// adminUsernameRe is what an admin username may be (V42C-20). Anything went:
+// a newline reached the process log through the boot and failure lines, and
+// '?', '#', '&' or ':' rewrote the otpauth URI TOTP setup builds from the name.
+// Letters, digits and . _ @ -, starting with a letter or digit, 1 to 64 bytes.
+var adminUsernameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$`)
+
 // CreateAdmin handles POST /admin/admins.
 func (h *Handler) CreateAdmin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -1316,13 +1365,18 @@ func (h *Handler) CreateAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !adminUsernameRe.MatchString(req.Username) {
+		httputil.WriteError(w, http.StatusBadRequest, "invalid_username")
+		return
+	}
+
 	if !rbac.IsValidRole(req.Role) {
 		httputil.WriteError(w, http.StatusBadRequest, "invalid_role")
 		return
 	}
 
-	// Password minimum length for admin accounts
-	if len(req.Password) < 20 {
+	// Password minimum length for admin accounts, shared with ChangePassword.
+	if len(req.Password) < minAdminPasswordLen {
 		httputil.WriteError(w, http.StatusBadRequest, "password_too_short")
 		return
 	}
@@ -1422,6 +1476,90 @@ func (h *Handler) UnlockAdmin(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "unlocked", "id": id})
 }
 
+// RevokeAdminSessions handles POST /admin/admins/{id}/sessions/revoke.
+//
+// It signs one admin out everywhere and leaves the account alone: the answer to
+// a stolen admin session or a lost laptop, for which the only lever used to be
+// deleting the account (V42C-3). POST /admin/sessions/revoke-all is the control
+// for users and does not touch admin sessions.
+//
+// On the caller's own id the session making the request survives, so an admin
+// can end their other sessions without losing the one they are working in.
+func (h *Handler) RevokeAdminSessions(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" {
+		httputil.WriteError(w, http.StatusBadRequest, "missing_id")
+		return
+	}
+
+	target, err := h.admins.GetByID(r.Context(), id)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	if target == nil {
+		httputil.WriteError(w, http.StatusNotFound, "admin_not_found")
+		return
+	}
+
+	// From here on the row's own id: the path may spell the same UUID in upper
+	// case, and that one is not equal to the caller's.
+	id = target.ID
+
+	actor := GetAdmin(r.Context())
+	keptCurrent := actor.ID == id
+	if keptCurrent {
+		err = revokeAdminSessionsExcept(r.Context(), h.sessions, id, GetSession(r.Context()))
+	} else {
+		err = h.sessions.RevokeAllForAdmin(r.Context(), id)
+	}
+
+	outcome := "revoked"
+	if err != nil {
+		// Audited as well: a containment action that did not contain is the
+		// row somebody has to see.
+		outcome = "failed"
+		log.Printf("admin-gateway: sessions of admin %s NOT revoked: %v", id, err)
+	}
+	_ = h.auditLog.Log(r.Context(), audit.AdminSessionRevoke, actor.ID, "", r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{
+		"scope":                 "admin",
+		"target":                "admin_sessions",
+		"target_admin_id":       id,
+		"target_admin_username": target.Username,
+		"current_session_kept":  keptCurrent,
+		"outcome":               outcome,
+	})
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"status":               "sessions_revoked",
+		"id":                   id,
+		"current_session_kept": keptCurrent,
+	})
+}
+
+// sameUUID compares two ids the way PostgreSQL does, which takes a UUID in any
+// case, in braces and with the hyphens left out or moved.
+func sameUUID(a, b string) bool {
+	x, okX := parseUUID(a)
+	y, okY := parseUUID(b)
+	if !okX || !okY {
+		return a == b
+	}
+	return x == y
+}
+
+func parseUUID(s string) (id [16]byte, ok bool) {
+	b, err := hex.DecodeString(strings.NewReplacer("-", "", "{", "", "}", "").Replace(s))
+	if err != nil || len(b) != len(id) {
+		return id, false
+	}
+	return [16]byte(b), true
+}
+
 // RevokeAdmin handles POST /admin/admins/{id}/revoke.
 func (h *Handler) RevokeAdmin(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
@@ -1433,18 +1571,41 @@ func (h *Handler) RevokeAdmin(w http.ResponseWriter, r *http.Request) {
 	actor := GetAdmin(r.Context())
 
 	// Prevent self-revocation
-	if actor.ID == id {
+	if sameUUID(actor.ID, id) {
 		httputil.WriteError(w, http.StatusBadRequest, "cannot_revoke_self")
 		return
+	}
+
+	// Audited on the way out. A failed revoke is the event an operator most
+	// needs to see: this route is the only containment lever there is, so a
+	// 500 here means a compromised account is still live and nothing else
+	// can stop it. Returning before the audit call left no trace at all.
+	failed := func(err error) {
+		_ = h.auditLog.Log(r.Context(), audit.AdminAccountRevoke, actor.ID, id, r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{
+			"revoked_admin_id": id,
+			"outcome":          "failed",
+			"error":            err.Error(),
+		})
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
 	}
 
 	// Read the row before deleting it. 042 makes created_by ON DELETE SET NULL,
 	// so revoking a creator nulls that column on every account it opened; this
 	// is where the answer to "who authorized this account" is preserved. A read
-	// failure is not fatal -- containment matters more than provenance -- so the
-	// revoke proceeds with the field absent rather than refusing.
+	// failure stops the revoke: without the row the check on the caller's own
+	// account is not complete. A missing row is left to Revoke, which answers it.
+	target, err := h.admins.GetByID(r.Context(), id)
+	if err != nil {
+		failed(err)
+		return
+	}
 	var revokedCreatedBy string
-	if target, err := h.admins.GetByID(r.Context(), id); err == nil && target != nil {
+	if target != nil {
+		// Again on the row's own id, which is the database's reading of the path.
+		if target.ID == actor.ID {
+			httputil.WriteError(w, http.StatusBadRequest, "cannot_revoke_self")
+			return
+		}
 		revokedCreatedBy = target.CreatedBy
 	}
 
@@ -1456,16 +1617,7 @@ func (h *Handler) RevokeAdmin(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteError(w, http.StatusNotFound, "admin_not_found")
 			return
 		}
-		// Audited on the way out. A failed revoke is the event an operator most
-		// needs to see: this route is the only containment lever there is, so a
-		// 500 here means a compromised account is still live and nothing else
-		// can stop it. Returning before the audit call left no trace at all.
-		_ = h.auditLog.Log(r.Context(), audit.AdminAccountRevoke, actor.ID, id, r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{
-			"revoked_admin_id": id,
-			"outcome":          "failed",
-			"error":            err.Error(),
-		})
-		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+		failed(err)
 		return
 	}
 

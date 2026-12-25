@@ -179,7 +179,7 @@ func TestWebAuthn_RegisterFinish_UserRepoError(t *testing.T) {
 
 		h := newWebAuthnHandler(&webauthn.WebAuthn{}, nil, userRepo, nil)
 
-		req := httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", nil)
+		req := newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", nil)
 		req = setAuthContext(req, "user-err")
 		rec := httptest.NewRecorder()
 
@@ -216,7 +216,7 @@ func TestWebAuthn_RegisterFinish_CacheGetError(t *testing.T) {
 
 		h := newWebAuthnHandler(&webauthn.WebAuthn{}, nil, userRepo, mockCache)
 
-		req := httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", nil)
+		req := newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", nil)
 		req = setAuthContext(req, "user-123")
 		rec := httptest.NewRecorder()
 
@@ -253,7 +253,7 @@ func TestWebAuthn_RegisterFinish_CacheReturnsEmptyString(t *testing.T) {
 
 		h := newWebAuthnHandler(&webauthn.WebAuthn{}, nil, userRepo, mockCache)
 
-		req := httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", nil)
+		req := newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", nil)
 		req = setAuthContext(req, "user-123")
 		rec := httptest.NewRecorder()
 
@@ -370,7 +370,7 @@ func TestWebAuthn_VerifyFinish_UserRepoError(t *testing.T) {
 
 		h := newWebAuthnHandler(&webauthn.WebAuthn{}, nil, userRepo, nil)
 
-		req := httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", nil)
+		req := newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", nil)
 		req = setAuthContext(req, "user-err")
 		rec := httptest.NewRecorder()
 
@@ -401,7 +401,7 @@ func TestWebAuthn_VerifyFinish_CacheGetError(t *testing.T) {
 
 		h := newWebAuthnHandler(&webauthn.WebAuthn{}, nil, userRepo, mockCache)
 
-		req := httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", nil)
+		req := newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", nil)
 		req = setAuthContext(req, "user-123")
 		rec := httptest.NewRecorder()
 
@@ -438,7 +438,7 @@ func TestWebAuthn_VerifyFinish_CacheReturnsEmptyString(t *testing.T) {
 
 		h := newWebAuthnHandler(&webauthn.WebAuthn{}, nil, userRepo, mockCache)
 
-		req := httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", nil)
+		req := newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", nil)
 		req = setAuthContext(req, "user-123")
 		rec := httptest.NewRecorder()
 
@@ -618,7 +618,7 @@ func TestWebAuthn_RegisterFinish_FinishRegistrationFails(t *testing.T) {
 		}
 
 		// Send an empty body (will fail FinishRegistration due to missing attestation)
-		req := httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", nil)
+		req := newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", nil)
 		req = setAuthContext(req, "user-123")
 		rec := httptest.NewRecorder()
 
@@ -702,7 +702,7 @@ func TestWebAuthn_VerifyFinish_FinishLoginFails(t *testing.T) {
 		}
 
 		// Send empty body (will fail FinishLogin)
-		req := httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", nil)
+		req := newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", nil)
 		req = setAuthContext(req, "user-123")
 		rec := httptest.NewRecorder()
 
@@ -846,7 +846,7 @@ func TestWebAuthn_RegisterFinish_TruncatedJSON(t *testing.T) {
 
 		h := newWebAuthnHandler(&webauthn.WebAuthn{}, nil, userRepo, mockCache)
 
-		req := httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", nil)
+		req := newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/register/finish", nil)
 		req = setAuthContext(req, "user-123")
 		rec := httptest.NewRecorder()
 
@@ -883,7 +883,7 @@ func TestWebAuthn_VerifyFinish_TruncatedJSON(t *testing.T) {
 
 		h := newWebAuthnHandler(&webauthn.WebAuthn{}, nil, userRepo, mockCache)
 
-		req := httptest.NewRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", nil)
+		req := newJSONRequest(http.MethodPost, "/auth/2fa/webauthn/verify/finish", nil)
 		req = setAuthContext(req, "user-123")
 		rec := httptest.NewRecorder()
 

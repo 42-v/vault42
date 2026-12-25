@@ -102,6 +102,12 @@
     },
     {
       "rule": "G101",
+      "file": "internal/adminapi/password_change_test.go",
+      "line_text": "pwChangeSecret = \"JBSWY3DPEHPK3PXP\"",
+      "count": 1
+    },
+    {
+      "rule": "G101",
       "file": "internal/adminapi/views_test.go",
       "line_text": "const pwHash = \"$argon2id$v=19$m=47104,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"",
       "count": 1
@@ -157,7 +163,7 @@
     {
       "rule": "G101",
       "file": "internal/handler/argon2_backpressure_test.go",
-      "line_text": "284: call: func(rec *httptest.ResponseRecorder) { 285: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 286: \"token\": \"a-live-reset-token\", \"password\": \"a brand new passphrase\", 287: })) 288: resetHandler.ResetConfirm(rec, req)",
+      "line_text": "284: call: func(rec *httptest.ResponseRecorder) { 285: req := newJSONRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 286: \"token\": \"a-live-reset-token\", \"password\": \"a brand new passphrase\", 287: })) 288: resetHandler.ResetConfirm(rec, req)",
       "count": 1
     },
     {
@@ -210,6 +216,12 @@
     },
     {
       "rule": "G101",
+      "file": "internal/handler/oauth_pending_signup_takeover_test.go",
+      "line_text": "row := &model.User{ID: \"pending-id\", Email: \"owner@example.com\", EmailVerified: false, PasswordHash: \"$argon2id$stranger\"}",
+      "count": 1
+    },
+    {
+      "rule": "G101",
       "file": "internal/handler/oauth_test.go",
       "line_text": "const testOAuthCSRFToken = \"test-csrf-token-fixed\"",
       "count": 1
@@ -217,13 +229,13 @@
     {
       "rule": "G101",
       "file": "internal/handler/password_breach_test.go",
-      "line_text": "127: 128: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 129: \"token\": \"a-live-reset-token\", \"password\": breached, 130: })) 131: rec := httptest.NewRecorder()",
+      "line_text": "127: 128: req := newJSONRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 129: \"token\": \"a-live-reset-token\", \"password\": breached, 130: })) 131: rec := httptest.NewRecorder()",
       "count": 1
     },
     {
       "rule": "G101",
       "file": "internal/handler/password_breach_test.go",
-      "line_text": "205: 206: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 207: \"token\": \"a-live-reset-token\", \"password\": \"a perfectly fine new passphrase\", 208: })) 209: rec := httptest.NewRecorder()",
+      "line_text": "205: 206: req := newJSONRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 207: \"token\": \"a-live-reset-token\", \"password\": \"a perfectly fine new passphrase\", 208: })) 209: rec := httptest.NewRecorder()",
       "count": 1
     },
     {
@@ -235,13 +247,13 @@
     {
       "rule": "G101",
       "file": "internal/handler/password_history_read_test.go",
-      "line_text": "72: 73: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 74: \"token\": \"a-live-reset-token\", \"password\": \"a passphrase whose history was never read\", 75: })) 76: rec := httptest.NewRecorder()",
+      "line_text": "72: 73: req := newJSONRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 74: \"token\": \"a-live-reset-token\", \"password\": \"a passphrase whose history was never read\", 75: })) 76: rec := httptest.NewRecorder()",
       "count": 1
     },
     {
       "rule": "G101",
       "file": "internal/handler/password_reset_token_test.go",
-      "line_text": "196: ) 197: req := httptest.NewRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 198: \"token\": \"a-live-reset-token\", \"password\": \"a passphrase for the looked-up account\", 199: })) 200: rec := httptest.NewRecorder()",
+      "line_text": "196: ) 197: req := newJSONRequest(http.MethodPost, \"/auth/password/reset/confirm\", jsonBody(t, map[string]string{ 198: \"token\": \"a-live-reset-token\", \"password\": \"a passphrase for the looked-up account\", 199: })) 200: rec := httptest.NewRecorder()",
       "count": 1
     },
     {
@@ -326,6 +338,24 @@
       "rule": "G101",
       "file": "internal/repository/postgres/user_blob_errors_test.go",
       "line_text": "user := &model.User{ID: \"u-1\", Email: \"u@example.com\", PasswordHash: \"$argon2id$h\"}",
+      "count": 1
+    },
+    {
+      "rule": "G101",
+      "file": "internal/seed/seed_admin_revoked_test.go",
+      "line_text": "const password = \"seed-file-password-1\"",
+      "count": 1
+    },
+    {
+      "rule": "G101",
+      "file": "internal/seed/seed_admin_revoked_test.go",
+      "line_text": "sf := &File{Admins: []AdminSeed{{Username: \"ops\", Password: \"seed-file-password-1\", Role: \"operator\"}}}",
+      "count": 2
+    },
+    {
+      "rule": "G101",
+      "file": "internal/seed/seed_admin_revoked_test.go",
+      "line_text": "sf.Admins = append(sf.Admins, AdminSeed{Username: \"newcomer\", Password: \"a-third-seed-password\", Role: \"viewer\"})",
       "count": 1
     },
     {
@@ -612,6 +642,12 @@
     },
     {
       "rule": "G115",
+      "file": "internal/keystore/keystore_blob_kid_test.go",
+      "line_text": "j := int(x % uint32(i+1))",
+      "count": 1
+    },
+    {
+      "rule": "G115",
       "file": "internal/keystore/keystore_truncated_refresh_test.go",
       "line_text": "binary.BigEndian.PutUint64(b, uint64((ts.Unix()-keystorePostgresEpochOff)*1_000_000))",
       "count": 1
@@ -797,6 +833,6 @@
       "count": 1
     }
   ],
-  "lines": 129,
-  "total": 143
+  "lines": 135,
+  "total": 150
 }
