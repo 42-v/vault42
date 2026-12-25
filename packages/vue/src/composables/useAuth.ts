@@ -38,10 +38,12 @@ let _client: VaultClient | null = null
  * anonymous.
  */
 async function loadProfile(client: VaultClient): Promise<void> {
+  const epoch = client.credentialEpoch
   try {
-    user.value = await client.getProfile()
+    const profile = await client.getProfile()
+    if (client.credentialEpoch === epoch) user.value = profile
   } catch (e: unknown) {
-    if (client.accessToken) return
+    if (client.accessToken || client.credentialEpoch !== epoch) return
     accessToken.value = null
     user.value = null
     error.value = e as VaultError
@@ -51,12 +53,18 @@ async function loadProfile(client: VaultClient): Promise<void> {
 /**
  * Restores the session on a cold start. Resolves only once every piece of
  * state a route guard reads has settled.
+ *
+ * On a slow network a person can sign in or out before the refresh answers. What it then
+ * says is about the session from before, so it is dropped. A sign-out also takes the init
+ * latch away, and this run must not report itself as the answer to it: it asks again,
+ * unless a sign-in has settled the question.
  */
 async function runInit(client: VaultClient): Promise<void> {
   if (initialized.value) return
   if (initPromise) return initPromise
-  initPromise = (async () => {
+  const restore = async () => {
     loadingCount.value++
+    const epoch = client.credentialEpoch
     // Runs alongside the refresh, but init() must not resolve before it
     // settles: the /register guard reads registrationEnabled the moment
     // init() returns and would otherwise see the default.
@@ -67,20 +75,23 @@ async function runInit(client: VaultClient): Promise<void> {
     try {
       const result = await client.refresh()
       accessToken.value = result.access_token
-      client.accessToken = result.access_token
       await loadProfile(client)
     } catch {
       // No valid refresh token — user is not logged in, this is expected
-      accessToken.value = null
-      client.accessToken = null
-      user.value = null
-    } finally {
-      await capabilities
-      initialized.value = true
-      loadingCount.value--
+      if (client.credentialEpoch === epoch) {
+        accessToken.value = null
+        client.accessToken = null
+        user.value = null
+      }
     }
-  })()
-  return initPromise
+    await capabilities
+    if (initPromise === run || accessToken.value) initialized.value = true
+    else await runInit(client)
+    loadingCount.value--
+  }
+  const run: Promise<void> = restore()
+  initPromise = run
+  return run
 }
 
 /**
@@ -286,11 +297,13 @@ export function useAuth() {
   }
 
   async function refresh(): Promise<void> {
+    const epoch = client.credentialEpoch
     try {
       const result = await client.refresh()
       accessToken.value = result.access_token
-      client.accessToken = result.access_token
     } catch (e: unknown) {
+      // Signed in or out in the meantime: the failure is not about that session.
+      if (client.credentialEpoch !== epoch) return
       accessToken.value = null
       client.accessToken = null
       user.value = null

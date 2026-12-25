@@ -115,6 +115,9 @@ export class VaultClient {
   private options: VaultClientOptions
   private _accessToken: string | null = null
   private _refreshing: Promise<RefreshResult> | null = null
+  private _refreshingFor = 0
+  private _cookieTurn: Promise<unknown> = Promise.resolve()
+  private _credentialEpoch = 0
   private dpop: ReturnType<typeof createDPoPSigner> | null
 
   /**
@@ -147,7 +150,18 @@ export class VaultClient {
   }
 
   set accessToken(token: string | null) {
+    this._credentialEpoch++
     this._accessToken = token
+  }
+
+  /**
+   * Counts the times a credential was put in place or taken away by anything other than
+   * a refresh: a sign-in, a sign-out, a second-factor challenge. Whoever acts on an answer
+   * that took a while compares it with the value from before the call. If it moved, the
+   * answer is about a session that is no longer the current one.
+   */
+  get credentialEpoch(): number {
+    return this._credentialEpoch
   }
 
   // ---- Auth ----
@@ -161,7 +175,7 @@ export class VaultClient {
   }
 
   async login(email: string, password: string, rememberMe?: boolean): Promise<LoginResult> {
-    const result = await this.request<LoginResult>('POST', '/auth/login', {
+    const result = await this.startSession('/auth/login', {
       email,
       password,
       remember_me: rememberMe,
@@ -170,14 +184,41 @@ export class VaultClient {
       throw new VaultAPIError('invalid_response', 200, 'Login response carried no body')
     }
     if (result.access_token) {
-      this._accessToken = result.access_token
+      this.accessToken = result.access_token
     }
     return result
   }
 
+  /**
+   * Sends a request whose answer sets the refresh cookie of a new session. Never replayed
+   * after a 401: that is the verdict on the password or code it carried, and the refresh
+   * before a replay would wait for the turn this request holds.
+   */
+  private startSession(path: string, body: object): Promise<LoginResult> {
+    return this.inCookieTurn(() => this.request<LoginResult>('POST', path, body, false))
+  }
+
+  /**
+   * Runs the calls that change the refresh cookie one after another. The browser keeps the
+   * cookie of whichever answer arrives last, and a refused refresh removes it, so a refresh
+   * overlapping a sign-in could leave the new session without its cookie.
+   */
+  private inCookieTurn<T>(call: () => Promise<T>): Promise<T> {
+    const turn = this._cookieTurn.then(call)
+    this._cookieTurn = turn.catch(() => { /* reported to whoever made the call */ })
+    return turn
+  }
+
+  /**
+   * Trades the refresh cookie for a new access token and arms it. If the credential was
+   * replaced or dropped while the server was answering, the result is not adopted and the
+   * call rejects with `superseded`.
+   */
   async refresh(): Promise<RefreshResult> {
-    // Deduplicate concurrent refresh calls
-    if (this._refreshing) return this._refreshing
+    const epoch = this._credentialEpoch
+    // Deduplicate concurrent refresh calls. One started for an earlier credential is not
+    // this caller's answer.
+    if (this._refreshing && this._refreshingFor === epoch) return this._refreshing
 
     // ...and deduplicate them across tabs, which is the half that matters.
     //
@@ -206,19 +247,16 @@ export class VaultClient {
     // compiles whatever lib the consuming project targets.
     type RefreshLocks = { request: <T>(name: string, fn: () => Promise<T>) => Promise<T> }
     const locks = (globalThis as { navigator?: { locks?: RefreshLocks } }).navigator?.locks
-    if (locks && typeof locks.request === 'function') {
-      this._refreshing = locks
-        .request(VaultClient.refreshLockName, () => this.refreshOnce())
-        .finally(() => {
-          this._refreshing = null
-        })
-      return this._refreshing
-    }
+    const start = () => locks && typeof locks.request === 'function'
+      ? locks.request(VaultClient.refreshLockName, () => this.refreshOnce(epoch))
+      : this.refreshOnce(epoch)
 
-    this._refreshing = this.refreshOnce().finally(() => {
-      this._refreshing = null
+    const current = this.inCookieTurn(start).finally(() => {
+      if (this._refreshing === current) this._refreshing = null
     })
-    return this._refreshing
+    this._refreshing = current
+    this._refreshingFor = epoch
+    return current
   }
 
   /** The origin-scoped lock name serializing refresh across tabs. */
@@ -228,9 +266,11 @@ export class VaultClient {
    * refreshOnce is one refresh round-trip with no deduplication of its own.
    * Both arms of refresh() call it; only the wrapper differs.
    */
-  private refreshOnce(): Promise<RefreshResult> {
+  private async refreshOnce(epoch: number): Promise<RefreshResult> {
+    this.assertCurrent(epoch)
     return this.request<RefreshResult>('POST', '/auth/refresh', undefined, false)
       .then((result) => {
+        this.assertCurrent(epoch)
         // A 200 without a usable token is not a successful refresh. Assigning it
         // would put undefined behind a `string | null` getter and break every
         // downstream `=== null` check, so fail closed instead.
@@ -243,13 +283,19 @@ export class VaultClient {
       })
   }
 
+  private assertCurrent(epoch: number): void {
+    if (this._credentialEpoch !== epoch) {
+      throw new VaultAPIError('superseded', NO_HTTP_STATUS, 'The session changed during the refresh')
+    }
+  }
+
   async logout(): Promise<void> {
     // De-authenticate locally whatever the server answered: the caller is told
     // the session is over, so the bearer must not survive in memory.
     try {
       await this.request<void>('POST', '/auth/logout')
     } finally {
-      this._accessToken = null
+      this.accessToken = null
     }
   }
 
@@ -317,7 +363,7 @@ export class VaultClient {
   }
 
   async verifyTOTP(code: string): Promise<LoginResult> {
-    return this.request<LoginResult>('POST', '/auth/2fa/totp/verify', { code }, false)
+    return this.startSession('/auth/2fa/totp/verify', { code })
   }
 
   async generateBackupCodes(): Promise<string[]> {
@@ -326,11 +372,11 @@ export class VaultClient {
   }
 
   async verifyBackupCode(code: string): Promise<LoginResult> {
-    return this.request<LoginResult>('POST', '/auth/2fa/backup-code/verify', { code }, false)
+    return this.startSession('/auth/2fa/backup-code/verify', { code })
   }
 
   async verifyEmailOTP(code: string): Promise<LoginResult> {
-    return this.request<LoginResult>('POST', '/auth/2fa/email-otp/verify', { code }, false)
+    return this.startSession('/auth/2fa/email-otp/verify', { code })
   }
 
   async resendEmailOTP(): Promise<{ status: string }> {
@@ -400,7 +446,7 @@ export class VaultClient {
   }
 
   async webauthnVerifyFinish(body: object): Promise<LoginResult> {
-    return this.request<LoginResult>('POST', '/auth/2fa/webauthn/verify/finish', body, false)
+    return this.startSession('/auth/2fa/webauthn/verify/finish', body)
   }
 
   async webauthnListCredentials(): Promise<WebAuthnCredential[]> {
@@ -428,8 +474,7 @@ export class VaultClient {
   /** Trades a one-time code for tokens. Send the verifier exactly when the flow had a challenge. */
   async exchangeOAuthCode(code: string, codeVerifier?: string): Promise<LoginResult> {
     const body = codeVerifier ? { code, code_verifier: codeVerifier } : { code }
-    // No replay after a 401: the code is single use, and the first try has spent it.
-    return this.request<LoginResult>('POST', '/auth/oauth2/exchange', body, false)
+    return this.startSession('/auth/oauth2/exchange', body)
   }
 
   // ---- Identity ----
@@ -570,10 +615,11 @@ export class VaultClient {
 
     // Auto-refresh on 401 (only for authenticated endpoints, not login/register)
     if (response.status === 401 && retry && this._accessToken && !(await this.judgesASecret(response))) {
+      const epoch = this._credentialEpoch
       try {
         await this.refresh()
       } catch {
-        this._accessToken = null
+        if (this._credentialEpoch === epoch) this._accessToken = null
         throw new VaultAPIError('session_expired', 401)
       }
       try {
@@ -581,7 +627,7 @@ export class VaultClient {
       } catch (err) {
         // The refresh succeeded and the server still rejected the bearer, so
         // the token is dead: drop it instead of retrying with it forever.
-        if (err instanceof VaultAPIError && err.status === 401) {
+        if (err instanceof VaultAPIError && err.status === 401 && this._credentialEpoch === epoch) {
           this._accessToken = null
         }
         throw err
