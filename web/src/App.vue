@@ -25,6 +25,14 @@ onMounted(() => {
   init()
 })
 
+// Signing out resets the session state to "not restored yet", here and, through
+// useAuth's channel, in every other open tab. Only init() settles it again. No
+// public page calls it, so until a reload the header had no links and a page
+// behind VaultAuthGuard kept its spinner.
+watch(initialized, (ready) => {
+  if (!ready) init()
+})
+
 async function handleLogout() {
   await logout()
   mobileOpen.value = false
