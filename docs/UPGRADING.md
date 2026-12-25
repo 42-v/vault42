@@ -26,6 +26,21 @@ executed, it says so.
 
 ---
 
+## 1.4.0 to 1.4.1
+
+**Chart.** Nothing to do. `spec.selector` is unchanged.
+
+**Secret.** No new keys.
+
+**Schema.** v1.4.0 shipped 54 migrations; this release ships 54, so an upgrade applies 0.
+
+**Behaviour.** No route or configuration key changes. The fixes are in the web app, the admin
+pages and `@vault42/vue`. An application built on `@vault42/vue` sees two differences: a sign-in
+started while a token refresh is on its way waits for that refresh, and a sign-in call answered
+with 401 is not sent a second time after a refresh.
+
+---
+
 ## 1.3.0 to 1.4.0
 
 Read the first four items before the upgrade: a script, a .NET app, a seed file or the signing
@@ -75,7 +90,7 @@ key file may need a change.
    record naming a role that is not in the catalog is not imported and reports `unknown_role`;
    create the role first.
 
-**Schema.** v1.3.0 shipped 51 migrations; this release ships 54, so an upgrade applies 3: 053
+**Schema.** v1.3.0 shipped 51 migrations and 1.4.0 ships 54, so an upgrade applies 3: 053
 to 055.
 
 053 (V42C-12) revokes `EXECUTE` from `PUBLIC` on 026's two `SECURITY DEFINER` trigger functions,

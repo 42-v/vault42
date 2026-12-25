@@ -1,12 +1,23 @@
 # Changelog
 
-## 1.4.1 (unreleased)
+## 1.4.1 (2026-12-25)
 
 ### Fixed
 
 * **The web app lost its header links after signing out.** After Sign Out, Revoke All or a password
   change the header had no links until a reload, a sign-in without one still showed none, and another
   open tab on the home page kept its spinner. The header is now restored in every open tab.
+
+* **`@vault42/vue`: a session restore could undo a newer sign-in.** `init()` or a token refresh still
+  waiting for the server when the user signed in cleared the new session when it failed, or replaced
+  it when it succeeded, including between the password and the second factor. A sign-out during a
+  restore could bring the session back. A result from before the last sign-in or sign-out is now
+  dropped, and the calls that change the refresh cookie run one after another, so a sign-in waits for
+  a refresh that is already on its way. A sign-in call answered with 401 is no longer sent a second
+  time.
+
+* **The admin pages had no reachable menu on a narrow screen.** Below 768px the button that opens the
+  sidebar was off the screen together with it, so the other pages and Logout could not be reached.
 
 ### Changed
 
@@ -16,7 +27,8 @@
 
 * **The browser end-to-end suite runs against the current web app again.** Its selectors predated the
   `vault42-` prefix. It also covers a reload, revoking all sessions with two tabs open, and a social
-  sign-in callback nobody asked for.
+  sign-in callback nobody asked for. The admin specs match the admin pages again and can present the
+  client certificate the gateway asks for (`ADMIN_CLIENT_CERT`, `ADMIN_CLIENT_KEY`).
 
 ## 1.4.0 (2026-12-25)
 

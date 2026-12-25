@@ -8,9 +8,9 @@ Vault42 issues its own tokens and is an OAuth2 *client* of other providers. It i
 | Go | Vue | C# | |
 |---|---|---|---|
 | ![Go](https://img.shields.io/badge/Go-1.27.5-00ADD8?style=flat&logo=go&logoColor=white) | ![Vue](https://img.shields.io/badge/Vue-3.5.47-4FC08D?style=flat&logo=vuedotjs&logoColor=white) | ![.NET](https://img.shields.io/badge/.NET-10.0-512BD4?style=flat&logo=dotnet&logoColor=white) | ![License](https://img.shields.io/badge/License-MIT-155724?style=flat&labelColor=000) |
-| ![Go Tests](https://img.shields.io/badge/Tests-5593-155724?style=flat&labelColor=000) | ![Vue Tests](https://img.shields.io/badge/Tests-1440-155724?style=flat&labelColor=000) | ![C# Tests](https://img.shields.io/badge/Tests-308-155724?style=flat&labelColor=000) | ![Total](https://img.shields.io/badge/Total-7341_tests-155724?style=flat&labelColor=000) |
+| ![Go Tests](https://img.shields.io/badge/Tests-5593-155724?style=flat&labelColor=000) | ![Vue Tests](https://img.shields.io/badge/Tests-1459-155724?style=flat&labelColor=000) | ![C# Tests](https://img.shields.io/badge/Tests-308-155724?style=flat&labelColor=000) | ![Total](https://img.shields.io/badge/Total-7360_tests-155724?style=flat&labelColor=000) |
 | ![Go Coverage](https://img.shields.io/badge/Coverage-100.00%25_reachable-155724?style=flat&labelColor=000) | ![Vue Coverage](https://img.shields.io/badge/Coverage-99.80%25-155724?style=flat&labelColor=000) | ![C# Coverage](https://img.shields.io/badge/Coverage-100.00%25-155724?style=flat&labelColor=000) | ![Locales](https://img.shields.io/badge/Locales-38-555?style=flat&labelColor=000) |
-| ![Go Lines](https://img.shields.io/badge/Lines-59055-555?style=flat&labelColor=000) | ![Vue Lines](https://img.shields.io/badge/Lines-7954-555?style=flat&labelColor=000) | ![C# Lines](https://img.shields.io/badge/Lines-2795-555?style=flat&labelColor=000) | ![Standards](https://img.shields.io/badge/Standards-11-555?style=flat&labelColor=000) |
+| ![Go Lines](https://img.shields.io/badge/Lines-59055-555?style=flat&labelColor=000) | ![Vue Lines](https://img.shields.io/badge/Lines-8013-555?style=flat&labelColor=000) | ![C# Lines](https://img.shields.io/badge/Lines-2795-555?style=flat&labelColor=000) | ![Standards](https://img.shields.io/badge/Standards-11-555?style=flat&labelColor=000) |
 | ![Go Deps](https://img.shields.io/badge/Deps-3-555?style=flat&labelColor=000) | ![Vue Deps](https://img.shields.io/badge/Deps-3-555?style=flat&labelColor=000) | ![C# Deps](https://img.shields.io/badge/Deps-7-555?style=flat&labelColor=000) | ![Requirements](https://img.shields.io/badge/Requirements-456-555?style=flat&labelColor=000) |
 | ![Go Transitive Deps](https://img.shields.io/badge/Transitive-15-555?style=flat&labelColor=000) | ![Vue Transitive Deps](https://img.shields.io/badge/Transitive-79-555?style=flat&labelColor=000) | ![C# Transitive Deps](https://img.shields.io/badge/Transitive-25-555?style=flat&labelColor=000) | ![Total Deps](https://img.shields.io/badge/Deps-132_total-555?style=flat&labelColor=000) |
 <!-- /badges -->
@@ -22,16 +22,16 @@ The commands below need no clone.
 
 ```bash
 # Helm chart, from the OCI registry the release pushes it to
-helm pull oci://ghcr.io/42-v/charts/vault-auth --version 1.4.0
+helm pull oci://ghcr.io/42-v/charts/vault-auth --version 1.4.1
 
 # Images: the server, the mTLS admin gateway, the honeypot bridge
-docker pull ghcr.io/42-v/vault42:1.4.0
-docker pull ghcr.io/42-v/vault42-admin-gateway:1.4.0
-docker pull ghcr.io/42-v/vault42-bridge:1.4.0
+docker pull ghcr.io/42-v/vault42:1.4.1
+docker pull ghcr.io/42-v/vault42-admin-gateway:1.4.1
+docker pull ghcr.io/42-v/vault42-bridge:1.4.1
 
 # Client SDKs
-dotnet add package Vault42.AspNetCore --version 1.4.0
-dotnet add package Vault42.Blazor --version 1.4.0
+dotnet add package Vault42.AspNetCore --version 1.4.1
+dotnet add package Vault42.Blazor --version 1.4.1
 ```
 
 A default `helm install` renders, but it will not come up on its own: the Deployment mounts
@@ -268,7 +268,7 @@ the images carry SBOM and SLSA provenance attestations:
 cosign verify \
   --certificate-identity-regexp '^https://github\.com/42-v/vault42/\.github/workflows/release\.yml@refs/tags/v.+$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  ghcr.io/42-v/vault42:1.4.0
+  ghcr.io/42-v/vault42:1.4.1
 ```
 
 Full instructions, covering all four artifact classes, are in

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "1.4.0",
+  "version": "1.4.1",
   "tests": 5593,
   "passed": "5593 passed",
   "coverage": "99.67%",
@@ -13,7 +13,7 @@
   "testFiles": 1110,
   "directDeps": 3,
   "transitiveDeps": 15,
-  "totalTests": 7341,
+  "totalTests": 7360,
   "totalDeps": 132,
   "languages": {
     "go": {
@@ -25,10 +25,10 @@
       "transitiveDeps": 15
     },
     "vue": {
-      "tests": 1440,
+      "tests": 1459,
       "coverage": "99.80%",
       "coverageNum": 99.80,
-      "lines": 7954,
+      "lines": 8013,
       "deps": 3,
       "transitiveDeps": 79
     },
