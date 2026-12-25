@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.0 (2026-12-24)
+## 1.4.0 (2026-12-25)
 
 The fixes from the security review of 1.3.0, two additions, and the queued
 dependency updates. Three migrations (053 to 055). Four changes can need work
