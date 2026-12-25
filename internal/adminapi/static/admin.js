@@ -17,7 +17,8 @@
         if (token) opts.headers['Authorization'] = 'Bearer ' + token;
         if (body) opts.body = JSON.stringify(body);
         return fetch(path, opts).then(function(r) {
-            if (r.status === 401) {
+            // On the login itself a 401 is the answer to the credentials.
+            if (r.status === 401 && path !== '/admin/auth/login') {
                 sessionStorage.removeItem('admin_token');
                 window.location.href = '/admin/login?expired=1';
                 return Promise.reject(new Error('session_expired'));

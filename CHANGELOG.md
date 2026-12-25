@@ -191,6 +191,9 @@ key, and a revoked admin has to leave the seed file before the upgrade. See
   browser drop, so an invisible layer covered every page and took the clicks. The
   templates use stylesheet classes now.
 
+* **A wrong admin password was reported as "Session expired".** The dashboard
+  read every 401 as an ended session, the one from the login itself included.
+
 ### Changed
 
 * **The startup configuration line is an allow-list.** `cmd/vault` logs
