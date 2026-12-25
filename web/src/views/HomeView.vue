@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { watch } from 'vue'
 import { useAuth, useProfile, use2FA, VaultAuthGuard, useT } from '@vault42/vue'
 
-const { user } = useAuth()
+const { user, isAuthenticated } = useAuth()
 const { t, formatDate } = useT()
 const { profile, fetchProfile } = useProfile()
 const { mfaStatus, fetchMFAStatus } = use2FA()
 
-onMounted(() => {
+// After a reload the view mounts before the session is restored, and a request
+// sent without the token is not repeated.
+watch(isAuthenticated, (signedIn) => {
+  if (!signedIn) return
   fetchProfile()
   fetchMFAStatus()
-})
+}, { immediate: true })
 </script>
 
 <template>
@@ -37,7 +40,7 @@ onMounted(() => {
               <p class="text-sm text-vault42-muted">{{ t('home.email') }}</p>
               <p class="text-sm font-medium truncate">{{ user?.email }}</p>
               <span v-if="profile?.email_verified" class="vault42-badge-success mt-1">{{ t('common.verified') }}</span>
-              <span v-else class="vault42-badge-error mt-1">{{ t('common.unverified') }}</span>
+              <span v-else-if="profile" class="vault42-badge-error mt-1">{{ t('common.unverified') }}</span>
             </div>
           </div>
 

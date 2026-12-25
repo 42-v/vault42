@@ -194,6 +194,10 @@ key, and a revoked admin has to leave the seed file before the upgrade. See
 * **A wrong admin password was reported as "Session expired".** The dashboard
   read every 401 as an ended session, the one from the login itself included.
 
+* **The web app's home page showed "Unverified" after a reload.** It asked for the
+  profile and the second-factor state before the session was restored and did not
+  ask again. It waits for the session now, and shows no badge without a profile.
+
 ### Changed
 
 * **The startup configuration line is an allow-list.** `cmd/vault` logs
