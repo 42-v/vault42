@@ -28,7 +28,7 @@
       "tests": 1439,
       "coverage": "99.80%",
       "coverageNum": 99.80,
-      "lines": 7946,
+      "lines": 7954,
       "deps": 3,
       "transitiveDeps": 79
     },
