@@ -47,7 +47,7 @@ test.describe('Admin Key Management', () => {
 
     await page.waitForTimeout(2000);
 
-    await expect(page.locator('.status-active').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#keysBody .badge-active').first()).toHaveText('active');
   });
 
   test('rotate key button creates new key', async ({ page }) => {
@@ -63,13 +63,11 @@ test.describe('Admin Key Management', () => {
     const rotateBtn = page.locator('[data-action="rotate-key"]');
     await expect(rotateBtn).toBeVisible({ timeout: 5_000 });
     await rotateBtn.click();
+    await expect(page.locator('#modalBody')).toContainText('new signing key');
+    await page.locator('#modalConfirm').click();
 
-    // Wait for new key to appear
-    await page.waitForTimeout(3000);
-
-    // Key count should have increased
-    const rowsAfter = await page.locator('#keysBody tr').count();
-    expect(rowsAfter).toBeGreaterThanOrEqual(rowsBefore);
+    // The new key joins the old one, which stays in JWKS for the tokens it signed.
+    await expect(page.locator('#keysBody tr')).toHaveCount(rowsBefore + 1, { timeout: 10_000 });
   });
 
   test('refresh button reloads key list', async ({ page }) => {

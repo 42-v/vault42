@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { getAdminToken, authenticateAdminPage, gotoAdminPage } from './helpers/admin';
+import { getAdminToken, loginAdmin, authenticateAdminPage, gotoAdminPage } from './helpers/admin';
 
 const ADMIN_PASSWORD = process.env.ADMIN_FIRST_PASSWORD || '';
 
@@ -39,8 +39,8 @@ test.describe('Admin Navigation & Layout', () => {
     await expect(sidebar).toBeVisible({ timeout: 10_000 });
 
     // Admin info in footer
-    await expect(sidebar.getByText('admin')).toBeVisible();
-    await expect(sidebar.locator('.role-badge')).toBeVisible();
+    await expect(sidebar.locator('#adminInfoName')).toHaveText(process.env.ADMIN_USERNAME || 'admin');
+    await expect(sidebar.locator('.role-badge')).toHaveText('super_admin');
   });
 
   test('sidebar logo shows VAULTADMIN', async ({ page }) => {
@@ -95,8 +95,9 @@ test.describe('Admin Navigation & Layout', () => {
   });
 
   test('logout clears session and redirects to login', async ({ page, request }) => {
-    // Get a separate token for this test (avoid invalidating shared token)
-    const logoutToken = await getAdminToken(request);
+    test.setTimeout(75_000);
+    // A session of its own: signing out ends it, and the other specs share theirs.
+    const logoutToken = await loginAdmin(request);
     await authenticateAdminPage(page, logoutToken);
     await gotoAdminPage(page, '/admin/');
 
@@ -108,11 +109,52 @@ test.describe('Admin Navigation & Layout', () => {
 
   // ----- Auth Enforcement -----
 
-  test('unauthenticated access to dashboard returns 401', async ({ page }) => {
-    // Navigate without auth headers
-    const response = await page.goto('/admin/');
-    // Should get 401 (SessionAuth rejects missing Authorization header)
-    expect(response?.status()).toBe(401);
+  // A browser sends no Authorization header with a page load, so the page itself is a public
+  // shell and only the API behind it asks for the session.
+  test('dashboard without a session leads to the login page', async ({ page }) => {
+    const response = await page.goto('/admin/', { waitUntil: 'commit' });
+    expect(response?.status()).toBe(200);
+
+    await page.waitForURL('**/admin/login', { timeout: 10_000 });
+    await expect(page.locator('#loginForm')).toBeVisible();
+  });
+
+  test('dashboard with a refused session leads to the login page and forgets the token', async ({ page }) => {
+    await page.goto('/admin/login');
+    await page.evaluate(() => sessionStorage.setItem('admin_token', 'not-a-session'));
+
+    const refused = page.waitForResponse((r) => new URL(r.url()).pathname === '/admin/status');
+    await page.goto('/admin/', { waitUntil: 'commit' });
+    expect((await refused).status()).toBe(401);
+
+    // Every refused call starts the same redirect, so wait for where it ends, not for one of them.
+    await expect(page).toHaveURL(/\/admin\/login\?expired=1$/, { timeout: 10_000 });
+    await expect(page.locator('#loginForm')).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.getItem('admin_token'))).toBeNull();
+  });
+
+  test('every page served without a session is the same shell for everyone', async ({ request }) => {
+    const headers = { 'Authorization': `Bearer ${adminToken}` };
+    const status = await request.get('/admin/status', { headers });
+    const { id } = (await status.json()).admin;
+    expect(id).toBeTruthy();
+
+    for (const path of ['', 'ui/users', 'ui/keys', 'ui/sessions', 'ui/audit', 'ui/clients', 'ui/admins', 'ui/config']) {
+      const anonymous = await request.get(`/admin/${path}`);
+      const signedIn = await request.get(`/admin/${path}`, { headers });
+      expect(anonymous.status()).toBe(200);
+      const html = await anonymous.text();
+      expect(html).toBe(await signedIn.text());
+      expect(html).not.toContain(id);
+    }
+  });
+
+  test('every API route behind the pages refuses a request without a session', async ({ request }) => {
+    for (const path of ['status', 'keys', 'users', 'sessions', 'audit', 'clients', 'admins', 'config', 'roles']) {
+      const response = await request.get(`/admin/${path}`);
+      expect(response.status(), path).toBe(401);
+      expect(await response.json()).toEqual({ error: 'missing_authorization' });
+    }
   });
 
   test('unauthenticated access to API returns 401', async ({ page }) => {
@@ -168,7 +210,10 @@ test.describe('Admin Navigation & Layout', () => {
     await authenticateAdminPage(page, adminToken);
     await gotoAdminPage(page, '/admin/');
 
-    await expect(page.locator('#toastContainer')).toBeVisible({ timeout: 10_000 });
+    // Empty until something happens, so it has no size. Refusing an empty form fills it.
+    await expect(page.locator('#toastContainer')).toBeAttached();
+    await page.locator('[data-action="change-password"]').click();
+    await expect(page.locator('#toastContainer .toast')).toHaveText('All three fields required');
   });
 
   // ----- Modal -----
@@ -191,10 +236,31 @@ test.describe('Admin Navigation & Layout', () => {
 
   // ----- Sidebar Toggle (Mobile) -----
 
-  test('sidebar toggle button exists', async ({ page }) => {
+  test('sidebar toggle is hidden on a wide screen', async ({ page }) => {
     await authenticateAdminPage(page, adminToken);
     await gotoAdminPage(page, '/admin/');
 
-    await expect(page.locator('#sidebarToggle')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#sidebar .nav-link').first()).toBeInViewport();
+    await expect(page.locator('#sidebarToggle')).toBeHidden();
   });
+
+  for (const width of [390, 600]) {
+    test(`sidebar toggle opens and closes the navigation at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await authenticateAdminPage(page, adminToken);
+      await gotoAdminPage(page, '/admin/');
+
+      const toggle = page.locator('#sidebarToggle');
+      const logout = page.locator('#sidebar [data-action="logout"]');
+      await expect(logout).not.toBeInViewport();
+
+      await toggle.click({ timeout: 5_000 });
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(logout).toBeInViewport({ ratio: 1 });
+
+      await toggle.click({ timeout: 5_000 });
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(logout).not.toBeInViewport();
+    });
+  }
 });

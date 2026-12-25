@@ -89,15 +89,14 @@ test.describe('Admin Audit Log', () => {
 
     await page.waitForTimeout(3000);
 
-    // Select a specific event type (admin_login should exist)
-    await page.locator('#auditEventType').selectOption({ index: 1 });
+    // The session these specs run on left an admin_login behind
+    await page.locator('#auditEventType').selectOption('admin_login');
     await page.locator('[data-action="query-audit"]').click();
 
     await page.waitForTimeout(2000);
 
-    // Results should be filtered (may be fewer rows or different event types)
-    const auditBody = page.locator('#auditBody');
-    await expect(auditBody).toBeVisible();
+    const types = await page.locator('#auditBody .badge').allTextContents();
+    expect(new Set(types)).toEqual(new Set(['admin_login']));
   });
 
   test('user ID filter field is present', async ({ page }) => {
