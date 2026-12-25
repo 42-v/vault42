@@ -157,8 +157,8 @@ test.describe('Navigation & Auth Guard', () => {
 
     await page.goto('/nonexistent-page-xyz');
     await expect(page.getByRole('main').getByText('404')).toBeVisible({ timeout: 10_000 });
-    // Should have a link back to home
-    await expect(page.getByRole('link', { name: /home|back|dashboard/i })).toBeVisible();
+    // The page's own link, not the header's Dashboard, which appears once the header is ready
+    await expect(page.getByRole('main').getByRole('link', { name: 'Go Home' })).toHaveAttribute('href', '/');
   });
 
   // ----- Language Switcher -----
