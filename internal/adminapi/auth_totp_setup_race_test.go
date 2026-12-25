@@ -94,14 +94,14 @@ func TestTOTPSetup_InFlightSetupCannotUndoAnEnrolment(t *testing.T) {
 // while the request it belongs to is already past SessionAuth. A caller can
 // hold that window open by sending the headers and keeping the body back.
 type ownerEnrolsFirst struct {
-	enrol func()
-	body  io.Reader
+	enroll func()
+	body   io.Reader
 }
 
 func (b *ownerEnrolsFirst) Read(p []byte) (int, error) {
-	if b.enrol != nil {
-		b.enrol()
-		b.enrol = nil
+	if b.enroll != nil {
+		b.enroll()
+		b.enroll = nil
 	}
 	return b.body.Read(p)
 }
@@ -155,7 +155,7 @@ func TestTOTPVerify_InFlightVerifyCannotReplaceAnEnrolment(t *testing.T) {
 	// code has not used up.
 	now := time.Now()
 	rec := call(intruderTok, "/admin/admins/me/totp/verify", &ownerEnrolsFirst{
-		enrol: func() {
+		enroll: func() {
 			ownerSecret := field(call(ownerTok, "/admin/admins/me/totp/setup", nil, h.TOTPSetup), "secret")
 			ownerSecretEnc = repo.users[row.ID].TOTPSecretEnc
 			if rec := call(ownerTok, "/admin/admins/me/totp/verify", codeBody(ownerSecret, now), h.TOTPVerify); rec.Code != http.StatusOK {
