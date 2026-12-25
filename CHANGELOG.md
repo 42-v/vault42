@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.4.1 (unreleased)
+
+### Fixed
+
+* **The web app lost its header links after signing out.** After Sign Out, Revoke All or a password
+  change the header had no links until a reload, a sign-in without one still showed none, and another
+  open tab on the home page kept its spinner. The header is now restored in every open tab.
+
+### Changed
+
+* **Development dependencies.** glob 14.0.6 (GHSA-qxr8-q827-836c, GHSA-c6wh-w8c3-cv3g),
+  postcss-selector-parser 7.1.8 (GHSA-67xj-gfww-g738) and semver 7.8.6 (GHSA-rfgr-cjwv-66j6). Only
+  build, lint and test tools use them; nothing in a release artifact changes.
+
+* **The browser end-to-end suite runs against the current web app again.** Its selectors predated the
+  `vault42-` prefix. It also covers a reload, revoking all sessions with two tabs open, and a social
+  sign-in callback nobody asked for.
+
 ## 1.4.0 (2026-12-25)
 
 The fixes from the security review of 1.3.0, two additions, and the queued
