@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { useSessions, VaultAuthGuard, useT } from '@vault42/vue'
+import { useRouter } from 'vue-router'
+import { useAuth, useSessions, VaultAuthGuard, useT } from '@vault42/vue'
 import { friendlyError } from '../errorMessages'
 
 const {
@@ -9,9 +10,20 @@ const {
   revokeSession, revokeAllSessions, renameDevice, removeDevice,
 } = useSessions()
 
+const { logout } = useAuth()
+const router = useRouter()
+
 const { t, formatDate } = useT()
 const editingId = ref<string | null>(null)
 const editName = ref('')
+
+// Revoke-all ends the session in use too, so this page signs out with the rest.
+async function revokeAll() {
+  await revokeAllSessions()
+  if (error.value) return
+  await logout()
+  router.push('/login')
+}
 
 function startEdit(id: string, currentName: string) {
   editingId.value = id
@@ -55,7 +67,7 @@ onMounted(() => {
             <button
               v-if="sessions.length > 0"
               class="vault42-btn-danger vault42-btn-sm"
-              @click="revokeAllSessions"
+              @click="revokeAll"
             >
               {{ t('sessions.revokeAll') }}
             </button>

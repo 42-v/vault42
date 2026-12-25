@@ -198,6 +198,9 @@ key, and a revoked admin has to leave the seed file before the upgrade. See
   profile and the second-factor state before the session was restored and did not
   ask again. It waits for the session now, and shows no badge without a profile.
 
+* **"Revoke All" left the sessions page looking signed in.** It ends the session in
+  use too, so the web app now signs out and goes to the login page.
+
 ### Changed
 
 * **The startup configuration line is an allow-list.** `cmd/vault` logs
