@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { uniqueEmail, testPassword, registerAndVerify, login, logout } from './helpers/auth';
+import { uniqueEmail, testPassword, registerAndVerify, login } from './helpers/auth';
 import { deleteAllMessages } from './helpers/mailpit';
 
 test.describe('Password Management', () => {
@@ -25,11 +25,8 @@ test.describe('Password Management', () => {
     await page.locator('input[autocomplete="new-password"]').last().fill(newPw);
     await page.locator('button:has-text("Update Password")').click();
 
-    // Should see success message
-    await expect(page.getByText('Password changed successfully')).toBeVisible({ timeout: 10_000 });
-
-    // Logout and login with new password
-    await logout(page);
+    // The change ends every session, this one included, and says so on the login page
+    await expect(page.getByText('Password changed. Please log in with your new password.')).toBeVisible({ timeout: 10_000 });
     await deleteAllMessages();
     await login(page, email, newPw);
 

@@ -34,8 +34,8 @@ test.describe('Authentication', () => {
     await registerAndVerify(page, email, testPassword());
 
     await page.goto('/login');
-    await page.locator('#vault-login-email').fill(email);
-    await page.locator('#vault-login-password').fill('wrongpassword12345');
+    await page.locator('#vault42-login-email').fill(email);
+    await page.locator('#vault42-login-password').fill('wrongpassword12345');
     await page.locator('button[type="submit"]:has-text("Sign In")').click();
 
     await expect(page.getByText('Invalid email or password')).toBeVisible({ timeout: 10_000 });
@@ -48,12 +48,12 @@ test.describe('Authentication', () => {
     await deleteAllMessages();
 
     await page.goto('/login');
-    await page.locator('#vault-login-email').fill(email);
-    await page.locator('#vault-login-password').fill(pw);
+    await page.locator('#vault42-login-email').fill(email);
+    await page.locator('#vault42-login-password').fill(pw);
     await page.locator('button[type="submit"]:has-text("Sign In")').click();
 
     // Should see email OTP form (not TOTP)
-    await expect(page.locator('#vault-email-otp-code')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#vault42-email-otp-code')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText('Email Verification Code')).toBeVisible();
 
     // The TOTP form label should NOT be visible
@@ -61,7 +61,7 @@ test.describe('Authentication', () => {
 
     // Get OTP from Mailpit
     const code = await waitForCode(email);
-    await page.locator('#vault-email-otp-code').fill(code);
+    await page.locator('#vault42-email-otp-code').fill(code);
     await page.locator('button:has-text("Verify Code")').click();
 
     // Should be logged in (may land on MFA onboarding or home)
@@ -78,6 +78,20 @@ test.describe('Authentication', () => {
     await logout(page);
 
     // Should be on login page
-    await expect(page.locator('#vault-login-email')).toBeVisible();
+    await expect(page.locator('#vault42-login-email')).toBeVisible();
+  });
+
+  test('a social sign-in callback nobody asked for is refused', async ({ page }) => {
+    const exchanges: string[] = [];
+    page.on('request', (r) => {
+      if (r.url().includes('/auth/oauth2/exchange')) exchanges.push(r.url());
+    });
+
+    for (const fragment of ['code=planted', 'code=planted&state=', 'code=planted&state=made-up']) {
+      await page.goto('/login');
+      await page.goto(`/oauth/callback#${fragment}`);
+      await expect(page.getByRole('main').getByRole('alert')).toBeVisible({ timeout: 10_000 });
+    }
+    expect(exchanges).toEqual([]);
   });
 });

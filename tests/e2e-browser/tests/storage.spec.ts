@@ -122,6 +122,8 @@ test.describe('Blob Storage', () => {
     await page.getByRole('button', { name: /delete/i }).first().click();
     await expect(page.locator('[role="dialog"]')).toBeVisible({ timeout: 5_000 });
     await page.locator('[role="dialog"]').getByRole('button', { name: /delete|confirm/i }).click();
+    await page.locator('#confirm-password').fill(pw);
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
 
     await expect(page.getByText('delete-me.txt')).not.toBeVisible({ timeout: 10_000 });
   });

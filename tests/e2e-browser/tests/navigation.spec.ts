@@ -58,7 +58,7 @@ test.describe('Navigation & Auth Guard', () => {
     await login(page, email, pw);
 
     await logout(page);
-    await expect(page.locator('#vault-login-email')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#vault42-login-email')).toBeVisible({ timeout: 10_000 });
   });
 
   // ----- Unauthenticated Navigation -----
@@ -80,7 +80,7 @@ test.describe('Navigation & Auth Guard', () => {
     // Go directly to a protected page without authentication
     await page.goto('/profile');
     // Should redirect to login with ?redirect=/profile
-    await expect(page.locator('#vault-login-email')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#vault42-login-email')).toBeVisible({ timeout: 10_000 });
     expect(page.url()).toContain('redirect');
   });
 
@@ -92,15 +92,15 @@ test.describe('Navigation & Auth Guard', () => {
 
     // Try to go to /profile without being logged in
     await page.goto('/profile');
-    await expect(page.locator('#vault-login-email')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#vault42-login-email')).toBeVisible({ timeout: 10_000 });
 
     // Now login — should redirect back to /profile
-    await page.locator('#vault-login-email').fill(email);
-    await page.locator('#vault-login-password').fill(pw);
+    await page.locator('#vault42-login-email').fill(email);
+    await page.locator('#vault42-login-password').fill(pw);
     await page.locator('button[type="submit"]:has-text("Sign In")').click();
 
     // Handle potential 2FA (email OTP)
-    const emailOtp = page.locator('#vault-email-otp-code');
+    const emailOtp = page.locator('#vault42-email-otp-code');
     const signOut = page.getByText('Sign Out');
     const first = await Promise.race([
       emailOtp.waitFor({ timeout: 10_000 }).then(() => 'otp' as const),
@@ -145,7 +145,7 @@ test.describe('Navigation & Auth Guard', () => {
     await login(page, email, pw);
 
     await page.goto('/nonexistent-page-xyz');
-    await expect(page.getByText(/not found|404/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('main').getByText('404')).toBeVisible({ timeout: 10_000 });
   });
 
   test('404 page has home link', async ({ page }) => {
@@ -156,7 +156,7 @@ test.describe('Navigation & Auth Guard', () => {
     await login(page, email, pw);
 
     await page.goto('/nonexistent-page-xyz');
-    await expect(page.getByText(/not found|404/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('main').getByText('404')).toBeVisible({ timeout: 10_000 });
     // Should have a link back to home
     await expect(page.getByRole('link', { name: /home|back|dashboard/i })).toBeVisible();
   });
@@ -216,16 +216,12 @@ test.describe('Navigation & Auth Guard', () => {
     // Set small viewport to trigger mobile nav
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto('/');
-    await expect(page.getByText('Sign Out').or(page.locator('#vault-login-email'))).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/welcome back/i)).toBeVisible({ timeout: 10_000 });
 
-    // Look for hamburger button (SVG toggle)
-    const hamburger = page.locator('button[aria-label*="menu"], button[aria-label*="Menu"], nav button:has(svg)').first();
-    if (await hamburger.isVisible({ timeout: 5_000 }).catch(() => false)) {
-      await hamburger.click();
-      // Mobile menu should show nav links
-      await expect(page.getByText('Dashboard')).toBeVisible({ timeout: 5_000 });
-      await expect(page.getByText('Profile')).toBeVisible();
-    }
+    const nav = page.locator('nav');
+    await nav.getByRole('button', { name: 'Toggle menu' }).click();
+    await expect(nav.getByRole('link', { name: 'Dashboard' }).last()).toBeVisible({ timeout: 5_000 });
+    await expect(nav.getByRole('link', { name: 'Profile' }).last()).toBeVisible();
   });
 
   // ----- Page Title -----

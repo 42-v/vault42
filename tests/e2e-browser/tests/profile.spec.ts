@@ -61,6 +61,6 @@ test.describe('Profile', () => {
 
     // Should have at least one active session (current)
     // The green pulse indicator means a session exists
-    await expect(page.locator('.vault-pulse').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('.vault42-pulse').first()).toBeVisible({ timeout: 10_000 });
   });
 });
