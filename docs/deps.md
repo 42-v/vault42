@@ -9,7 +9,7 @@ Both figures come from `go list -deps ./...`, which is what the build links, rat
 | Dependency | Version | Purpose | Stars | Updated |
 |---|---|---|---|---|
 | `github.com/go-webauthn/webauthn` | v0.18.2 | WebAuthn/FIDO2 passkey support | ![stars](https://img.shields.io/github/stars/go-webauthn/webauthn?style=flat&label=) | 2026-09-19 |
-| `github.com/jackc/pgx/v5` | v5.13.0 | PostgreSQL driver + connection pool | ![stars](https://img.shields.io/github/stars/jackc/pgx?style=flat&label=) | 2026-11-11 |
+| `github.com/jackc/pgx/v5` | v5.13.0 (latest: v5.14.0) | PostgreSQL driver + connection pool | ![stars](https://img.shields.io/github/stars/jackc/pgx?style=flat&label=) | 2026-12-25 |
 | `golang.org/x/crypto` | v0.61.0 (latest: v0.62.0) | Argon2id password hashing | ![stars](https://img.shields.io/github/stars/golang/crypto?style=flat&label=) | 2026-12-15 |
 
 ## Transitive (15 pulled by the above)
