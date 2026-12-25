@@ -1541,6 +1541,25 @@ func (h *Handler) RevokeAdminSessions(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// sameUUID compares two ids the way PostgreSQL does, which takes a UUID in any
+// case, in braces and with the hyphens left out or moved.
+func sameUUID(a, b string) bool {
+	x, okX := parseUUID(a)
+	y, okY := parseUUID(b)
+	if !okX || !okY {
+		return a == b
+	}
+	return x == y
+}
+
+func parseUUID(s string) (id [16]byte, ok bool) {
+	b, err := hex.DecodeString(strings.NewReplacer("-", "", "{", "", "}", "").Replace(s))
+	if err != nil || len(b) != len(id) {
+		return id, false
+	}
+	return [16]byte(b), true
+}
+
 // RevokeAdmin handles POST /admin/admins/{id}/revoke.
 func (h *Handler) RevokeAdmin(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
@@ -1552,20 +1571,37 @@ func (h *Handler) RevokeAdmin(w http.ResponseWriter, r *http.Request) {
 	actor := GetAdmin(r.Context())
 
 	// Prevent self-revocation
-	if actor.ID == id {
+	if sameUUID(actor.ID, id) {
 		httputil.WriteError(w, http.StatusBadRequest, "cannot_revoke_self")
 		return
+	}
+
+	// Audited on the way out. A failed revoke is the event an operator most
+	// needs to see: this route is the only containment lever there is, so a
+	// 500 here means a compromised account is still live and nothing else
+	// can stop it. Returning before the audit call left no trace at all.
+	failed := func(err error) {
+		_ = h.auditLog.Log(r.Context(), audit.AdminAccountRevoke, actor.ID, id, r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{
+			"revoked_admin_id": id,
+			"outcome":          "failed",
+			"error":            err.Error(),
+		})
+		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
 	}
 
 	// Read the row before deleting it. 042 makes created_by ON DELETE SET NULL,
 	// so revoking a creator nulls that column on every account it opened; this
 	// is where the answer to "who authorized this account" is preserved. A read
-	// failure is not fatal -- containment matters more than provenance -- so the
-	// revoke proceeds with the field absent rather than refusing.
+	// failure stops the revoke: without the row the check on the caller's own
+	// account is not complete. A missing row is left to Revoke, which answers it.
+	target, err := h.admins.GetByID(r.Context(), id)
+	if err != nil {
+		failed(err)
+		return
+	}
 	var revokedCreatedBy string
-	if target, err := h.admins.GetByID(r.Context(), id); err == nil && target != nil {
-		// Again on the row's own id: PostgreSQL reads a UUID in any case, so
-		// the path can name the caller without being equal to actor.ID.
+	if target != nil {
+		// Again on the row's own id, which is the database's reading of the path.
 		if target.ID == actor.ID {
 			httputil.WriteError(w, http.StatusBadRequest, "cannot_revoke_self")
 			return
@@ -1581,16 +1617,7 @@ func (h *Handler) RevokeAdmin(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteError(w, http.StatusNotFound, "admin_not_found")
 			return
 		}
-		// Audited on the way out. A failed revoke is the event an operator most
-		// needs to see: this route is the only containment lever there is, so a
-		// 500 here means a compromised account is still live and nothing else
-		// can stop it. Returning before the audit call left no trace at all.
-		_ = h.auditLog.Log(r.Context(), audit.AdminAccountRevoke, actor.ID, id, r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{
-			"revoked_admin_id": id,
-			"outcome":          "failed",
-			"error":            err.Error(),
-		})
-		httputil.WriteError(w, http.StatusInternalServerError, "internal_error")
+		failed(err)
 		return
 	}
 

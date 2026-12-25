@@ -53,10 +53,12 @@ key, and a revoked admin has to leave the seed file before the upgrade. See
   admin plane only (migration 054). The login refuses cross-site posts
   (V42C-8). A TOTP setup or verify in flight could undo or replace the owner's
   enrollment (V42C-9). `cannot_revoke_self` did not recognize the caller's own id
-  in upper case, so the last `super_admin` could delete their account. A
-  locked account answered without the Argon2 work, which told it apart from an
-  unknown one (V42C-10). Rotating a client secret could undo a revoke that landed
-  during it; it answers `409 client_not_active` (V42C-11).
+  in upper case, so the last `super_admin` could delete their account; the check
+  now compares the UUIDs, and a revoke whose target cannot be read answers `500`
+  and deletes nothing. A locked account answered without the Argon2 work, which
+  told it apart from an unknown one (V42C-10). Rotating a client secret could
+  undo a revoke that landed during it; it answers `409 client_not_active`
+  (V42C-11).
 
 * **`POST /client/token` refused a DPoP proof sent with HTTP Basic (V42C-13).**
   The client secret was read as an access token and the proof was asked for its
