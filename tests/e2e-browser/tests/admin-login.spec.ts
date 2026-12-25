@@ -1,6 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { getCachedTOTPSecret } from './helpers/admin';
-import { generateTOTP } from './helpers/totp';
+import { nextAdminTOTP } from './helpers/admin';
 
 const ADMIN_PASSWORD = process.env.ADMIN_FIRST_PASSWORD || '';
 const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin';
@@ -68,8 +67,8 @@ test.describe('Admin Login', () => {
   });
 
   test('successful login navigates away from login page', async ({ page }) => {
-    const totpSecret = getCachedTOTPSecret();
-    const totpCode = totpSecret ? generateTOTP(totpSecret) : '';
+    test.setTimeout(75_000);
+    const totpCode = await nextAdminTOTP();
 
     await page.goto('/admin/login');
     await page.locator('#username').fill(ADMIN_USERNAME);

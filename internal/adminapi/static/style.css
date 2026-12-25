@@ -660,7 +660,22 @@ input.input-error {
 /* ========== Responsive ========== */
 
 @media (max-width: 768px) {
-    .sidebar-toggle { display: block; }
+    /* Hangs off the panel's right edge, so it stays at the edge of the screen
+       while the panel is closed. Inside the panel it left the screen with it,
+       and nothing could open the navigation or reach Logout. */
+    .sidebar-toggle {
+        display: block;
+        position: absolute;
+        top: 0.75rem;
+        left: 100%;
+        padding: 0.4rem 0.8rem;
+    }
+
+    /* Back inside when open: below 480px the panel is as wide as the screen. */
+    .sidebar.sidebar-open .sidebar-toggle {
+        left: auto;
+        right: 0;
+    }
 
     /* Closed by default, and closed by CSS rather than by script.
        .sidebar is position:fixed at z-index 100, and 100% wide below 480px, so
@@ -684,7 +699,7 @@ input.input-error {
        it covered. */
     .content {
         margin-left: 0;
-        padding: 1rem;
+        padding: 3.5rem 1rem 1rem;
     }
 
     body:not(:has(.sidebar)) .content,

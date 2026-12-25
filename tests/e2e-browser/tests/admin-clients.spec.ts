@@ -37,7 +37,8 @@ test.describe('Admin Client Management', () => {
 
     await page.waitForTimeout(2000);
 
-    await expect(page.locator('#clientsBody .status-active').first()).toBeVisible({ timeout: 10_000 });
+    const row = page.locator('#clientsBody tr').filter({ hasText: 'backend' });
+    await expect(row.locator('.badge-active')).toHaveText('Active');
   });
 
   test('create client form toggles on button click', async ({ page }) => {
@@ -81,7 +82,7 @@ test.describe('Admin Client Management', () => {
     await page.waitForTimeout(3000);
 
     // New client should appear in table
-    await expect(page.getByText(clientName)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('cell', { name: clientName, exact: true })).toBeVisible({ timeout: 10_000 });
   });
 
   test('rotate client secret shows confirmation', async ({ page }) => {
@@ -91,16 +92,14 @@ test.describe('Admin Client Management', () => {
     await page.waitForTimeout(2000);
 
     const rotateBtn = page.locator('[data-action="rotate-client"]').first();
-    if (await rotateBtn.isVisible({ timeout: 5_000 }).catch(() => false)) {
-      await rotateBtn.click();
+    await rotateBtn.click();
 
-      // Confirmation modal
-      await expect(page.locator('#modalOverlay')).toBeVisible({ timeout: 5_000 });
-      await expect(page.locator('#modalBody')).toContainText(/rotate|secret/i);
+    // Confirmation modal
+    await expect(page.locator('#modalOverlay')).toBeVisible({ timeout: 5_000 });
+    await expect(page.locator('#modalBody')).toContainText(/rotate|secret/i);
 
-      // Cancel to avoid mutation
-      await page.locator('#modalCancel').click();
-    }
+    // Cancel to avoid mutation
+    await page.locator('#modalCancel').click();
   });
 
   test('revoke client shows confirmation', async ({ page }) => {
@@ -110,16 +109,14 @@ test.describe('Admin Client Management', () => {
     await page.waitForTimeout(2000);
 
     const revokeBtn = page.locator('[data-action="revoke-client"]').first();
-    if (await revokeBtn.isVisible({ timeout: 5_000 }).catch(() => false)) {
-      await revokeBtn.click();
+    await revokeBtn.click();
 
-      // Confirmation modal
-      await expect(page.locator('#modalOverlay')).toBeVisible({ timeout: 5_000 });
-      await expect(page.locator('#modalBody')).toContainText(/revoke|undo/i);
+    // Confirmation modal
+    await expect(page.locator('#modalOverlay')).toBeVisible({ timeout: 5_000 });
+    await expect(page.locator('#modalBody')).toContainText(/revoke|undo/i);
 
-      // Cancel
-      await page.locator('#modalCancel').click();
-    }
+    // Cancel
+    await page.locator('#modalCancel').click();
   });
 
   test('refresh button reloads client list', async ({ page }) => {

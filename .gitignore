@@ -24,6 +24,7 @@ __debug_bin*
 testdata/fuzz/
 tests/e2e-browser/test-results/
 tests/e2e-browser/playwright-report/
+tests/e2e-browser/.admin-state.json
 
 # Secrets (never commit)
 *.pem

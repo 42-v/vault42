@@ -16,7 +16,7 @@ test.describe('Admin User Management', () => {
     await authenticateAdminPage(page, adminToken);
     await gotoAdminPage(page, '/admin/ui/users');
 
-    await expect(page.getByText('Users')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Users' })).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('#userSearch')).toBeVisible();
   });
 
@@ -60,13 +60,11 @@ test.describe('Admin User Management', () => {
 
     // Click on the user ID link
     const userLink = page.locator('#usersBody a').first();
-    if (await userLink.isVisible({ timeout: 5_000 }).catch(() => false)) {
-      await userLink.click();
+    await userLink.click();
 
-      // Should navigate to user detail page
-      await expect(page).toHaveURL(/\/admin\/ui\/users\//);
-      await expect(page.getByText('User Detail')).toBeVisible({ timeout: 10_000 });
-    }
+    // Should navigate to user detail page
+    await expect(page).toHaveURL(/\/admin\/ui\/users\//);
+    await expect(page.getByText('User Detail')).toBeVisible({ timeout: 10_000 });
   });
 
   test('user detail page shows user information', async ({ page }) => {
@@ -78,16 +76,14 @@ test.describe('Admin User Management', () => {
     await page.waitForTimeout(2000);
 
     const userLink = page.locator('#usersBody a').first();
-    if (await userLink.isVisible({ timeout: 5_000 }).catch(() => false)) {
-      await userLink.click();
-      await expect(page.getByText('User Detail')).toBeVisible({ timeout: 10_000 });
+    await userLink.click();
+    await expect(page.getByText('User Detail')).toBeVisible({ timeout: 10_000 });
 
-      // Wait for data to load
-      await page.waitForTimeout(2000);
+    // Wait for data to load
+    await page.waitForTimeout(2000);
 
-      // Should show user details
-      await expect(page.getByText('dev@vault.localhost')).toBeVisible({ timeout: 10_000 });
-    }
+    // Should show user details
+    await expect(page.getByText('dev@vault.localhost')).toBeVisible({ timeout: 10_000 });
   });
 
   test('user detail page has back button to users list', async ({ page }) => {
@@ -99,16 +95,14 @@ test.describe('Admin User Management', () => {
     await page.waitForTimeout(2000);
 
     const userLink = page.locator('#usersBody a').first();
-    if (await userLink.isVisible({ timeout: 5_000 }).catch(() => false)) {
-      await userLink.click();
-      await expect(page.getByText('User Detail')).toBeVisible({ timeout: 10_000 });
+    await userLink.click();
+    await expect(page.getByText('User Detail')).toBeVisible({ timeout: 10_000 });
 
-      // Click back button
-      const backLink = page.locator('a[href="/admin/ui/users"]');
-      await expect(backLink).toBeVisible();
-      await backLink.click();
-      await expect(page.locator('#userSearch')).toBeVisible({ timeout: 10_000 });
-    }
+    // Click back button
+    const backLink = page.locator('main a[href="/admin/ui/users"]');
+    await expect(backLink).toBeVisible();
+    await backLink.click();
+    await expect(page.locator('#userSearch')).toBeVisible({ timeout: 10_000 });
   });
 
   test('lock user shows confirmation modal', async ({ page }) => {
@@ -120,17 +114,15 @@ test.describe('Admin User Management', () => {
     await page.waitForTimeout(2000);
 
     const lockBtn = page.locator('[data-action="lock-user"]').first();
-    if (await lockBtn.isVisible({ timeout: 5_000 }).catch(() => false)) {
-      await lockBtn.click();
+    await lockBtn.click();
 
-      // Confirmation modal should appear
-      await expect(page.locator('#modalOverlay')).toBeVisible({ timeout: 5_000 });
-      await expect(page.locator('#modalBody')).toContainText(/lock/i);
+    // Confirmation modal should appear
+    await expect(page.locator('#modalOverlay')).toBeVisible({ timeout: 5_000 });
+    await expect(page.locator('#modalBody')).toContainText(/lock/i);
 
-      // Cancel to avoid actually locking
-      await page.locator('#modalCancel').click();
-      await expect(page.locator('#modalOverlay')).not.toBeVisible();
-    }
+    // Cancel to avoid actually locking
+    await page.locator('#modalCancel').click();
+    await expect(page.locator('#modalOverlay')).not.toBeVisible();
   });
 
   test('search result count is displayed', async ({ page }) => {
@@ -153,7 +145,7 @@ test.describe('Admin User Management', () => {
     await page.locator('[data-action="search-user"]').click();
     await page.waitForTimeout(2000);
 
-    // Should show 0 results or empty table
-    await expect(page.getByText(/0 result/i).or(page.getByText(/no.*user/i))).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#userResultCount')).toHaveText('0 results');
+    await expect(page.locator('#usersBody')).toHaveText('No users found');
   });
 });

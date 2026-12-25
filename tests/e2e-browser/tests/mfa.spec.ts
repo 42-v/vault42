@@ -14,14 +14,14 @@ test.describe('Multi-Factor Authentication', () => {
     await deleteAllMessages();
 
     await page.goto('/login');
-    await page.locator('#vault-login-email').fill(email);
-    await page.locator('#vault-login-password').fill(pw);
+    await page.locator('#vault42-login-email').fill(email);
+    await page.locator('#vault42-login-password').fill(pw);
     await page.locator('button[type="submit"]:has-text("Sign In")').click();
 
     // Must see email OTP, NOT TOTP
-    await expect(page.locator('#vault-email-otp-code')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#vault42-email-otp-code')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText('Check your email for a verification code')).toBeVisible();
-    await expect(page.locator('#vault-totp-code')).not.toBeVisible();
+    await expect(page.locator('#vault42-totp-code')).not.toBeVisible();
   });
 
   test('email OTP resend delivers new code', async ({ page }) => {
@@ -31,11 +31,11 @@ test.describe('Multi-Factor Authentication', () => {
     await deleteAllMessages();
 
     await page.goto('/login');
-    await page.locator('#vault-login-email').fill(email);
-    await page.locator('#vault-login-password').fill(pw);
+    await page.locator('#vault42-login-email').fill(email);
+    await page.locator('#vault42-login-password').fill(pw);
     await page.locator('button[type="submit"]:has-text("Sign In")').click();
 
-    await expect(page.locator('#vault-email-otp-code')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#vault42-email-otp-code')).toBeVisible({ timeout: 10_000 });
 
     // Get the first code and note how many emails exist
     const code1 = await waitForCode(email);
@@ -51,7 +51,7 @@ test.describe('Multi-Factor Authentication', () => {
     expect(code2).toMatch(/^\d{6}$/);
 
     // Enter the new code
-    await page.locator('#vault-email-otp-code').fill(code2);
+    await page.locator('#vault42-email-otp-code').fill(code2);
     await page.locator('button:has-text("Verify Code")').click();
 
     // Should be logged in (may land on MFA onboarding or home)

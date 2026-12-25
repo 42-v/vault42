@@ -1519,7 +1519,7 @@ func (h *Handler) RevokeAdminSessions(w http.ResponseWriter, r *http.Request) {
 		// Audited as well: a containment action that did not contain is the
 		// row somebody has to see.
 		outcome = "failed"
-		log.Printf("admin-gateway: sessions of admin %s NOT revoked: %v", id, err)
+		log.Printf("admin-gateway: sessions of admin %s NOT revoked: %v", id, err) // #nosec G706 -- id is the stored row's UUID, not the path value
 	}
 	_ = h.auditLog.Log(r.Context(), audit.AdminSessionRevoke, actor.ID, "", r.RemoteAddr, r.UserAgent(), "", "", map[string]interface{}{
 		"scope":                 "admin",

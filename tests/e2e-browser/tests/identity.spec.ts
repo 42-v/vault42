@@ -130,6 +130,8 @@ test.describe('Identity', () => {
     await page.getByRole('button', { name: /delete/i }).click();
     await expect(page.locator('[role="dialog"]')).toBeVisible({ timeout: 5_000 });
     await page.locator('[role="dialog"]').getByRole('button', { name: /delete|confirm/i }).click();
+    await page.locator('#confirm-password').fill(pw);
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
 
     // Form should be cleared
     await expect(page.locator('#identity-given-name')).toHaveValue('');

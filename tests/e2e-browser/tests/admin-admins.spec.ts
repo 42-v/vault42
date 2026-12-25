@@ -27,7 +27,7 @@ test.describe('Admin Account Management', () => {
     await page.waitForTimeout(2000);
 
     // Should show the default admin account
-    await expect(page.getByText('admin').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('cell', { name: 'admin', exact: true })).toBeVisible({ timeout: 10_000 });
   });
 
   test('admin shows role badge', async ({ page }) => {
@@ -95,7 +95,7 @@ test.describe('Admin Account Management', () => {
     await page.waitForTimeout(3000);
 
     // New admin should appear in table
-    await expect(page.getByText(username)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('cell', { name: username, exact: true })).toBeVisible({ timeout: 10_000 });
   });
 
   test('revoke admin shows confirmation dialog', async ({ page }) => {
@@ -105,15 +105,13 @@ test.describe('Admin Account Management', () => {
     await page.waitForTimeout(2000);
 
     const revokeBtn = page.locator('[data-action="revoke-admin"]').first();
-    if (await revokeBtn.isVisible({ timeout: 5_000 }).catch(() => false)) {
-      await revokeBtn.click();
+    await revokeBtn.click();
 
-      await expect(page.locator('#modalOverlay')).toBeVisible({ timeout: 5_000 });
-      await expect(page.locator('#modalBody')).toContainText(/revoke|irreversible/i);
+    await expect(page.locator('#modalOverlay')).toBeVisible({ timeout: 5_000 });
+    await expect(page.locator('#modalBody')).toContainText(/revoke|irreversible/i);
 
-      // Cancel to avoid mutation
-      await page.locator('#modalCancel').click();
-    }
+    // Cancel to avoid mutation
+    await page.locator('#modalCancel').click();
   });
 
   test('refresh button reloads admin list', async ({ page }) => {

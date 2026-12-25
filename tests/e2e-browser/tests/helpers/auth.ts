@@ -25,10 +25,10 @@ export function testPassword(): string {
  */
 export async function register(page: Page, email: string, password: string, name = 'E2E User'): Promise<void> {
   await page.goto('/register');
-  await page.locator('#vault-reg-name').fill(name);
-  await page.locator('#vault-reg-email').fill(email);
-  await page.locator('#vault-reg-password').fill(password);
-  await page.locator('#vault-reg-confirm').fill(password);
+  await page.locator('#vault42-reg-name').fill(name);
+  await page.locator('#vault42-reg-email').fill(email);
+  await page.locator('#vault42-reg-password').fill(password);
+  await page.locator('#vault42-reg-confirm').fill(password);
   await page.locator('button[type="submit"]:has-text("Create Account")').click();
 
   // Wait for success message
@@ -79,13 +79,13 @@ async function waitForLoggedIn(page: Page): Promise<void> {
  */
 export async function login(page: Page, email: string, password: string): Promise<void> {
   await page.goto('/login');
-  await page.locator('#vault-login-email').fill(email);
-  await page.locator('#vault-login-password').fill(password);
+  await page.locator('#vault42-login-email').fill(email);
+  await page.locator('#vault42-login-password').fill(password);
   await page.locator('button[type="submit"]:has-text("Sign In")').click();
 
   // After credentials, we might get 2FA challenge or direct login.
-  const emailOtp = page.locator('#vault-email-otp-code');
-  const totpCode = page.locator('#vault-totp-code');
+  const emailOtp = page.locator('#vault42-email-otp-code');
+  const totpCode = page.locator('#vault42-totp-code');
   const signOut = page.getByText('Sign Out');
 
   const first = await Promise.race([
@@ -115,5 +115,5 @@ export async function login(page: Page, email: string, password: string): Promis
 export async function logout(page: Page): Promise<void> {
   await page.getByText('Sign Out').click();
   // Should redirect to login
-  await expect(page.locator('#vault-login-email')).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('#vault42-login-email')).toBeVisible({ timeout: 10_000 });
 }

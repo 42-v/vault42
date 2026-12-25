@@ -16,7 +16,7 @@ test.describe('Admin Dashboard', () => {
     await authenticateAdminPage(page, adminToken);
     await gotoAdminPage(page, '/admin/');
 
-    await expect(page.getByText('Dashboard')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible({ timeout: 10_000 });
     // Stat card placeholders should be present
     await expect(page.locator('#keyCount')).toBeVisible();
     await expect(page.locator('#sessionCount')).toBeVisible();
@@ -48,13 +48,14 @@ test.describe('Admin Dashboard', () => {
     await authenticateAdminPage(page, adminToken);
     await gotoAdminPage(page, '/admin/');
 
-    await expect(page.getByText('Dashboard')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible({ timeout: 10_000 });
 
     // Verify links in stat cards
-    await expect(page.locator('a[href="/admin/ui/keys"]')).toBeVisible();
-    await expect(page.locator('a[href="/admin/ui/sessions"]')).toBeVisible();
-    await expect(page.locator('a[href="/admin/ui/admins"]')).toBeVisible();
-    await expect(page.locator('a[href="/admin/ui/clients"]')).toBeVisible();
+    const cards = page.locator('main .card');
+    await expect(cards.locator('a[href="/admin/ui/keys"]')).toBeVisible();
+    await expect(cards.locator('a[href="/admin/ui/sessions"]')).toBeVisible();
+    await expect(cards.locator('a[href="/admin/ui/admins"]')).toBeVisible();
+    await expect(cards.locator('a[href="/admin/ui/clients"]')).toBeVisible();
   });
 
   test('recent audit events table is populated', async ({ page }) => {

@@ -6,6 +6,7 @@ const ADMIN_PASSWORD = process.env.ADMIN_FIRST_PASSWORD || '';
 test.describe('Admin Configuration', () => {
   test.skip(!ADMIN_PASSWORD, 'ADMIN_FIRST_PASSWORD env var required');
 
+  // Keys start with ops., the only ones the gateway lets the page write by default.
   let adminToken: string;
 
   test.beforeAll(async ({ request }) => {
@@ -16,7 +17,7 @@ test.describe('Admin Configuration', () => {
     await authenticateAdminPage(page, adminToken);
     await gotoAdminPage(page, '/admin/ui/config');
 
-    await expect(page.getByText('Configuration')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Configuration' })).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('#configBody')).toBeVisible();
   });
 
@@ -24,7 +25,7 @@ test.describe('Admin Configuration', () => {
     await authenticateAdminPage(page, adminToken);
     await gotoAdminPage(page, '/admin/ui/config');
 
-    await expect(page.getByText('Configuration')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Configuration' })).toBeVisible({ timeout: 10_000 });
 
     const form = page.locator('#addConfigForm');
     await expect(form).not.toBeVisible();
@@ -42,7 +43,7 @@ test.describe('Admin Configuration', () => {
 
     await page.waitForTimeout(2000);
 
-    const configKey = `e2e.test.${Date.now()}`;
+    const configKey = `ops.e2e.test.${Date.now()}`;
     const configValue = 'test-value-42';
 
     await page.locator('[data-action="show-add-config"]').click();
@@ -57,7 +58,7 @@ test.describe('Admin Configuration', () => {
     await page.waitForTimeout(3000);
 
     // Config entry should appear in table
-    await expect(page.getByText(configKey)).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#configBody').getByText(configKey)).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(configValue)).toBeVisible({ timeout: 10_000 });
   });
 
@@ -68,7 +69,7 @@ test.describe('Admin Configuration', () => {
     await page.waitForTimeout(2000);
 
     // First create an entry to edit
-    const configKey = `e2e.edit.${Date.now()}`;
+    const configKey = `ops.e2e.edit.${Date.now()}`;
     const originalValue = 'original-value';
     const updatedValue = 'updated-value';
 
@@ -79,26 +80,24 @@ test.describe('Admin Configuration', () => {
     await page.locator('[data-action="add-config"]').click();
     await page.waitForTimeout(2000);
 
-    await expect(page.getByText(configKey)).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#configBody').getByText(configKey)).toBeVisible({ timeout: 10_000 });
 
     // Click edit button on the row
-    const editBtn = page.locator(`[data-action="edit-config"]`).last();
-    if (await editBtn.isVisible({ timeout: 5_000 }).catch(() => false)) {
-      await editBtn.click();
+    const editBtn = page.locator('#configBody tr').filter({ hasText: configKey }).locator('[data-action="edit-config"]');
+    await editBtn.click();
 
-      // Form should be populated with the key and value
-      await expect(page.locator('#addConfigForm')).toBeVisible();
+    // Form should be populated with the key and value
+    await expect(page.locator('#addConfigForm')).toBeVisible();
 
-      // Update the value
-      const valueInput = page.locator('#addConfigForm input').nth(1);
-      await valueInput.clear();
-      await valueInput.fill(updatedValue);
-      await page.locator('[data-action="add-config"]').click();
+    // Update the value
+    const valueInput = page.locator('#addConfigForm input').nth(1);
+    await valueInput.clear();
+    await valueInput.fill(updatedValue);
+    await page.locator('[data-action="add-config"]').click();
 
-      await page.waitForTimeout(2000);
+    await page.waitForTimeout(2000);
 
-      await expect(page.getByText(updatedValue)).toBeVisible({ timeout: 10_000 });
-    }
+    await expect(page.getByText(updatedValue)).toBeVisible({ timeout: 10_000 });
   });
 
   test('delete config entry with confirmation', async ({ page }) => {
@@ -108,7 +107,7 @@ test.describe('Admin Configuration', () => {
     await page.waitForTimeout(2000);
 
     // Create an entry to delete
-    const configKey = `e2e.delete.${Date.now()}`;
+    const configKey = `ops.e2e.delete.${Date.now()}`;
 
     await page.locator('[data-action="show-add-config"]').click();
     const inputs = page.locator('#addConfigForm input');
@@ -117,10 +116,10 @@ test.describe('Admin Configuration', () => {
     await page.locator('[data-action="add-config"]').click();
     await page.waitForTimeout(2000);
 
-    await expect(page.getByText(configKey)).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#configBody').getByText(configKey)).toBeVisible({ timeout: 10_000 });
 
     // Click delete
-    const deleteBtn = page.locator('[data-action="delete-config"]').last();
+    const deleteBtn = page.locator('#configBody tr').filter({ hasText: configKey }).locator('[data-action="delete-config"]');
     await deleteBtn.click();
 
     // Confirmation modal
@@ -133,7 +132,7 @@ test.describe('Admin Configuration', () => {
     await page.waitForTimeout(2000);
 
     // Entry should be removed
-    await expect(page.getByText(configKey)).not.toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#configBody').getByText(configKey)).not.toBeVisible({ timeout: 10_000 });
   });
 
   test('cancel delete keeps config entry', async ({ page }) => {
@@ -143,7 +142,7 @@ test.describe('Admin Configuration', () => {
     await page.waitForTimeout(2000);
 
     // Create an entry
-    const configKey = `e2e.keep.${Date.now()}`;
+    const configKey = `ops.e2e.keep.${Date.now()}`;
 
     await page.locator('[data-action="show-add-config"]').click();
     const inputs = page.locator('#addConfigForm input');
@@ -152,17 +151,17 @@ test.describe('Admin Configuration', () => {
     await page.locator('[data-action="add-config"]').click();
     await page.waitForTimeout(2000);
 
-    await expect(page.getByText(configKey)).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#configBody').getByText(configKey)).toBeVisible({ timeout: 10_000 });
 
     // Click delete then cancel
-    const deleteBtn = page.locator('[data-action="delete-config"]').last();
+    const deleteBtn = page.locator('#configBody tr').filter({ hasText: configKey }).locator('[data-action="delete-config"]');
     await deleteBtn.click();
 
     await expect(page.locator('#modalOverlay')).toBeVisible({ timeout: 5_000 });
     await page.locator('#modalCancel').click();
 
     // Entry should still exist
-    await expect(page.getByText(configKey)).toBeVisible();
+    await expect(page.locator('#configBody').getByText(configKey)).toBeVisible();
   });
 
   test('refresh button reloads config list', async ({ page }) => {
@@ -185,7 +184,7 @@ test.describe('Admin Configuration', () => {
     await authenticateAdminPage(page, adminToken);
     await gotoAdminPage(page, '/admin/ui/config');
 
-    await expect(page.getByText('Configuration')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Configuration' })).toBeVisible({ timeout: 10_000 });
 
     await page.locator('[data-action="show-add-config"]').click();
     await expect(page.locator('#addConfigForm')).toBeVisible();
@@ -198,7 +197,7 @@ test.describe('Admin Configuration', () => {
     await authenticateAdminPage(page, adminToken);
     await gotoAdminPage(page, '/admin/ui/config');
 
-    await expect(page.getByText('Configuration')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Configuration' })).toBeVisible({ timeout: 10_000 });
 
     await page.locator('[data-action="show-add-config"]').click();
     await expect(page.locator('#addConfigForm')).toBeVisible();

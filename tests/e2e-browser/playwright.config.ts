@@ -31,6 +31,15 @@ const isLocalTarget = (raw: string): boolean => {
   );
 };
 
+// The admin gateway completes a handshake only with a client certificate its CA signed.
+// scripts/generate-admin-certs.sh writes a pair for an operator. Playwright presents it to
+// the gateway's origin alone.
+const { ADMIN_CLIENT_CERT, ADMIN_CLIENT_KEY } = process.env;
+const adminClientCertificates =
+  ADMIN_CLIENT_CERT && ADMIN_CLIENT_KEY
+    ? [{ origin: new URL(ADMIN_URL).origin, certPath: ADMIN_CLIENT_CERT, keyPath: ADMIN_CLIENT_KEY }]
+    : [];
+
 const allTargetsAreLocal = [VAULT_URL, ADMIN_URL, MAILPIT_URL].every(isLocalTarget);
 
 if (allTargetsAreLocal) {
@@ -70,6 +79,7 @@ export default defineConfig({
       use: {
         browserName: 'chromium',
         baseURL: ADMIN_URL,
+        clientCertificates: adminClientCertificates,
       },
       testMatch: '**/admin-*.spec.ts',
     },

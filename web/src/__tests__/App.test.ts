@@ -286,6 +286,20 @@ describe('App shell', () => {
     expect(errors).toHaveLength(1)
   })
 
+  it('restores the signed-out header after a sign-out, in this tab or another', async () => {
+    const { wrapper } = await mountApp()
+    expect(mockInit).toHaveBeenCalledOnce()
+
+    // What useAuth does on logout() and on the logout message of another tab.
+    mockInit.mockImplementation(async () => { mockInitialized.value = true })
+    mockIsAuthenticated.value = false
+    mockInitialized.value = false
+    await flushPromises()
+
+    expect(mockInit).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('nav').findAll('a').map(a => a.text())).toContain('Sign In')
+  })
+
   // --- locale ---------------------------------------------------------------
 
   it('re-renders shell copy in the locale picked from the footer switcher', async () => {

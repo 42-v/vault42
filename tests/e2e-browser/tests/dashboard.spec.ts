@@ -26,8 +26,15 @@ test.describe('Dashboard', () => {
     await deleteAllMessages();
     await login(page, email, pw);
 
+    // A reload restores the session from the refresh cookie alone, and the
+    // badge must not claim "Unverified" while the profile is on its way.
+    await page.route('**/user/profile', async (route) => {
+      await new Promise((done) => setTimeout(done, 1_000));
+      await route.continue();
+    });
     await page.goto('/');
-    await expect(page.getByText('Email verified')).toBeVisible({ timeout: 10_000 });
+    const badge = page.getByRole('main').getByText(/^(un)?verified$/i);
+    await expect(badge).toHaveText('Verified', { timeout: 10_000 });
   });
 
   test('security overview shows 2FA not configured for new user', async ({ page }) => {
